@@ -4,7 +4,8 @@ use controls::{font, place, single_line, tooltip};
 use eframe::egui::ecolor::{
     gamma_u8_from_linear_f32, hsv_from_rgb, linear_f32_from_gamma_u8, rgb_from_hsv,
 };
-use layout::{BG, FIELD, green, LINE, MUTED, PANEL, TEXT, fold, tr};
+use layout::{BG, FIELD, green, LINE, MUTED, PANEL, TEXT, tr};
+use quant::search::fold;
 
 fn language_key() -> Id {
     Id::new("popup-language")
