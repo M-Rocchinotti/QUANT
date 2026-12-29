@@ -1050,6 +1050,46 @@ pub(super) fn vk(name: &str) -> Result<u16> {
         }
     })
 }
+/// Shortcut name of a pressed key. `None` when no shortcut can use it.
+/// With Shift, egui reports the typed character, so "!" falls back to the 1 key.
+pub(super) fn pressed_name(
+    key: eframe::egui::Key,
+    physical: Option<eframe::egui::Key>,
+    down: impl Fn(u16) -> bool,
+) -> Option<String> {
+    [Some(key), physical]
+        .into_iter()
+        .flatten()
+        .map(|k| key_name(k, &down))
+        .find(|name| vk(name).is_ok())
+}
+/// egui reports the number pad as the main keys, but Windows gives it its own codes.
+fn key_name(key: eframe::egui::Key, down: impl Fn(u16) -> bool) -> String {
+    use eframe::egui::Key as K;
+    let egui_name = format!("{key:?}");
+    let name = match key {
+        K::Plus | K::Equals => "Equal",
+        K::Backtick => "Backquote",
+        K::OpenBracket => "BracketLeft",
+        K::CloseBracket => "BracketRight",
+        _ => egui_name
+            .strip_prefix("Num")
+            .filter(|digit| digit.len() == 1)
+            .unwrap_or(&egui_name),
+    };
+    let pad = match key {
+        K::Minus => "NumpadSubtract".into(),
+        K::Slash => "NumpadDivide".into(),
+        K::Plus => "NumpadAdd".into(),
+        K::Period | K::Comma => "NumpadDecimal".into(),
+        _ => format!("Numpad{name}"),
+    };
+    if name != "Enter" && vk(&pad).is_ok_and(down) {
+        pad
+    } else {
+        name.into()
+    }
+}
 pub fn binding(text: &str) -> Result<Binding> {
     parse_binding(text, true)
 }
@@ -1103,7 +1143,7 @@ fn parse_binding(text: &str, function_shortcuts: bool) -> Result<Binding> {
     }
     Ok(Binding::Chord(mods, keys))
 }
-fn down(k: u16) -> bool {
+pub(super) fn down(k: u16) -> bool {
     unsafe { GetAsyncKeyState(k as i32) as u16 & 0x8000 != 0 }
 }
 fn modifiers() -> u8 {
@@ -2242,6 +2282,36 @@ mod tests {
             binding(key).unwrap();
         }
         assert!(binding("Ctrl+Mouse9").is_err());
+    }
+    #[test]
+    fn recorded_keys_match_the_key_that_was_pressed() {
+        use eframe::egui::Key as K;
+        let name = |key, code| pressed_name(key, None, |k| k == code);
+        // The number pad and the main keys send different codes.
+        for (key, code) in [
+            (K::Minus, 109),
+            (K::Minus, 189),
+            (K::Slash, 111),
+            (K::Slash, 191),
+            (K::Plus, 107),
+            (K::Plus, 187),
+            (K::Period, 110),
+            (K::Comma, 110),
+            (K::Num5, 101),
+            (K::Num5, 53),
+            (K::Equals, 187),
+            (K::Backtick, 192),
+            (K::OpenBracket, 219),
+            (K::CloseBracket, 221),
+            (K::F9, 120),
+        ] {
+            assert_eq!(vk(&name(key, code).unwrap()), Ok(code), "{key:?}");
+        }
+        // Shift changes the character, not the key.
+        assert_eq!(
+            pressed_name(K::Exclamationmark, Some(K::Num1), |k| k == 49),
+            Some("1".into())
+        );
     }
     #[test]
     fn validate_options() {
