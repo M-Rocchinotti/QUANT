@@ -18,14 +18,16 @@ const MEMORY: usize = 8;
 pub struct Settings {
     /// The user agreed to send questions to the service.
     agreed: bool,
-    /// Use a model on this PC, for example with Ollama.
-    own: bool,
+    /// "free", "local" for a model on this PC, or a service from accounts.rs.
+    service: String,
     url: String,
     model: String,
+    /// The chosen model of each account.
+    models: HashMap<String, String>,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { agreed: false, own: false, url: "http://localhost:11434/v1".into(), model: "qwen3:8b".into() }
+        Self { agreed: false, service: "free".into(), url: "http://localhost:11434/v1".into(), model: "qwen3:8b".into(), models: HashMap::new() }
     }
 }
 #[derive(Clone, PartialEq, Debug)]
@@ -82,6 +84,8 @@ pub struct Panel {
     planned: Vec<Action>,
     failed: String,
     options: bool,
+    // from accounts.rs: connects an account
+    form: accounts::Form,
 }
 
 fn stem(path: &Path) -> String {
@@ -237,13 +241,16 @@ fn send(payload: V) -> Reply {
     };
     work().unwrap_or_else(|_| Reply { error: "network".into(), ..Default::default() })
 }
-fn reason(error: &str, own: bool, en: bool) -> String {
+fn reason(error: &str, service: &str, en: bool) -> String {
     let t = |a, b| tr(en, a, b);
+    if accounts::find(service).is_some() && error != "empty" {
+        return accounts::reason(error, en);
+    }
     match error {
         "busy" => t("Bezplatná služba má limit. Zkus to za minutu.", "The free service has a limit. Try again in a minute.").into(),
         "address" => t("Adresa musí začínat https:// nebo mířit na tento počítač.", "The address must start with https:// or point to this PC.").into(),
         "empty" => t("Model neodpověděl. Zkus otázku napsat jinak.", "The model gave no answer. Try to phrase it differently.").into(),
-        "network" if own => t("Místní model neodpovídá. Běží Ollama?", "The local model does not answer. Is Ollama running?").into(),
+        "network" if service == "local" => t("Místní model neodpovídá. Běží Ollama?", "The local model does not answer. Is Ollama running?").into(),
         "network" => t("Služba není dostupná. Zkontroluj připojení.", "The service is unavailable. Check your connection.").into(),
         "timeout" => t("Odpověď trvala příliš dlouho.", "The answer took too long.").into(),
         other => format!("{} ({other})", t("Služba odmítla požadavek.", "The service refused the request.")),
@@ -263,24 +270,37 @@ impl Panel {
         messages.extend(self.chat[self.chat.len().saturating_sub(MEMORY)..].iter().map(
             |m| json!({"role": if m.user { "user" } else { "assistant" },"content":m.text}),
         ));
-        let (url, models) = if settings.own {
-            (settings.url.trim().to_owned(), vec![settings.model.trim().to_owned()])
-        } else {
-            (FREE.to_owned(), MODELS.map(str::to_owned).to_vec())
-        };
-        let payload = json!({"url":url,"models":models,"messages":messages,"tools":tools(items, known)});
+        let mut payload = json!({"url":FREE,"models":MODELS,"messages":messages,"tools":tools(items, known)});
+        if settings.service == "local" {
+            payload["url"] = json!(settings.url.trim());
+            payload["models"] = json!([settings.model.trim()]);
+        }
+        let account = accounts::find(&settings.service);
+        if let Some(service) = account {
+            payload["kind"] = json!(service.kind);
+            payload["url"] = json!(service.url);
+            payload["model"] = json!(settings.models.get(service.id));
+        }
         let (tx, rx) = mpsc::channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(send(payload));
+            let reply = match account.map(|service| accounts::fresh(service.id)) {
+                Some(Err(error)) => Reply { error, ..Default::default() },
+                Some(Ok(account)) => {
+                    payload["key"] = json!(account.key);
+                    send(payload)
+                }
+                None => send(payload),
+            };
+            let _ = tx.send(reply);
             ctx.request_repaint();
         });
         self.waiting = Some(rx);
     }
     /// Takes the answer and returns the tool to open, if the user asked for one.
-    fn receive(&mut self, reply: Reply, items: &[V], known: &Choices, own: bool, en: bool) -> Option<usize> {
+    fn receive(&mut self, reply: Reply, items: &[V], known: &Choices, service: &str, en: bool) -> Option<usize> {
         if !reply.error.is_empty() {
-            self.failed = reason(&reply.error, own, en);
+            self.failed = reason(&reply.error, service, en);
             // The question goes back into the field for another try.
             if let Some(last) = self.chat.pop_if(|m| m.user) {
                 self.question = last.text;
@@ -345,7 +365,7 @@ impl App {
         let known = router::look(&self.a, &self.p.lines);
         let panel = &mut self.assistant;
         let settings = &mut self.p.assistant;
-        if !settings.agreed && !settings.own {
+        if !settings.agreed && settings.service == "free" {
             ui.label(t(
                 "Zeptej se na cokoliv nebo napiš, co má QUANT udělat. Třeba: „Pošli Spotify na kabel.“",
                 "Ask anything or write what QUANT should do. For example: “Send Spotify to the cable.”",
@@ -361,8 +381,12 @@ impl App {
             if action_cell(ui, t("Rozumím, zapnout", "I understand, turn on"), true) {
                 settings.agreed = true;
             }
+            if action_cell(ui, t("Použít vlastní účet (ChatGPT, Claude, Grok…)", "Use my own account (ChatGPT, Claude, Grok…)"), false) {
+                settings.service = "chatgpt".into();
+                panel.options = true;
+            }
             if action_cell(ui, t("Použít model na tomto počítači", "Use a model on this PC"), false) {
-                settings.own = true;
+                settings.service = "local".into();
                 panel.options = true;
             }
             return;
@@ -372,11 +396,18 @@ impl App {
             match rx.try_recv() {
                 Ok(reply) => {
                     panel.waiting = None;
-                    open = panel.receive(reply, &self.items, &known, settings.own, en);
+                    open = panel.receive(reply, &self.items, &known, &settings.service, en);
                 }
                 Err(mpsc::TryRecvError::Disconnected) => panel.waiting = None,
                 Err(_) => ui.ctx().request_repaint_after(Duration::from_millis(200)),
             }
+        }
+        let account = accounts::find(&settings.service);
+        let connected = account.is_none_or(|s| accounts::get(s.id).is_some());
+        if !connected {
+            // Without the account there is nothing to ask yet.
+            Self::assistant_service(ui, panel, settings, en);
+            return;
         }
         let height = if small { 34. } else { 42. };
         let row = ui.allocate_space(vec2(ui.available_width(), height)).1;
@@ -396,6 +427,12 @@ impl App {
         if controls::button(ui, button, label, !busy, !busy).clicked() || enter {
             panel.ask(settings, &self.items, &self.p.lines, &known, en, ui.ctx());
             edit.request_focus();
+        }
+        if settings.service == "chatgpt" {
+            ui.horizontal(|ui| {
+                ui.colored_label(MUTED, t("Používá plán ChatGPT", "Using ChatGPT plan"));
+                ui.hyperlink_to(t("Spravovat spotřebu", "Manage usage"), "https://chatgpt.com/settings/usage");
+            });
         }
         if !panel.failed.is_empty() {
             ui.colored_label(RED, &panel.failed);
@@ -445,23 +482,48 @@ impl App {
         }
         controls::switch(ui, &mut panel.options, t("Možnosti", "Options"));
         if panel.options {
-            controls::setting(
-                ui,
-                &mut settings.own,
-                t("Model na tomto počítači", "Model on this PC"),
-                t("Třeba Ollama. Nic neopustí počítač.", "Such as Ollama. Nothing leaves the PC."),
-                false,
-            );
-            if settings.own {
-                layout::field(ui, t("Adresa", "Address"), &mut settings.url);
-                layout::field(ui, "Model", &mut settings.model);
-            }
+            Self::assistant_service(ui, panel, settings, en);
             if !panel.chat.is_empty() && action_cell(ui, t("Smazat konverzaci", "Clear conversation"), false) {
                 *panel = Panel { options: true, ..Default::default() };
             }
         }
         if let Some(i) = open {
             self.open_tool(i);
+        }
+    }
+    /// Chooses who answers and connects an account.
+    fn assistant_service(ui: &mut Ui, panel: &mut Panel, settings: &mut Settings, en: bool) {
+        let t = |a, b| tr(en, a, b);
+        let mut choices = vec![("free".to_owned(), t("Zdarma (Kilo)", "Free (Kilo)").to_owned())];
+        choices.extend(accounts::SERVICES.iter().map(|s| (s.id.to_owned(), s.name.to_owned())));
+        choices.push(("local".into(), t("Tento počítač (Ollama)", "This PC (Ollama)").into()));
+        let before = settings.service.clone();
+        layout::choose(ui, "assistant-service", t("Kdo odpovídá", "Who answers"), &mut settings.service, &choices);
+        if settings.service != before {
+            panel.form = Default::default();
+            panel.failed.clear();
+        }
+        if settings.service == "local" {
+            layout::field(ui, t("Adresa", "Address"), &mut settings.url);
+            layout::field(ui, "Model", &mut settings.model);
+            controls::hint(ui, t("Nic neopustí počítač.", "Nothing leaves the PC."));
+        } else if let Some(service) = accounts::find(&settings.service) {
+            let model = settings.models.entry(service.id.into()).or_default();
+            if panel.form.ui(ui, service, model, en) && service.id == "chatgpt" {
+                let text = t(
+                    "Připojeno. Otázky teď čerpají tvůj plán ChatGPT. Spotřebu spravuješ v nastavení ChatGPT.",
+                    "Connected. Questions now use your ChatGPT plan. You manage the usage in the ChatGPT settings.",
+                );
+                panel.chat.push(Message { user: false, text: text.into() });
+            }
+            controls::hint(
+                ui,
+                &format!(
+                    "{} {}.",
+                    t("Zprávy, názvy aplikací se zvukem a názvy zvukových zařízení jdou jen do služby", "Messages, names of apps with sound and names of sound devices go only to"),
+                    service.name
+                ),
+            );
         }
     }
 }
@@ -475,10 +537,20 @@ pub fn demo() -> (Panel, Settings) {
             Message { user: true, text: "Send Spotify to the cable and start Discord".into() },
             Message { user: false, text: "I can do both. Please confirm.".into() },
         ],
+        options: true,
         planned: vec![Action::Connect(line), Action::Connect(Line { from: "app:Discord".into(), ..Default::default() }), Action::Launch("Discord.lnk".into())],
         ..Default::default()
     };
     (panel, Settings { agreed: true, ..Default::default() })
+}
+/// A service without an account, or a connected one.
+#[cfg(test)]
+pub fn account_demo(connected: bool) -> (Panel, Settings) {
+    if connected {
+        accounts::demo("chatgpt");
+    }
+    let service = if connected { "chatgpt" } else { "claude" };
+    (Panel { options: true, ..Default::default() }, Settings { service: service.into(), ..Default::default() })
 }
 #[cfg(test)]
 fn sample() -> Choices {
@@ -524,7 +596,7 @@ fn only_known_actions_pass() {
 fn a_failed_question_can_be_sent_again() {
     let items = catalog(true);
     let mut p = Panel { chat: vec![Message { user: true, text: "Hi".into() }], ..Default::default() };
-    p.receive(Reply { error: "busy".into(), ..Default::default() }, &items, &sample(), false, true);
+    p.receive(Reply { error: "busy".into(), ..Default::default() }, &items, &sample(), "free", true);
     assert!(p.chat.is_empty() && p.question == "Hi" && !p.failed.is_empty());
 }
 #[test]
@@ -532,7 +604,7 @@ fn lines_are_set_up_in_the_chat() {
     let call = |name: &str, args| Call { name: name.into(), args };
     let mut p = Panel::default();
     let calls = vec![call("open_tool", json!({"id":"mixer"})), call("connect_sound", json!({"from":"Spotify"}))];
-    assert_eq!(p.receive(Reply { calls, ..Default::default() }, &catalog(true), &sample(), false, true), None);
+    assert_eq!(p.receive(Reply { calls, ..Default::default() }, &catalog(true), &sample(), "free", true), None);
     assert!(matches!(&p.planned[..], [Action::Connect(line)] if line.from == "app:Spotify" && line.to.is_empty()));
 }
 #[test]

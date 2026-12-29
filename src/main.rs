@@ -1,3 +1,4 @@
+mod accounts;
 mod assistant;
 mod capture;
 mod clicker;

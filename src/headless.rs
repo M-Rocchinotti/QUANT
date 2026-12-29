@@ -229,6 +229,8 @@ fn preview() {
             ("report", 0),
             ("library", 0),
             ("assistant", 0),
+            ("account", 0),
+            ("accounts", 0),
             ("agree", 0),
             ("selected", 0),
             ("tabs", 0),
@@ -555,6 +557,7 @@ fn preview() {
             }
             if name == "assistant" { a.page = name.into(); (a.assistant, a.p.assistant) = assistant::demo(); }
             if name == "agree" { a.page = "assistant".into(); a.p.assistant = Default::default(); }
+            if name.starts_with("account") { a.page = "assistant".into(); (a.assistant, a.p.assistant) = assistant::account_demo(name == "accounts"); }
             if name == "paper" { a.tool.files = vec!["Scan 2026.pdf".into()]; }
             for _ in 0..3 {
                 let f = ctx.run(
