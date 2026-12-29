@@ -103,6 +103,7 @@ fn terminal(error: &str) -> bool {
         "video is private",
         "login required",
         "sign in",
+        "nejsi robot",
         "přihlášení",
         "prihlášení",
         "prihlaseni",

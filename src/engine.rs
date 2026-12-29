@@ -1091,6 +1091,7 @@ const ENGLISH: &[(&str, &str)] = &[
     ("Nelze spustit", "Can't start"),
     ("Převod se nepovedl.", "The conversion failed."),
     ("Video není dostupné. Zkus jiné veřejné video.", "This video is unavailable. Try another public video."),
+    ("Služba teď ověřuje, že nejsi robot. Zkus to později nebo z jiné sítě.", "The service is checking that you're not a robot. Try later or from another network."),
     ("Služba vyžaduje přihlášení. Zkus jiné veřejné video.", "The service wants a sign-in. Try another public video."),
     ("Soubor neobsahuje požadovanou stopu.", "The file doesn't have the needed track."),
     ("Příliš mnoho souborů se stejným názvem.", "Too many files with the same name."),
@@ -1213,10 +1214,14 @@ pub(crate) fn run(cmd: Command, dir: &Path, cancel: &AtomicBool) -> Result<()> {
                 let _ = file.take(64000).read_to_end(&mut data);
             }
             let details = String::from_utf8_lossy(&data);
-            if details.contains("video is unavailable") {
+            // Only yt-dlp talks to a service. FFmpeg repeats file names such as "Sign in.mp4".
+            if report && details.contains("not a bot") {
+                return Err("Služba teď ověřuje, že nejsi robot. Zkus to později nebo z jiné sítě.".into());
+            }
+            if report && details.contains("video is unavailable") {
                 return Err("Video není dostupné. Zkus jiné veřejné video.".into());
             }
-            if details.contains("Sign in") {
+            if report && details.contains("Sign in") {
                 return Err("Služba vyžaduje přihlášení. Zkus jiné veřejné video.".into());
             }
             if details.contains("matches no streams") || details.contains("Output file does not contain any stream") {
