@@ -46,7 +46,6 @@ struct Photo {
 pub struct Clock {
     since: Option<Instant>,
     elapsed: Duration,
-    laps: Vec<String>,
     mins: u64,
 }
 fn paint([r, g, b]: [u8; 3]) -> Color32 {
@@ -552,7 +551,9 @@ fn quick(ui: &mut Ui, id: &str, f: &mut Form, en: bool) {
 }
 fn clock(ui: &mut Ui, c: &mut Clock, count: bool, en: bool) {
     let small = controls::compact(ui);
-    let running = c.since.is_some();
+    let watch = stopwatch::now();
+    let laps = if count { vec![] } else { watch.laps() };
+    let running = if count { c.since.is_some() } else { watch.running() };
     if c.mins == 0 {
         c.mins = 5
     }
@@ -576,7 +577,11 @@ fn clock(ui: &mut Ui, c: &mut Clock, count: bool, en: bool) {
             }
         });
     }
-    let mut elapsed = c.elapsed + c.since.map(|v| v.elapsed()).unwrap_or_default();
+    let mut elapsed = if count {
+        c.elapsed + c.since.map(|v| v.elapsed()).unwrap_or_default()
+    } else {
+        watch.at(Instant::now())
+    };
     let total = Duration::from_secs(c.mins * 60);
     if count && elapsed >= total {
         elapsed = total;
@@ -600,11 +605,10 @@ fn clock(ui: &mut Ui, c: &mut Clock, count: bool, en: bool) {
         if count {
             101.
         } else {
-            if c.laps.is_empty() { 188. } else { 107. }
+            107.
         }
     } else {
-        (ui.available_height() - if count { 80. } else { 100. })
-            .clamp(170., if count { 260. } else { 308. })
+        (ui.available_height() - if count { 80. } else { 280. }).clamp(170., 260.)
     };
     let r = ui.allocate_space(vec2(w, height)).1;
     ui.painter().rect(
@@ -651,16 +655,18 @@ fn clock(ui: &mut Ui, c: &mut Clock, count: bool, en: bool) {
     if running {
         ui.ctx().request_repaint_after(Duration::from_millis(32));
     }
-    ui.columns(if count { 2 } else { 3 }, |cols| {
-        let text = if c.since.is_some() {
+    ui.columns(if count { 2 } else { 4 }, |cols| {
+        let text = if count && c.since.is_some() || !count && running {
             tr(en, "Pauza", "Pause")
-        } else if !elapsed.is_zero() && !d.is_zero() {
+        } else if !elapsed.is_zero() && !d.is_zero() && (count || !watch.ended()) {
             tr(en, "Pokračovat", "Resume")
         } else {
             "Start"
         };
         if primary(&mut cols[0], text) {
-            if c.since.take().is_some() {
+            if !count {
+                stopwatch::press(stopwatch::Key::Toggle)
+            } else if c.since.take().is_some() {
                 c.elapsed = elapsed
             } else {
                 if count && d.is_zero() {
@@ -676,16 +682,26 @@ fn clock(ui: &mut Ui, c: &mut Clock, count: bool, en: bool) {
                 })
                 .inner
         {
-            c.laps.push(s);
+            stopwatch::press(stopwatch::Key::Lap);
+        }
+        if !count {
+            let on = !elapsed.is_zero() && !watch.ended();
+            let stop = cols[2].add_enabled_ui(on, |u| action_cell(u, "Stop", false)).inner;
+            if stop {
+                stopwatch::press(stopwatch::Key::Stop);
+            }
         }
         if action_cell(cols.last_mut().unwrap(), "Reset", false) {
+            if !count {
+                return stopwatch::press(stopwatch::Key::Reset);
+            }
             *c = Clock {
                 mins: c.mins,
                 ..Default::default()
             }
         }
     });
-    for (i, lap) in c.laps.iter().enumerate().rev() {
+    for (i, (lap, total)) in laps.iter().enumerate().rev() {
         let r = ui.allocate_space(vec2(w, if small { 30. } else { 40. })).1;
         ui.painter().rect_filled(r, 7, FIELD);
         ui.painter().text(
@@ -698,9 +714,17 @@ fn clock(ui: &mut Ui, c: &mut Clock, count: bool, en: bool) {
         ui.painter().text(
             r.right_center() - vec2(12., 0.),
             Align2::RIGHT_CENTER,
-            lap,
+            stopwatch::text(*lap),
             controls::font(14., true),
             TEXT,
+        );
+        // The total time at the end of this lap.
+        ui.painter().text(
+            r.center(),
+            Align2::CENTER_CENTER,
+            stopwatch::text(*total),
+            controls::font(13., false),
+            MUTED,
         );
     }
 }
@@ -1609,8 +1633,15 @@ impl App {
         if ty == "duplicate" { return self.duplicate_ui(ui); }
         if ty == "quick" {
             if id == "countdown" || id == "watch" {
-                let n = usize::from(id == "countdown");
-                clock(ui, &mut self.clocks[n], n == 1, en)
+                clock(ui, &mut self.countdown, id == "countdown", en);
+                if id == "watch" {
+                    let t = |a, b| tr(en, a, b);
+                    self.p.watch.ui(ui, en);
+                    self.key_row(ui, t("Start a pauza", "Start and pause"), 6);
+                    self.key_row(ui, t("Kolo", "Lap"), 7);
+                    self.key_row(ui, t("Stop a skrýt", "Stop and hide"), 9);
+                    self.key_row(ui, "Reset", 8);
+                }
             } else {
                 quick(ui, id, f, en)
             }

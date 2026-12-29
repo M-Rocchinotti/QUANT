@@ -72,11 +72,12 @@ pub struct Options {
     pub audio_rate: u16,
     pub hide: bool,
     pub sounds: bool,
-    // Recording, replay, save clip, open QUANT, screenshot, text from the screen. Older settings have fewer.
+    // Recording, replay, save clip, open QUANT, screenshot, text from the screen, stopwatch
+    // start, lap, reset and stop. Older settings have fewer.
     #[serde(deserialize_with = "saved_keys")]
     pub keys: [String; KEYS],
 }
-pub const KEYS: usize = 6;
+pub const KEYS: usize = 10;
 fn saved_keys<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<[String; KEYS], D::Error> {
@@ -129,6 +130,10 @@ impl Default for Options {
                 "Ctrl+Alt+F9".into(),
                 "Ctrl+Alt+F8".into(),
                 "Ctrl+Alt+F10".into(),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
                 String::new(),
                 String::new(),
                 String::new(),
@@ -964,6 +969,12 @@ fn fire(app: &AppHandle, i: usize) {
     }
     if i == 5 {
         super::shot::start(app, super::shot::Mode::Text, false);
+        return;
+    }
+    if i > 5 {
+        use super::stopwatch::{Key, press};
+        press([Key::Toggle, Key::Lap, Key::Reset, Key::Stop][i - 6]);
+        app.ctx.request_repaint();
         return;
     }
     let a = app.clone();
