@@ -29,6 +29,19 @@ pub fn glass() -> bool {
 pub fn set_glass(on: bool) {
     GLASS.store(on, SeqCst)
 }
+/// The quiet look: groups are told apart by space instead of lines and only the
+/// main action has colour.
+static CALM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub fn calm() -> bool {
+    CALM.load(SeqCst)
+}
+pub fn set_calm(on: bool) {
+    CALM.store(on, SeqCst)
+}
+/// Borders of cards and lines between rows.
+pub fn line() -> Color32 {
+    if calm() { Color32::TRANSPARENT } else { LINE }
+}
 /// The accent colour. Green unless the user picked another one.
 pub fn green() -> Color32 {
     let [r, g, b, a] = ACCENT.load(SeqCst).to_le_bytes();
@@ -621,7 +634,7 @@ impl App {
                 || (id == "tools"
                     && (matches!(self.page.as_str(), "tool" | "clipping")
                         || (self.page == "capture" && !recording)));
-            let color = Color32::from_rgb(205, 205, 214);
+            let color = if calm() && !on { Color32::from_rgb(158, 158, 168) } else { Color32::from_rgb(205, 205, 214) };
             if on {
                 // A resized or rearranged menu moves the pill without a slide.
                 // It slides within a group. Between the two groups it would cross
@@ -684,9 +697,10 @@ impl App {
         }
         if let Some((pill, shown)) = pill {
             let p = ui.painter().with_clip_rect(pill.intersect(ui.clip_rect()));
-            p.rect_filled(pill, if small { 6 } else { 9 }, TEXT.gamma_multiply(shown));
+            let fill = if calm() { Color32::from_rgb(38, 38, 44) } else { TEXT };
+            p.rect_filled(pill, if small { 6 } else { 9 }, fill.gamma_multiply(shown));
             // Grey on grey is unreadable, so the ink changes in one step.
-            let ink = if shown < 0.45 { TEXT } else { BG };
+            let ink = if calm() || shown < 0.45 { TEXT } else { BG };
             for (rect, id, center, _, at, galley) in labels {
                 if rect.intersects(pill) {
                     self.icon(&p, id, center, size, ink);
@@ -1362,6 +1376,7 @@ impl App {
                         t["group"].as_str().unwrap_or("")
                     };
                     let tint = match group {
+                        _ if calm() => MUTED,
                         "audio" => Color32::from_rgb(240, 185, 119),
                         "video" => Color32::from_rgb(133, 188, 255),
                         "utils" => DEFAULT_ACCENT,
@@ -1381,11 +1396,11 @@ impl App {
                             13,
                             Stroke::new(
                                 1.0_f32,
-                                LINE.lerp_to_gamma(Color32::from_rgb(68, 68, 77), hover),
+                                line().lerp_to_gamma(Color32::from_rgb(68, 68, 77), hover),
                             ),
                             StrokeKind::Inside,
                         );
-                    } else {
+                    } else if !calm() {
                         p.line_segment(
                             [
                                 rect.left_bottom() - vec2(0., 0.5),
@@ -1875,7 +1890,7 @@ impl App {
             let frame = if card {
                 Frame::new()
                     .fill(PANEL)
-                    .stroke(Stroke::new(1.0_f32, LINE))
+                    .stroke(Stroke::new(1.0_f32, line()))
                     .corner_radius(12)
                     .inner_margin(Margin::symmetric(
                         24,

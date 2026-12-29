@@ -1,5 +1,5 @@
 use super::*;
-use layout::{BG, FIELD, LINE, MUTED, TEXT};
+use layout::{BG, FIELD, MUTED, TEXT};
 pub fn place(ui: &mut Ui, r: Rect, w: impl Widget) -> Response {
     ui.new_child(
         UiBuilder::new()
@@ -125,7 +125,13 @@ pub fn glide(ctx: &Context, id: Id, target: f32) -> f32 {
 }
 /// Eased 0 to 1 while `on`, for colours only.
 pub fn hover(ctx: &Context, id: Id, on: bool) -> f32 {
-    travel(ctx, id.with("hover-blend"), HOVER, f32::from(u8::from(on)))
+    // The quiet look answers at once and only fades out.
+    let length = match (layout::calm(), on) {
+        (false, _) => HOVER,
+        (true, true) => 0.,
+        (true, false) => MOVE,
+    };
+    travel(ctx, id.with("hover-blend"), length, f32::from(u8::from(on)))
 }
 /// The round handle of a slider. A soft ring appears under the pointer.
 pub fn knob(p: &Painter, at: Pos2, radius: f32, over: f32) {
@@ -351,7 +357,7 @@ pub fn row(ui: &mut Ui, label: &str, hint: &str, control: f32, strong: bool) -> 
     ui.painter().galley(pos, title, TEXT);
     if !label.is_empty() {
         ui.painter()
-            .hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0_f32, LINE));
+            .hline(r.x_range(), r.bottom() - 0.5, Stroke::new(1.0_f32, layout::line()));
     }
     (
         r,
