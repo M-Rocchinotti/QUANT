@@ -117,7 +117,8 @@ pub fn filters(job: &Job, cmd: &mut Command) -> Result<()> {
                 &[
                     ("mix", "aformat=channel_layouts=mono"),
                     ("left", "pan=mono|c0=c0"),
-                    ("right", "pan=mono|c0=c1"),
+                    // Stereo first, or the right side of a mono file would be silent.
+                    ("right", "aformat=channel_layouts=stereo,pan=mono|c0=c1"),
                 ],
             )?
             .into(),
