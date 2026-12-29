@@ -32,10 +32,16 @@ impl Drop for Worker {
         }
     }
 }
-fn run(mic: &str, alive: &AtomicBool, state: &Mutex<State>) -> Result<()> {
+fn run(mic: &str, hwnd: isize, alive: &AtomicBool, state: &Mutex<State>) -> Result<()> {
     let mut chain = Chain::new();
     let mut mono = Vec::with_capacity(FRAME * 4);
     sound::microphone(mic, alive, |samples: &mut VecDeque<f32>| {
+        // Windows draws no frame for a window in the tray, so the page cannot
+        // close the microphone itself. A running recording goes on.
+        if hwnd != 0 && unsafe { IsWindowVisible(hwnd as _) } == 0 && state.lock().unwrap().writer.is_none() {
+            alive.store(false, SeqCst);
+            return;
+        }
         while samples.len() >= 2 {
             let (l, r) = (samples.pop_front().unwrap(), samples.pop_front().unwrap());
             mono.push((l + r) * 0.5);
@@ -76,6 +82,8 @@ pub struct Panel {
     devices: Option<mpsc::Receiver<Vec<(String, String, bool)>>>,
     inputs: Vec<(String, String)>,
     worker: Option<Worker>,
+    /// When to open a lost microphone again.
+    retry: Option<Instant>,
     measuring: Option<Instant>,
     shown: bool,
     level: f32,
@@ -98,7 +106,27 @@ impl Panel {
             self.stop();
         }
     }
-    fn start(&mut self, settings: &Settings) {
+    /// Saves the take and lets go of a microphone that has closed, for example
+    /// an unplugged one. The page opens it again once it is back.
+    fn collect(&mut self) {
+        if !self.worker.as_ref().is_some_and(|w| w.thread.as_ref().is_none_or(|t| t.is_finished())) {
+            return;
+        }
+        if let Some(w) = self.worker.take() {
+            let mut s = w.state.lock().unwrap();
+            if !s.error.is_empty() {
+                self.message = std::mem::take(&mut s.error);
+                self.retry = Some(Instant::now() + Duration::from_secs(2));
+            }
+            match s.writer.take().map(Wav::finish).or(s.saved.take()) {
+                Some(Ok(path)) => self.last = Some(path),
+                Some(Err(e)) => self.message = e.to_string(),
+                None => {}
+            }
+        }
+        self.measuring = None;
+    }
+    fn start(&mut self, settings: &Settings, hwnd: isize) {
         let alive = Arc::new(AtomicBool::new(true));
         let state = Arc::new(Mutex::new(State {
             settings: settings.clone(),
@@ -106,7 +134,7 @@ impl Panel {
         }));
         let (a, s, mic) = (alive.clone(), state.clone(), settings.mic.clone());
         let thread = thread::spawn(move || {
-            if let Err(e) = run(&mic, &a, &s) {
+            if let Err(e) = run(&mic, hwnd, &a, &s) {
                 s.lock().unwrap().error = e;
             }
         });
@@ -116,7 +144,8 @@ impl Panel {
             thread: Some(thread),
         });
     }
-    pub fn ui(&mut self, ui: &mut Ui, en: bool, settings: &mut Settings, folder: &Path, real: bool) {
+    pub fn ui(&mut self, ui: &mut Ui, en: bool, settings: &mut Settings, folder: &Path, hwnd: isize) {
+        let real = hwnd != 0;
         let t = |cs, eng| tr(en, cs, eng);
         self.shown = true;
         let width = ui.available_width();
@@ -146,12 +175,17 @@ impl Panel {
         if controls::choice(ui, r.with_min_x(r.right() - 78.), t("Obnovit", "Refresh"), false).clicked() {
             self.devices = None;
         }
+        self.collect();
         let recording = self.recording();
         if settings.mic != before && !recording {
             self.stop();
+            self.retry = None;
         }
         if self.worker.is_none() && real && !settings.mic.is_empty() {
-            self.start(settings);
+            if self.retry.is_none_or(|at| Instant::now() >= at) {
+                self.start(settings, hwnd);
+            }
+            ui.ctx().request_repaint_after(Duration::from_millis(500));
         }
         // Read the live state once per frame.
         let mut done = None;
@@ -324,6 +358,20 @@ fn meter(ui: &mut Ui, level: f32, clipped: bool, en: bool) {
 }
 
 #[test]
+fn an_unplugged_microphone_saves_the_take() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = State { writer: Some(Wav::create(dir.path().join("a.wav")).unwrap()), error: "gone".into(), ..Default::default() };
+    let thread = thread::spawn(|| {});
+    while !thread.is_finished() {
+        thread::yield_now();
+    }
+    let worker = Worker { alive: Default::default(), state: Arc::new(Mutex::new(state)), thread: Some(thread) };
+    let mut p = Panel { worker: Some(worker), ..Default::default() };
+    p.collect();
+    assert!(p.worker.is_none() && !p.recording() && p.retry.is_some());
+    assert_eq!((p.message.as_str(), p.last), ("gone", Some(dir.path().join("a.wav"))));
+}
+#[test]
 #[ignore = "Opens the default microphone for one second"]
 fn records_default_microphone() {
     let dir = tempfile::tempdir().unwrap();
@@ -331,7 +379,7 @@ fn records_default_microphone() {
     state.lock().unwrap().writer = Some(Wav::create(dir.path().join("mic.wav")).unwrap());
     let alive = Arc::new(AtomicBool::new(true));
     let (a, s) = (alive.clone(), state.clone());
-    let t = thread::spawn(move || run("", &a, &s));
+    let t = thread::spawn(move || run("", 0, &a, &s));
     thread::sleep(Duration::from_millis(1200));
     alive.store(false, SeqCst);
     t.join().unwrap().unwrap();
