@@ -42,7 +42,7 @@ test('Refuses a sign-in that does not fit',async()=>{
   for(const [input,want] of [
     [{back:{state:'other'}},'identity'],[{back:{error:'access_denied'}},'denied'],[{scope:'openid'},'plan'],[{key:wrong},'identity'],
     [{claims:{nonce:'x'}},'identity'],[{claims:{aud:'x'}},'identity'],[{claims:{iss:'x'}},'identity'],[{claims:{exp:1}},'identity'],
-    [{account:{client:'oaiapp_1',subject:'someone else'}},'identity'],[{account:{client:'oaiapp_2'}},'identity']
+    [{account:{client:'oaiapp_1',subject:'someone else'}},'other'],[{account:{client:'oaiapp_2'}},'identity']
   ])await assert.rejects(login(input),{message:want},JSON.stringify(input));
 });
 test('Signs in to OpenRouter',async()=>{
@@ -53,12 +53,26 @@ test('Signs in to OpenRouter',async()=>{
   assert.deepEqual(out,{account:{key:'k'}});
   assert.equal(crypto.createHash('sha256').update(sent.code_verifier).digest('base64url'),query.code_challenge);
 });
+test('A strange request or a spare connection does not disturb the sign-in',async()=>{
+  const http=require('node:http'),net=require('node:net');
+  let spare;
+  const closed=new Promise(resolve=>{
+    run({do:'login',service:'openrouter'},url=>{
+      const back=new URL(new URL(url).searchParams.get('callback_url'));
+      spare=net.connect(back.port,'localhost');spare.on('error',()=>{});spare.on('close',resolve);
+      http.get({host:'localhost',port:back.port,path:'//'},res=>{assert.equal(res.statusCode,404);res.resume();fetch(back+'?code=c');});
+    },async()=>answer({key:'k'}));
+  });
+  const start=Date.now();await closed;
+  assert.ok(Date.now()-start<3000);
+});
 test('A refresh keeps the account and replaces both tokens',async()=>{
   const account={key:'a',refresh:'b',client:'c',host:'h',subject:'s',name:'n',identity:'i'};
   const out=await run({do:'refresh',account},null,async()=>answer({access_token:'a2',refresh_token:'b2',expires_in:3600}));
   assert.deepEqual({...out.account,expires:0},{...account,key:'a2',refresh:'b2',expires:0});
   await assert.rejects(run({do:'refresh',account},null,async()=>answer({error:'invalid_grant'},400)),{message:'signin'});
   await assert.rejects(run({do:'refresh',account},null,async()=>answer({},503)),{message:'HTTP 503'});
+  await assert.rejects(run({do:'refresh',account},null,async()=>({ok:true,status:200,json:async()=>{throw Error('cut');}})),{message:'network'});
 });
 test('Lists only models that can chat',async()=>{
   const list=(service,body)=>run({do:'models',service,account:{key:'k'}},null,async()=>answer(body)).then(o=>o.models);

@@ -11,7 +11,8 @@ const deadline=()=>({redirect:'error',signal:AbortSignal.timeout(25000)});
 async function json(request,url,options) {
   let result;
   try{result=await request(url,{...deadline(),...options});}catch{fail('network');}
-  const body=await result.json().catch(()=>({}));
+  // A broken connection in the middle of an answer says nothing about the account.
+  const body=await result.json().catch(()=>result.ok?fail('network'):{});
   if(!result.ok) {
     const code=typeof body.error==='string'?body.error:body.error?.code;
     if(result.status===401||/^(invalid_grant|invalid_refresh_token|token_expired|refresh_token_\w+)$/.test(code))fail('signin');
@@ -42,8 +43,8 @@ function callback(host,path) {
   const answer=new Promise((resolve,reject)=>{done={resolve,reject};});
   answer.catch(()=>{});
   const server=http.createServer((req,res)=>{
-    const url=new URL(req.url,'http://localhost');
-    if(req.method!=='GET'||url.pathname!==path){res.writeHead(404).end();return;}
+    const url=URL.parse(req.url,'http://localhost');
+    if(req.method!=='GET'||url?.pathname!==path){res.writeHead(404).end();return;}
     res.writeHead(200,{'content-type':'text/html; charset=utf-8','content-security-policy':"default-src 'none'",'referrer-policy':'no-referrer','connection':'close'});
     res.end('<!doctype html><title>QUANT</title><p>You can close this tab and return to QUANT.</p>');
     done.resolve(url.searchParams);
@@ -52,7 +53,11 @@ function callback(host,path) {
     server.once('error',()=>reject(Error('network')));
     server.listen(0,host,()=>{
       const timer=setTimeout(()=>done.reject(Error('timeout')),300000);
-      resolve({url:`http://${host}:${server.address().port}${path}`,answer,close(){clearTimeout(timer);server.close();}});
+      resolve({url:`http://${host}:${server.address().port}${path}`,answer,close(){
+        clearTimeout(timer);server.close();
+        // Browsers keep spare connections open, which would hold this process for minutes.
+        setTimeout(()=>server.closeAllConnections(),500).unref();
+      }});
     });
   });
 }
@@ -82,7 +87,7 @@ async function chatgpt(saved,show,request) {
     if(!client||client==='dynamic_agent_client'||(known&&client!==known))fail('identity');
     const body=await json(request,TOKEN,form({grant_type:'authorization_code',client_id:client,code:got.get('code')||'',code_verifier:verifier,redirect_uri:back.url,resource:API}));
     const claims=await identity(body.id_token,client,nonce,request);
-    if(known&&saved.subject&&claims.sub!==saved.subject)fail('identity');
+    if(known&&saved.subject&&claims.sub!==saved.subject)fail('other');
     if(!String(body.scope).split(' ').includes(PLAN))fail('plan');
     return tokens(body,{client,host,subject:claims.sub,name:String(claims.email||'')});
   }finally{back.close();}
@@ -144,6 +149,6 @@ if(!module.parent) {
   const line=data=>process.stdout.write(JSON.stringify(data)+'\n');
   const input=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
   run(input,open=>line({open})).then(line).catch(e=>{
-    line({error:/^(HTTP \d+|signin|denied|identity|plan|empty|timeout)$/.test(e.message)?e.message:'network'});
+    line({error:/^(HTTP \d+|signin|denied|identity|other|plan|empty|timeout)$/.test(e.message)?e.message:'network'});
   });
 }

@@ -50,6 +50,12 @@ pub struct Account {
     expires: u64,
     models: Vec<String>,
 }
+impl Account {
+    /// The model to use until the user picks one.
+    pub fn best(&self) -> &str {
+        self.models.first().map_or("", |m| m)
+    }
+}
 type Store = HashMap<String, Account>;
 static STORE: Mutex<Option<Store>> = Mutex::new(None);
 
@@ -112,10 +118,21 @@ struct Line {
     models: Vec<String>,
     error: String,
 }
-type Running = Arc<Mutex<Option<Child>>>;
+#[derive(Default)]
+struct Helper {
+    child: Option<Child>,
+    /// The user has cancelled, so no further helper may start.
+    cancelled: bool,
+}
+type Running = Arc<Mutex<Helper>>;
 /// Runs `ui/account.cjs`. A sign-in first prints the page to open.
 fn node(input: V, running: &Running, mut open: impl FnMut(String)) -> Result<Line> {
     let network = |_| "network".to_owned();
+    // Held until the child is stored, so a cancel cannot slip in between.
+    let mut helper = running.lock().unwrap();
+    if helper.cancelled {
+        return Err("denied".into());
+    }
     let mut child = engine::hidden(Command::new(engine::tools().join("node.exe")))
         .env_remove("NODE_OPTIONS")
         .args(["-e", include_str!("../ui/account.cjs")])
@@ -125,7 +142,8 @@ fn node(input: V, running: &Running, mut open: impl FnMut(String)) -> Result<Lin
         .spawn()
         .map_err(network)?;
     let (mut stdin, stdout) = (child.stdin.take().unwrap(), child.stdout.take().unwrap());
-    *running.lock().unwrap() = Some(child);
+    helper.child = Some(child);
+    drop(helper);
     let sent = write!(stdin, "{input}");
     drop(stdin);
     let mut last = Line { error: "network".into(), ..Default::default() };
@@ -137,7 +155,8 @@ fn node(input: V, running: &Running, mut open: impl FnMut(String)) -> Result<Lin
             last.error = "network".into();
         }
     }
-    if let Some(mut child) = running.lock().unwrap().take() {
+    let child = running.lock().unwrap().child.take();
+    if let Some(mut child) = child {
         let _ = child.wait();
     }
     sent.map_err(network)?;
@@ -145,24 +164,42 @@ fn node(input: V, running: &Running, mut open: impl FnMut(String)) -> Result<Lin
 }
 /// The account with a token that is still valid for a question.
 pub fn fresh(id: &str) -> Result<Account> {
+    renew(id, |account| node(json!({"do":"refresh","account":account}), &Running::default(), |_| {}))
+}
+/// Each refresh token works once, so only one renewal runs at a time.
+fn renew(id: &str, ask: impl FnOnce(&Account) -> Result<Line>) -> Result<Account> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let account = get(id).ok_or("signin")?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     if account.expires == 0 || account.expires > now + 120 {
         return Ok(account);
     }
-    let answer = node(json!({"do":"refresh","account":account}), &Running::default(), |_| {});
+    let answer = ask(&account);
+    // The user may have disconnected or signed in again in the meantime.
+    let current = get(id).is_some_and(|a| a.refresh == account.refresh);
     match answer {
-        Ok(Line { account: Some(new), .. }) => {
+        Ok(Line { account: Some(new), .. }) if current => {
             put(id, new.clone());
             Ok(new)
         }
+        Ok(Line { account: Some(new), .. }) => {
+            revoke(new);
+            Err("signin".into())
+        }
         Ok(_) => Err("signin".into()),
         Err(e) => {
-            if e == "signin" {
+            if e == "signin" && current {
                 forget(id);
             }
             Err(e)
         }
+    }
+}
+/// Tells the service that a sign-in is no longer used.
+fn revoke(account: Account) {
+    if !account.refresh.is_empty() && !cfg!(test) {
+        std::thread::spawn(move || node(json!({"do":"logout","account":account}), &Running::default(), |_| {}));
     }
 }
 
@@ -176,7 +213,9 @@ struct Task {
 }
 impl Drop for Task {
     fn drop(&mut self) {
-        if let Some(child) = self.running.lock().unwrap().as_mut() {
+        let mut helper = self.running.lock().unwrap();
+        helper.cancelled = true;
+        if let Some(child) = &mut helper.child {
             let _ = child.kill();
         }
     }
@@ -189,9 +228,14 @@ pub struct Form {
     failed: String,
 }
 impl Form {
-    fn start(&mut self, service: &'static Service, ctx: &Context) {
+    /// `other` signs in with a different account instead of the one used before.
+    fn start(&mut self, service: &'static Service, other: bool, ctx: &Context) {
         let key = std::mem::take(&mut self.key).trim().to_owned();
-        let saved = with(|s| s.get(service.id).cloned()).unwrap_or_default();
+        let mut saved = with(|s| s.get(service.id).cloned()).unwrap_or_default();
+        if other {
+            // The registration belongs to one account. Only the name of this PC stays.
+            saved = Account { host: saved.host, ..Default::default() };
+        }
         let (tx, steps) = mpsc::channel();
         let running = Running::default();
         let (ctx, child) = (ctx.clone(), running.clone());
@@ -211,6 +255,10 @@ impl Form {
                 };
                 // Also shows whether the key works.
                 account.models = node(json!({"do":"models","service":service.id,"account":account}), &child, |_| {})?.models;
+                if child.lock().unwrap().cancelled {
+                    revoke(account);
+                    return Err("denied".into());
+                }
                 put(service.id, account);
                 Ok(())
             };
@@ -262,9 +310,7 @@ impl Form {
             }
             if action_cell(ui, &label, false) {
                 forget(service.id);
-                if !account.refresh.is_empty() {
-                    std::thread::spawn(move || node(json!({"do":"logout","account":account}), &Running::default(), |_| {}));
-                }
+                revoke(account);
             }
             return new;
         }
@@ -274,7 +320,11 @@ impl Form {
         }
         if service.page.is_empty() {
             if action_cell(ui, &format!("{} {}", t("Pokračovat přes", "Continue with"), service.name), true) {
-                self.start(service, ui.ctx());
+                self.start(service, false, ui.ctx());
+            }
+            let known = with(|s| s.get(service.id).is_some_and(|a| !a.client.is_empty()));
+            if known && action_cell(ui, t("Použít jiný účet", "Use another account"), false) {
+                self.start(service, true, ui.ctx());
             }
             return false;
         }
@@ -290,7 +340,7 @@ impl Form {
         let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
         let ready = self.key.trim().len() > 8;
         if (controls::button(ui, button, t("Připojit", "Connect"), ready, ready).clicked() || enter) && ready {
-            self.start(service, ui.ctx());
+            self.start(service, false, ui.ctx());
         }
         ui.colored_label(MUTED, t("Klíč zůstane zašifrovaný na tomto počítači.", "The key stays encrypted on this PC."));
         false
@@ -331,6 +381,7 @@ pub fn reason(error: &str, en: bool) -> String {
     match error {
         "signin" => t("Služba účet odmítla. Připoj ho znovu.", "The service refused the account. Connect it again."),
         "denied" => t("Přihlášení bylo zrušeno.", "The sign-in was cancelled."),
+        "other" => t("Tohle je jiný účet než minule. Vyber „Použít jiný účet“.", "This is a different account than before. Choose “Use another account”."),
         "identity" => t("Přihlášení se nepodařilo bezpečně ověřit. Zkus to znovu.", "The sign-in could not be verified. Try again."),
         "plan" => t("Tento účet nedovoluje použít plán ChatGPT v jiných aplikacích.", "This account does not allow using the ChatGPT plan in other apps."),
         "credit" => t("Na účtu není kredit.", "The account has no credit left."),
@@ -368,10 +419,43 @@ fn signing_out_keeps_only_the_registration() {
 fn a_cancelled_sign_in_ends_its_helper() {
     let ctx = Context::default();
     let mut form = Form::default();
-    form.start(find("openrouter").unwrap(), &ctx);
+    form.start(find("openrouter").unwrap(), false, &ctx);
     let task = form.task.take().unwrap();
     let Ok(Step::Open(url)) = task.steps.recv_timeout(Duration::from_secs(20)) else { panic!() };
     assert!(url.starts_with("https://openrouter.ai/auth?"));
-    task.running.lock().unwrap().as_mut().unwrap().kill().unwrap();
+    task.running.lock().unwrap().child.as_mut().unwrap().kill().unwrap();
     let Ok(Step::Done(Err(_))) = task.steps.recv_timeout(Duration::from_secs(20)) else { panic!() };
+}
+#[test]
+fn a_cancel_before_the_helper_starts_counts() {
+    let running = Running::default();
+    drop(Task { steps: mpsc::channel().1, running: running.clone() });
+    let input = json!({"do":"login","service":"openrouter"});
+    assert_eq!(node(input, &running, |_| panic!("opened a page")).err().as_deref(), Some("denied"));
+}
+#[test]
+fn a_token_is_renewed_once_and_never_after_signing_out() {
+    let old = |id: &str| put(id, Account { key: "a".into(), refresh: "r1".into(), expires: 1, ..Default::default() });
+    let new = || Account { key: "b".into(), refresh: "r2".into(), expires: u64::MAX, ..Default::default() };
+    old("renew-test");
+    let count = std::sync::atomic::AtomicU32::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..2 {
+            s.spawn(|| {
+                let account = renew("renew-test", |_| {
+                    count.fetch_add(1, SeqCst);
+                    std::thread::sleep(Duration::from_millis(50));
+                    Ok(Line { account: Some(new()), ..Default::default() })
+                });
+                assert_eq!(account.unwrap().key, "b");
+            });
+        }
+    });
+    assert_eq!(count.load(SeqCst), 1);
+    old("renew-test");
+    let late = renew("renew-test", |_| {
+        forget("renew-test");
+        Ok(Line { account: Some(new()), ..Default::default() })
+    });
+    assert!(late.is_err() && get("renew-test").is_none());
 }
