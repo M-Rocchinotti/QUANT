@@ -13,6 +13,8 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use layout::*;
 use quant::mega::{formats, shared_formats};
 use rand::{Rng, rngs::OsRng, seq::SliceRandom};
+#[path = "cut.rs"]
+mod cut;
 #[derive(Default)]
 pub struct Form {
     started: bool,
@@ -26,6 +28,7 @@ pub struct Form {
     photo: Option<Photo>,
     col: Option<[[u8; 3]; 2]>,
     quality: String,
+    height: String,
     combine_pdf: bool,
     paper: String,
     orientation: String,
@@ -843,8 +846,100 @@ struct FramePreview {
     updated: Option<Instant>,
     pending: Option<mpsc::Receiver<(u64, Option<f64>, Option<ColorImage>)>>,
     texture: Option<TextureHandle>,
+    /// The cutter keeps its start and end here, and which of them moved last.
+    range: Option<[f64; 2]>,
+    end: bool,
 }
 impl FramePreview {
+    /// Loads the picture at `at` (in hundredths of a second) and draws it into `r`.
+    fn show(&mut self, ui: &mut Ui, path: &Path, r: Rect, at: u64, en: bool) {
+        if self.at != Some(at) {
+            self.at = Some(at);
+            self.updated = Some(Instant::now());
+            self.texture = None;
+        }
+        if let Some(changed) = self.updated
+            && self.pending.is_none()
+        {
+            let wait = Duration::from_millis(170).saturating_sub(changed.elapsed());
+            if !wait.is_zero() {
+                ui.ctx().request_repaint_after(wait)
+            } else {
+                let (tx, rx) = mpsc::channel();
+                self.pending = Some(rx);
+                self.updated = None;
+                let file = path.to_owned();
+                let ctx = ui.ctx().clone();
+                let length = self.length;
+                std::thread::spawn(move || {
+                    let len = length.or_else(|| {
+                        let out =
+                            engine::hidden(std::process::Command::new(engine::tool("ffprobe.exe")))
+                                .args([
+                                    "-v",
+                                    "error",
+                                    "-protocol_whitelist",
+                                    "file,pipe",
+                                    "-show_entries",
+                                    "format=duration",
+                                    "-of",
+                                    "csv=p=0",
+                                ])
+                                .arg(&file)
+                                .output()
+                                .ok()?;
+                        String::from_utf8_lossy(&out.stdout)
+                            .trim()
+                            .parse::<f64>()
+                            .ok()
+                            .filter(|v| v.is_finite() && *v > 0.)
+                    });
+                    let _ = tx.send((at, len, preview_frame(&file, at)));
+                    ctx.request_repaint();
+                });
+            }
+        }
+        ui.painter().rect_filled(r, 9, Color32::BLACK);
+        if let Some(tex) = &self.texture {
+            let d = tex.size_vec2();
+            let sz = d * (r.width() / d.x).min(r.height() / d.y);
+            ui.painter().image(
+                tex.id(),
+                Rect::from_center_size(r.center(), sz),
+                Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
+                Color32::WHITE,
+            );
+            if self.cover {
+                self.draw_masks(ui, Rect::from_center_size(r.center(), sz));
+            }
+        } else if self.updated.is_some() || self.pending.is_some() {
+            controls::place(
+                ui,
+                Rect::from_center_size(r.center(), Vec2::splat(18.)),
+                Spinner::new(),
+            );
+        } else {
+            ui.painter().text(
+                r.center(),
+                Align2::CENTER_CENTER,
+                tr(en, "Náhled není dostupný", "Preview unavailable"),
+                controls::font(13., false),
+                MUTED,
+            );
+        }
+    }
+    /// Takes over a finished picture and the length of the video.
+    fn receive(&mut self, ui: &Ui) {
+        if let Some(rx) = &self.pending
+            && let Ok((at, len, img)) = rx.try_recv()
+        {
+            self.pending = None;
+            self.length = len;
+            if self.at == Some(at) {
+                self.texture = img.map(|v| ui.ctx().load_texture("frame", v, Default::default()));
+            }
+        }
+    }
     fn draw_masks(&mut self, ui: &mut Ui, image: Rect) {
         let response = ui.interact(image, ui.id().with("cover-video"), Sense::click_and_drag())
             .on_hover_cursor(CursorIcon::Crosshair);
@@ -930,15 +1025,7 @@ fn preview_frame(path: &Path, t: u64) -> Option<ColorImage> {
     ))
 }
 fn frame_ui(ui: &mut Ui, preview: &mut FramePreview, path: &Path, option: &mut String, en: bool) {
-    if let Some(rx) = &preview.pending
-        && let Ok((at, len, img)) = rx.try_recv()
-    {
-        preview.pending = None;
-        preview.length = len;
-        if preview.at == Some(at) {
-            preview.texture = img.map(|v| ui.ctx().load_texture("frame", v, Default::default()));
-        }
-    }
+    preview.receive(ui);
     let small = controls::compact(ui);
     ui.horizontal_wrapped(|ui| {
         ui.selectable_value(&mut preview.cover, false, tr(en, "Snímek", "Frame"));
@@ -999,80 +1086,7 @@ fn frame_ui(ui: &mut Ui, preview: &mut FramePreview, path: &Path, option: &mut S
     ui.painter().rect_filled(line.with_max_x(x), 2, TEXT);
     ui.painter()
         .circle_filled(pos2(x, line.center().y), 5.5, TEXT);
-    if preview.at != Some(at) {
-        preview.at = Some(at);
-        preview.updated = Some(Instant::now());
-        preview.texture = None;
-    }
-    if let Some(changed) = preview.updated
-        && preview.pending.is_none()
-    {
-        let wait = Duration::from_millis(170).saturating_sub(changed.elapsed());
-        if !wait.is_zero() {
-            ui.ctx().request_repaint_after(wait)
-        } else {
-            let (tx, rx) = mpsc::channel();
-            preview.pending = Some(rx);
-            preview.updated = None;
-            let file = path.to_owned();
-            let ctx = ui.ctx().clone();
-            let length = preview.length;
-            std::thread::spawn(move || {
-                let len = length.or_else(|| {
-                    let out =
-                        engine::hidden(std::process::Command::new(engine::tool("ffprobe.exe")))
-                            .args([
-                                "-v",
-                                "error",
-                                "-protocol_whitelist",
-                                "file,pipe",
-                                "-show_entries",
-                                "format=duration",
-                                "-of",
-                                "csv=p=0",
-                            ])
-                            .arg(&file)
-                            .output()
-                            .ok()?;
-                    String::from_utf8_lossy(&out.stdout)
-                        .trim()
-                        .parse::<f64>()
-                        .ok()
-                        .filter(|v| v.is_finite() && *v > 0.)
-                });
-                let _ = tx.send((at, len, preview_frame(&file, at)));
-                ctx.request_repaint();
-            });
-        }
-    }
-    ui.painter().rect_filled(r, 9, Color32::BLACK);
-    if let Some(tex) = &preview.texture {
-        let d = tex.size_vec2();
-        let sz = d * (r.width() / d.x).min(r.height() / d.y);
-        ui.painter().image(
-            tex.id(),
-            Rect::from_center_size(r.center(), sz),
-            Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-            Color32::WHITE,
-        );
-        if preview.cover {
-            preview.draw_masks(ui, Rect::from_center_size(r.center(), sz));
-        }
-    } else if preview.updated.is_some() || preview.pending.is_some() {
-        controls::place(
-            ui,
-            Rect::from_center_size(r.center(), Vec2::splat(18.)),
-            Spinner::new(),
-        );
-    } else {
-        ui.painter().text(
-            r.center(),
-            Align2::CENTER_CENTER,
-            tr(en, "Náhled není dostupný", "Preview unavailable"),
-            controls::font(13., false),
-            MUTED,
-        );
-    }
+    preview.show(ui, path, r, at, en);
 }
 fn photo(ctx: &Context, p: &Path) -> Result<Photo> {
     let mut data = engine::finder_pixels(p)?;
@@ -1598,7 +1612,7 @@ impl App {
             return;
         }
         let multi = matches!(id, "mega" | "paper");
-        let file = ty == "file" || ty == "finder";
+        let file = matches!(ty, "file" | "finder" | "cut");
         if file {
             let mut files = ui.input(|i| {
                 i.raw
@@ -1891,6 +1905,7 @@ impl App {
         let original_quality = f.quality.clone();
         let actions = if id == "paper" { shared_actions(&f.files, en) } else { vec![] };
         let fmts = if id == "mega" { shared_formats(&f.files) } else { "" };
+        let mut cut = None;
         let mixed = multi && actions.is_empty() && fmts.is_empty();
         if mixed {
             ui.colored_label(
@@ -1932,6 +1947,10 @@ impl App {
                     ("high".into(), tr(en, "Vysoká", "High").into()),
                 ],
             );
+        } else if ty == "cut" {
+            if let Some(path) = f.files.first() {
+                cut = cut::ui(ui, &mut f.frame, path, option, &mut f.quality, &mut f.height, en);
+            }
         } else if let Some(opts) = t["options"].as_object() {
             let mut list = opts
                 .iter()
@@ -1989,7 +2008,7 @@ impl App {
                     "Check the link and selected platform.",
                 ),
             );
-        } else if !(id == "frame" && !f.files.is_empty())
+        } else if !(matches!(id, "frame" | "cut") && !f.files.is_empty())
             && let Some(hint) = t["hint"].as_str()
         {
             ui.label(
@@ -2011,6 +2030,7 @@ impl App {
                     && (!covering || (!f.frame.areas.is_empty() && f.frame.drag.is_none()))
                     && !invalid
                     && !mixed
+                    && (ty != "cut" || cut.is_some())
                     && if file {
                         !f.files.is_empty()
                     } else {
@@ -2037,6 +2057,8 @@ impl App {
             let kind = if covering { "cover-video" } else { id }.to_owned();
             let option = if covering {
                 json!([f.frame.blur, f.frame.areas]).to_string()
+            } else if let Some(cut) = cut {
+                cut
             } else if id == "mega" {
                 format!("{}:{}", option, f.quality)
             } else if id == "paper" && option == "compress-pdf" {

@@ -76,7 +76,7 @@ fn screens() {
     for en in [false, true] {
         a.p.en = en;
         a.items = catalog(en);
-        assert_eq!(a.items.len(), 103);
+        assert_eq!(a.items.len(), 104);
         for id in ["island", "portal", "deck", "pulse", "pocket"] {
             assert!(!a.items.iter().any(|t| t["id"] == id));
         }
@@ -1585,6 +1585,117 @@ pub(super) fn raster(
     }
 
     img
+}
+/// Opens a real video, drags the start handle, types the end and saves the clip.
+#[test]
+fn cutter_saves_what_the_handles_show() {
+    use eframe::egui::Event as E;
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("Gameplay.mp4");
+    let made = engine::hidden(std::process::Command::new(engine::tool("ffmpeg.exe")))
+        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=15:duration=4"])
+        .args(["-f", "lavfi", "-i", "sine=duration=4", "-c:v", "libx264", "-c:a", "aac"])
+        .arg(&src)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    for small in [true, false] {
+        let size = if small { vec2(476., 300.) } else { vec2(980., 660.) };
+        let mut a = mock();
+        a.p.compact = small;
+        a.p.en = true;
+        a.p.folder = dir.path().join(if small { "small" } else { "full" });
+        a.items = catalog(true);
+        a.selected = a.items.iter().position(|t| t["id"] == "cut").unwrap();
+        a.page = "tool".into();
+        a.tool.files = vec![src.clone()];
+        let ctx = a.a.ctx.clone();
+        let mut tex = HashMap::new();
+        let shots = std::env::var_os("QUANT_POPUP_RENDER");
+        let mut frame = |a: &mut App, events: Vec<E>| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                events,
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| a.draw(ctx));
+            if let Some(path) = &shots {
+                raster(&ctx, out.clone(), size, &mut tex)
+                    .save(Path::new(path).join(format!("cut-{small}.png")))
+                    .unwrap();
+            }
+            out
+        };
+        let text = |out: &FullOutput, want: &str| {
+            out.shapes.iter().find_map(|op| match &op.shape {
+                Shape::Text(t) if t.galley.text().contains(want) => Some(t.visual_bounding_rect().center()),
+                _ => None,
+            })
+        };
+        let press = |pos, pressed| E::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        // Wait for ffprobe and the first picture.
+        let until = Instant::now() + Duration::from_secs(90);
+        let mut out = frame(&mut a, vec![]);
+        while text(&out, "To 00:04.00").is_none() {
+            assert!(Instant::now() < until, "the length never arrived");
+            std::thread::sleep(Duration::from_millis(30));
+            out = frame(&mut a, vec![]);
+        }
+        // The handle sits above the time field; take the left edge of the green bar.
+        let bar = out.shapes.iter().find_map(|op| match &op.shape {
+            Shape::Rect(r) if r.fill == layout::green() && r.rect.height() == 6. => Some(r.rect),
+            _ => None,
+        }).unwrap();
+        let (from, to) = (bar.left_center(), bar.left_center() + vec2(bar.width() / 4., 0.));
+        frame(&mut a, vec![E::PointerMoved(from)]);
+        frame(&mut a, vec![press(from, true)]);
+        frame(&mut a, vec![E::PointerMoved(from + vec2(9., 0.))]);
+        frame(&mut a, vec![E::PointerMoved(to)]);
+        frame(&mut a, vec![press(to, false)]);
+        out = frame(&mut a, vec![]);
+        assert!(text(&out, "From 00:01.00").is_some(), "small {small}");
+        // Type the end into its field.
+        let end = text(&out, "To 00:04.00").unwrap();
+        frame(&mut a, vec![E::PointerMoved(end)]);
+        frame(&mut a, vec![press(end, true)]);
+        frame(&mut a, vec![press(end, false)]);
+        frame(&mut a, vec![]);
+        frame(&mut a, vec![E::Text("0:02.5".into())]);
+        let enter = E::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        frame(&mut a, vec![enter]);
+        out = frame(&mut a, vec![]);
+        assert!(text(&out, "Length 00:01.50").is_some(), "small {small}");
+        for _ in 0..20 {
+            std::thread::sleep(Duration::from_millis(30));
+            out = frame(&mut a, vec![]);
+        }
+        if small {
+            // The compact window scrolls down to the button.
+            frame(&mut a, vec![E::PointerMoved(pos2(300., 150.))]);
+            frame(&mut a, vec![E::MouseWheel { unit: eframe::egui::MouseWheelUnit::Point, delta: vec2(0., -400.), modifiers: Modifiers::NONE }]);
+            for _ in 0..40 {
+                out = frame(&mut a, vec![]);
+            }
+        }
+        let save = text(&out, "Save clip").expect("button");
+        assert!(save.y < size.y, "the button is below the window: {save:?}");
+        frame(&mut a, vec![E::PointerMoved(save)]);
+        frame(&mut a, vec![press(save, true)]);
+        frame(&mut a, vec![press(save, false)]);
+        while a.paths.is_empty() {
+            assert!(Instant::now() < until && a.notice.is_empty(), "{}", a.notice);
+            std::thread::sleep(Duration::from_millis(30));
+            a.events();
+            frame(&mut a, vec![]);
+        }
+        let probe = engine::hidden(std::process::Command::new(engine::tool("ffprobe.exe")))
+            .args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"])
+            .arg(&a.paths[0])
+            .output()
+            .unwrap();
+        let length: f64 = String::from_utf8_lossy(&probe.stdout).trim().parse().unwrap();
+        assert!((length - 1.5).abs() < 0.1, "{length}");
+    }
 }
 #[test]
 fn dismissing_a_notice_keeps_the_window_open() {

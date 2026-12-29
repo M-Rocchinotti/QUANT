@@ -242,7 +242,7 @@ pub fn dependencies() -> std::collections::BTreeMap<&'static str, Vec<&'static s
     if !on_path("ffprobe.exe") {
         media.push("ffprobe");
     }
-    for id in ["fit", "reframe", "voicesplit"] {
+    for id in ["cut", "fit", "reframe", "voicesplit"] {
         missing.insert(id, media.clone());
     }
     if !on_path("node.exe") {
@@ -1434,6 +1434,7 @@ pub fn process_many(job: Job, output: &Path, cancel: &AtomicBool) -> Result<Vec<
     let path = match kind {
         "fit" | "reframe" => crate::workshop::video(&job, dir, &stem, cancel)?,
         "mega" => crate::mega::convert(&job, dir, &stem, cancel)?,
+        "cut" => crate::mega::cut(&job, dir, &stem, cancel)?,
         #[cfg(target_os = "macos")]
         "trim" => mac_media::trim(src, opt, dir, &stem, cancel)?,
         "paper" => crate::document::process(&job, dir, &stem, cancel)?,
@@ -1866,7 +1867,7 @@ pub fn trim(file: &Path, start: f64, end: f64) -> Result<PathBuf> {
     publish(&out, folder)
 }
 
-fn copy_interval(file: &Path, start: f64, end: f64) -> Command {
+pub(crate) fn copy_interval(file: &Path, start: f64, end: f64) -> Command {
     let mut cmd = media_command();
     cmd.args([
         "-ss",

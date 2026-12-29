@@ -1,5 +1,5 @@
 <h1 align="center">QUANT</h1>
-<p align="center">Record game clips, translate chat and connect your phone.<br><b>103 tools in one Windows app.</b><br><a href="#linux-beta">Linux beta</a> and <a href="#macos-alpha">macOS alpha</a> available.</p>
+<p align="center">Record game clips, translate chat and connect your phone.<br><b>104 tools in one Windows app.</b><br><a href="#linux-beta">Linux beta</a> and <a href="#macos-alpha">macOS alpha</a> available.</p>
 
 <p align="center">
   <a href="https://github.com/noqter/QUANT/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/noqter/QUANT?style=flat-square&amp;label=Release&amp;labelColor=19191d&amp;color=60e5a0"></a>
@@ -17,7 +17,7 @@
 
 ## One app, two layouts
 
-Press <kbd>Ctrl</kbd> + <kbd>M</kbd> to switch at any time. Both layouts include all 103 tools.
+Press <kbd>Ctrl</kbd> + <kbd>M</kbd> to switch at any time. Both layouts include all 104 tools.
 
 <table>
   <tr>
@@ -54,7 +54,7 @@ Select a screenshot for a closer look. These previews use demo data.
 </table>
 
 <details>
-<summary><b>Explore all 103 tools & screenshots</b></summary>
+<summary><b>Explore all 104 tools & screenshots</b></summary>
 
 Select any tool name to see its window.
 
