@@ -1475,11 +1475,11 @@
   {
     "id": "cut",
     "title": "Střih videa",
-    "sub": "Nech si jen část videa",
+    "sub": "Nech si jen části, které chceš",
     "type": "cut",
     "opt": "mp4",
     "action": "Uložit klip",
-    "hint": "Vyber začátek a konec. Originál zůstane beze změny.",
+    "hint": "Rozděl video a odeber, co nepotřebuješ. Originál zůstane beze změny.",
     "formats": "MP4, MOV, MKV, WebM…",
     "tags": "střih stříhat zkrátit oříznout klip část rozlišení 1080p 720p export cut cutter trim video mp4 mkv",
     "group": "video",

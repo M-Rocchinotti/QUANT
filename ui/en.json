@@ -1475,11 +1475,11 @@
   {
     "id": "cut",
     "title": "Video cutter",
-    "sub": "Keep one part of a video",
+    "sub": "Keep the parts you want",
     "type": "cut",
     "opt": "mp4",
     "action": "Save clip",
-    "hint": "Choose the start and end. The original stays untouched.",
+    "hint": "Split the video and remove what you do not need. The original stays untouched.",
     "formats": "MP4, MOV, MKV, WebM…",
     "tags": "cut cutter trim shorten split clip part resolution 1080p 720p export střih stříhat zkrátit video mp4 mkv",
     "group": "video",
