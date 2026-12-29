@@ -170,7 +170,8 @@ pub fn text(d: Duration) -> String {
 fn label(shared: &Shared, now: Instant) -> Option<(String, Look)> {
     let look = shared.look.filter(|look| look.on)?;
     let time = shared.watch.at(now);
-    if time.is_zero() || shared.watch.ended {
+    // Right after the start the time is still zero.
+    if time.is_zero() && !shared.watch.running() || shared.watch.ended {
         return None;
     }
     let mut out = text(time);
@@ -220,6 +221,9 @@ fn laps_pause_and_reset() {
     let s = Duration::from_secs;
     assert_eq!(w.laps(), [(s(10), s(10)), (s(7), s(17))]);
     let look = Look { on: true, ..Default::default() };
+    let mut first = Shared { watch: Watch::default(), look: Some(look), en: true, drawing: false };
+    first.watch.press(Key::Toggle, start);
+    assert!(label(&first, start).is_some(), "the first moment starts the drawing");
     let mut shared = Shared { watch: w, look: Some(look), en: true, drawing: false };
     let shown = |shared: &Shared, now| label(shared, now).map(|(text, _)| text);
     assert_eq!(shown(&shared, at(106)).unwrap(), "00:18.00\nLap 2   00:07.00\nLap 1   00:10.00");
@@ -266,4 +270,35 @@ fn stopwatch_on_screen() {
         }
         std::thread::sleep(Duration::from_millis(33));
     }
+}
+/// Prints the processor time of the shown time and checks that drawing keeps no
+/// GDI objects: `cargo test -- --ignored --nocapture stopwatch_cost`.
+#[test]
+#[ignore = "Shows the stopwatch on the screen for some seconds"]
+fn stopwatch_cost() {
+    use windows_sys::Win32::{
+        Foundation::FILETIME,
+        System::Threading::{GR_GDIOBJECTS, GetCurrentProcess, GetCurrentThread, GetGuiResources, GetThreadTimes},
+    };
+    let mut banner = overlay::Banner::new();
+    let look = Look { on: true, ..Default::default() };
+    let used = || unsafe {
+        let mut t = [FILETIME::default(); 4];
+        let [a, b, kernel, user] = &mut t;
+        GetThreadTimes(GetCurrentThread(), a, b, kernel, user);
+        [t[2], t[3]].iter().map(|t| f64::from(t.dwLowDateTime) / 10_000.).sum::<f64>()
+    };
+    let objects = || unsafe { GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS) };
+    let mut count = 0;
+    for (name, step) in [("running", 10), ("paused", 0)] {
+        let before = used();
+        for i in 0..1000u64 {
+            banner.time(&text(Duration::from_millis(1000 + i * step)), &look, monitors()[0]);
+            if i == 0 && step > 0 {
+                count = objects();
+            }
+        }
+        println!("{name}: {:.3} ms per step", (used() - before) / 1000.);
+    }
+    assert_eq!(objects(), count);
 }

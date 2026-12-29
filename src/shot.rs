@@ -648,6 +648,10 @@ pub fn start(app: &AppHandle, mode: Mode, from_window: bool) {
             Ok(None) => {}
             Err(e) => {
                 let _ = app.emit("capture-warning", e);
+                // QUANT is closed here, so the reason would stay unseen.
+                if matches!(mode, Mode::Text) {
+                    app.visible(true);
+                }
             }
         }
     });
