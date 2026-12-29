@@ -31,6 +31,8 @@ enum Status {
     Waiting,
     /// The app already plays on that output. A copy would only be an echo.
     Same,
+    /// The microphone is the other end of the same cable, so the sound would circle forever.
+    Loop,
     Failed,
 }
 #[derive(Clone, Default, PartialEq)]
@@ -75,13 +77,11 @@ pub fn configure(app: &AppHandle, lines: &[Line]) {
     if start {
         let quit = app.quit.clone();
         thread::spawn(move || {
-            let ended = run(&quit);
-            shared(|s| {
-                if ended.is_err() {
-                    s.running = false;
-                    s.status = s.lines.iter().map(|l| ((l.from.clone(), l.to.clone()), Status::Failed)).collect();
-                }
-            });
+            // Windows may still start its audio service, or restart it later.
+            while run(&quit).is_err() {
+                shared(|s| s.status = s.lines.iter().map(|l| ((l.from.clone(), l.to.clone()), Status::Failed)).collect());
+                thread::sleep(Duration::from_secs(2));
+            }
         });
     }
 }
@@ -139,30 +139,76 @@ struct Playing {
     name: String,
     pid: u32,
     output: String,
+    /// Sound runs right now. A paused app keeps a silent session.
+    active: bool,
 }
 fn devices(api: &DeviceEnumerator, direction: Direction) -> Res<Vec<Device>> {
     let list = api.get_device_collection(direction)?;
     Ok((0..list.get_nbr_devices()?).filter_map(|i| list.get_device_at_index(i).ok()).collect())
 }
-fn playing(outputs: &[Device]) -> Vec<Playing> {
-    let all = processes();
+/// App name and first process of each process with sound. The list of all
+/// processes is the slow part, so it is read only when a new one shows up.
+#[derive(Default)]
+struct Owners {
+    known: HashMap<u32, Option<(String, u32)>>,
+    read: Option<Instant>,
+}
+impl Owners {
+    fn update(&mut self, pids: &[u32], all: impl FnOnce() -> HashMap<u32, (String, u32)>) {
+        // Windows gives numbers of ended processes to new ones, so look again now and then.
+        let old = self.read.is_none_or(|t| t.elapsed() > Duration::from_secs(20));
+        if pids.is_empty() || !old && pids.iter().all(|pid| self.known.contains_key(pid)) {
+            return;
+        }
+        let all = all();
+        self.known = pids.iter().map(|&pid| (pid, root(&all, pid).map(|first| (all[&first].0.clone(), first)))).collect();
+        self.read = Some(Instant::now());
+    }
+}
+fn playing(outputs: &[Device], owners: &mut Owners) -> Vec<Playing> {
     let mut found = Vec::new();
     for device in outputs {
         let Ok(output) = device.get_id() else { continue };
         for session in sessions(device).unwrap_or_default() {
             // 0 stands for the Windows system sounds.
-            if session.pid != 0 && let Some(pid) = root(&all, session.pid) {
-                found.push(Playing { name: all[&pid].0.clone(), pid, output: output.clone() });
+            if session.pid != 0 {
+                let active = unsafe { session.info.GetState() }.ok() == Some(AudioSessionStateActive);
+                found.push((session.pid, output.clone(), active));
             }
         }
     }
-    found
+    owners.update(&found.iter().map(|f| f.0).collect::<Vec<_>>(), processes);
+    let owned = |(pid, output, active)| {
+        let (name, pid) = owners.known.get(&pid)?.clone()?;
+        Some(Playing { name, pid, output, active })
+    };
+    found.into_iter().filter_map(owned).collect()
 }
 /// What to do with an app line: the process to copy, or why there is none.
-fn pick(name: &str, to: &str, apps: &[Playing]) -> std::result::Result<u32, Status> {
-    let mut own = apps.iter().filter(|a| a.name.eq_ignore_ascii_case(name)).peekable();
+/// A running copy keeps its process while no other one of the app makes sound.
+fn pick(name: &str, to: &str, apps: &[Playing], now: Option<u32>) -> std::result::Result<u32, Status> {
+    let own: Vec<_> = apps.iter().filter(|a| a.name.eq_ignore_ascii_case(name)).collect();
+    // An app that has moved to another output leaves a silent session behind.
+    let sounding = own.iter().any(|a| a.active);
+    let mut own = own.into_iter().filter(|a| a.active || !sounding).peekable();
     let first = own.peek().ok_or(Status::Waiting)?.pid;
-    if own.any(|a| a.output == to) { Err(Status::Same) } else { Ok(first) }
+    let (mut same, mut kept) = (false, false);
+    for app in own {
+        same |= app.output == to;
+        kept |= Some(app.pid) == now;
+    }
+    if same { Err(Status::Same) } else { Ok(now.filter(|_| kept).unwrap_or(first)) }
+}
+/// Whether an output and a microphone are the two ends of one virtual cable,
+/// such as "CABLE Input (…)" and "CABLE Output (…)".
+fn same_cable(output: &str, mic: &str) -> bool {
+    let end = |name: &str| {
+        let name = name.to_lowercase();
+        let (label, driver) = name.split_once('(').unwrap_or((&name, ""));
+        let cut = [" in", " out"].iter().filter_map(|v| label.find(v)).min().unwrap_or(label.len());
+        (label[..cut].trim().to_owned(), driver.to_owned())
+    };
+    is_cable(output) && is_cable(mic) && end(output) == end(mic)
 }
 fn choices(outputs: &[Device], mics: &[Device], apps: &[Playing]) -> Choices {
     let named = |list: &[Device], prefix: &str| -> Vec<_> {
@@ -179,6 +225,9 @@ fn run(quit: &AtomicBool) -> Res<()> {
     let api = DeviceEnumerator::new()?;
     let mut cables: Vec<Cable> = Vec::new();
     let mut failed: HashMap<(String, String), Instant> = HashMap::new();
+    let mut owners = Owners::default();
+    // Names are slow to read and never change for an ID.
+    let mut names: HashMap<String, String> = HashMap::new();
     while !quit.load(SeqCst) {
         // Ends together with the last line, so the next one starts a new thread.
         let work = shared(|s| {
@@ -186,8 +235,10 @@ fn run(quit: &AtomicBool) -> Res<()> {
             s.running.then(|| (s.lines.clone(), open(s)))
         });
         let Some((lines, page)) = work else { break };
-        let outputs = devices(&api, Direction::Render)?;
-        let apps = playing(&outputs);
+        // Microphone lines alone need no look at every app.
+        let watch = page || lines.iter().any(|l| l.from.starts_with("app:"));
+        let outputs = if watch { devices(&api, Direction::Render)? } else { vec![] };
+        let apps = playing(&outputs, &mut owners);
         cables.retain(|c| {
             let line = lines.iter().find(|l| l.from == c.line.from && l.to == c.line.to);
             if let Some(line) = line {
@@ -199,11 +250,28 @@ fn run(quit: &AtomicBool) -> Res<()> {
         let mut status = Vec::new();
         for line in &lines {
             let key = (line.from.clone(), line.to.clone());
-            let target = match line.from.strip_prefix("app:") {
-                Some(name) => pick(name, &line.to, &apps).map(Some),
-                None => Ok(None),
-            };
             let at = cables.iter().position(|c| c.line.from == line.from && c.line.to == line.to);
+            let target = match line.from.strip_prefix("app:") {
+                Some(name) => pick(name, &line.to, &apps, at.and_then(|at| cables[at].pid)).map(Some),
+                None => {
+                    let mut name = |id: &str| {
+                        if !names.contains_key(id) {
+                            names.insert(id.into(), api.get_device(id).and_then(|d| d.get_friendlyname()).ok()?);
+                        }
+                        names.get(id).cloned()
+                    };
+                    let ends = name(&line.to).zip(name(line.from.trim_start_matches("mic:")));
+                    if ends.is_some_and(|(to, mic)| same_cable(&to, &mic)) { Err(Status::Loop) } else { Ok(None) }
+                }
+            };
+            // Another process of the app makes the sound now.
+            let at = match (&target, at) {
+                (Ok(pid), Some(at)) if cables[at].pid != *pid => {
+                    cables.swap_remove(at);
+                    None
+                }
+                _ => at,
+            };
             let now = match (target, at) {
                 (Err(why), _) => {
                     if let Some(at) = at {
@@ -385,6 +453,7 @@ fn sentence(line: &Line, status: Option<Status>, from: &str, to: &str, en: bool)
         _ if !line.on => t("Vypnuto", "Off").into(),
         Some(Status::Playing) => format!("{from} {} {to}.", t("teď hraje i na", "now also plays on")),
         Some(Status::Same) => format!("{from} {} {to}. {}", t("už hraje na", "already plays on"), t("Vyber jiný výstup.", "Choose another output.")),
+        Some(Status::Loop) => t("Oba konce patří stejnému kabelu, zvuk by kroužil dokola. Vyber jiný výstup.", "Both ends belong to the same cable, so the sound would go round in circles. Choose another output.").into(),
         Some(Status::Failed) => format!("{to} {}", t("není dostupné. Zkouším to znovu.", "is unavailable. Trying again.")),
         _ => format!("{} {from}…", t("Čekám na zvuk z", "Waiting for sound from")),
     }
@@ -448,10 +517,64 @@ fn finds_the_app_behind_a_child_process() {
         (20, ("odd".to_owned(), 20)),
     ]);
     assert_eq!((root(&all, 12), root(&all, 20), root(&all, 99)), (Some(10), Some(20), None));
-    let apps = [Playing { name: "chrome".into(), pid: 10, output: "phones".into() }];
-    assert_eq!(pick("Chrome", "cable", &apps), Ok(10));
-    assert_eq!(pick("chrome", "phones", &apps), Err(Status::Same));
-    assert_eq!(pick("spotify", "cable", &apps), Err(Status::Waiting));
+    let apps = [Playing { name: "chrome".into(), pid: 10, output: "phones".into(), active: true }];
+    assert_eq!(pick("Chrome", "cable", &apps, None), Ok(10));
+    assert_eq!(pick("chrome", "phones", &apps, None), Err(Status::Same));
+    assert_eq!(pick("spotify", "cable", &apps, None), Err(Status::Waiting));
+}
+#[test]
+fn copies_the_process_that_makes_the_sound() {
+    let app = |pid, output: &str, active| Playing { name: "vlc".into(), pid, output: output.into(), active };
+    // Two windows of a player, the first one is paused.
+    let apps = [app(1, "phones", false), app(2, "phones", true)];
+    assert_eq!(pick("vlc", "cable", &apps, Some(1)), Ok(2));
+    // A pause does not move a running copy.
+    let apps = [app(1, "phones", false), app(2, "phones", false)];
+    assert_eq!(pick("vlc", "cable", &apps, Some(2)), Ok(2));
+    // The app has moved from the cable to the headphones.
+    let apps = [app(1, "cable", false), app(1, "phones", true)];
+    assert_eq!(pick("vlc", "cable", &apps, None), Ok(1));
+}
+#[test]
+fn a_cable_never_feeds_itself() {
+    for (output, mic, same) in [
+        ("CABLE Input (VB-Audio Virtual Cable)", "CABLE Output (VB-Audio Virtual Cable)", true),
+        ("CABLE In 16 Ch (VB-Audio Virtual Cable)", "CABLE Output (VB-Audio Virtual Cable)", true),
+        ("Line 1 (Virtual Audio Cable)", "Line 1 (Virtual Audio Cable)", true),
+        ("Line 2 (Virtual Audio Cable)", "Line 1 (Virtual Audio Cable)", false),
+        ("CABLE-A Input (VB-Audio Cable A)", "CABLE-B Output (VB-Audio Cable B)", false),
+        ("Headphones (USB Headset)", "Microphone (USB Headset)", false),
+    ] {
+        assert_eq!(same_cable(output, mic), same, "{output} {mic}");
+    }
+}
+#[test]
+fn processes_are_listed_only_for_new_sounds() {
+    let all = || HashMap::from([(1, ("vlc".to_owned(), 0)), (2, ("vlc".to_owned(), 1))]);
+    let mut owners = Owners::default();
+    owners.update(&[], || panic!("nothing plays"));
+    owners.update(&[2, 9], all);
+    assert_eq!((&owners.known[&2], &owners.known[&9]), (&Some(("vlc".into(), 1)), &None));
+    owners.update(&[2], || panic!("already known"));
+    owners.update(&[1], all);
+    assert_eq!(owners.known.len(), 1);
+}
+/// Measures one round of the watcher with lines, without any stream.
+#[test]
+#[ignore = "Timing on the real audio devices"]
+fn one_round() {
+    let _com = Apartment::open().unwrap();
+    let api = DeviceEnumerator::new().unwrap();
+    let part = |name: &str, work: &dyn Fn()| {
+        let start = Instant::now();
+        (0..20).for_each(|_| work());
+        println!("{name}: {:?}", start.elapsed() / 20);
+    };
+    part("processes", &|| drop(processes()));
+    part("devices", &|| drop(devices(&api, Direction::Render).unwrap()));
+    part("apps", &|| drop(playing(&devices(&api, Direction::Render).unwrap(), &mut Owners::default())));
+    let owners = std::cell::RefCell::new(Owners::default());
+    part("apps again", &|| drop(playing(&devices(&api, Direction::Render).unwrap(), &mut owners.borrow_mut())));
 }
 /// Needs a microphone and an output. Stays silent: the volume is 0.
 #[test]
