@@ -185,7 +185,7 @@ pub(super) fn processes() -> HashMap<u32, (String, u32)> {
             map.insert(
                 p.th32ProcessID,
                 (
-                    name.trim_end_matches(".exe").to_owned(),
+                    without_exe(&name).to_owned(),
                     p.th32ParentProcessID,
                 ),
             );
@@ -194,6 +194,26 @@ pub(super) fn processes() -> HashMap<u32, (String, u32)> {
         CloseHandle(h);
     }
     map
+}
+/// Program name without the extension. Office and others use an uppercase `.EXE`.
+fn without_exe(name: &str) -> &str {
+    let at = name.len().saturating_sub(4);
+    match name.get(at..) {
+        Some(end) if end.eq_ignore_ascii_case(".exe") => &name[..at],
+        _ => name,
+    }
+}
+#[test]
+fn program_names_ignore_the_case_of_the_extension() {
+    for (name, expected) in [
+        ("chrome.exe", "chrome"),
+        ("OUTLOOK.EXE", "OUTLOOK"),
+        ("Registry", "Registry"),
+        ("žž", "žž"),
+        ("", ""),
+    ] {
+        assert_eq!(without_exe(name), expected);
+    }
 }
 fn contains_process(map: &HashMap<u32, (String, u32)>, root: u32, mut pid: u32) -> bool {
     for _ in 0..64 {
@@ -2082,7 +2102,7 @@ pub(super) fn deck_change(app: &str, delta: i32) -> Res<String> {
     for session in sessions(&out)? {
         if names
             .get(&session.pid)
-            .is_some_and(|(n, _)| n.eq_ignore_ascii_case(app.trim().trim_end_matches(".exe")))
+            .is_some_and(|(n, _)| n.eq_ignore_ascii_case(without_exe(app.trim())))
         {
             unsafe {
                 let target =
