@@ -370,7 +370,12 @@ fn render(
         };
         c.args(["-loop", "0"]);
     } else {
-        let pad = "pad=ceil(iw/2)*2:ceil(ih/2)*2";
+        let pad = if ext == "mpg" {
+            // MPEG-2 also refuses a side that is a multiple of 4096, such as 4K cinema.
+            "pad='ceil(iw/2)*2+2*not(mod(ceil(iw/2)*2,4096))':'ceil(ih/2)*2+2*not(mod(ceil(ih/2)*2,4096))'"
+        } else {
+            "pad=ceil(iw/2)*2:ceil(ih/2)*2"
+        };
         #[cfg(target_os = "macos")]
         let cfr;
         // MPEG-TS cannot signal a long final held frame. Repeat it through
@@ -798,6 +803,19 @@ mod tests {
         // Past the end there is nothing to save.
         assert!(run("mp4:normal:8-9:0").is_err());
         assert!(run("copy:normal:8-9:0").is_err());
+    }
+    #[test]
+    fn mpg_takes_a_4096_wide_video() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("cinema.mp4");
+        let made = hidden(Command::new(tool("ffmpeg.exe")))
+            .args(["-v", "error", "-f", "lavfi", "-i", "color=s=4096x2160:r=25:d=0.2", "-c:v", "libx264", "-preset", "ultrafast"])
+            .arg(&src)
+            .output()
+            .unwrap();
+        assert!(made.status.success());
+        let job = Job { kind: "mega".into(), source: src.to_string_lossy().into(), option: "mpg:normal".into() };
+        crate::engine::process(job, d.path(), &AtomicBool::new(false)).unwrap();
     }
     #[test]
     fn format_matrix() {
