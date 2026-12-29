@@ -17,7 +17,7 @@ use windows_sys::Win32::{
         Threading::GetCurrentThreadId,
     },
     UI::{
-        HiDpi::GetDpiForSystem,
+        HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
         Input::KeyboardAndMouse::{GetAsyncKeyState, ReleaseCapture, SetCapture, VK_LBUTTON},
     },
 };
@@ -303,6 +303,16 @@ pub fn popup_menu(window: HWND, labels: &[&[u16]]) -> i32 {
         key
     }
 }
+/// Scale of the display at this point. Displays may differ, and it may change at any time.
+pub fn scale_at(at: POINT) -> f32 {
+    let (mut x, mut y) = (96, 96);
+    unsafe { GetDpiForMonitor(MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &mut x, &mut y) };
+    x as f32 / 96.
+}
+/// The main display. Windows lists the displays in any order.
+pub fn main_display(screens: &[RECT]) -> RECT {
+    screens.iter().find(|r| r.left == 0 && r.top == 0).or(screens.first()).copied().unwrap_or_default()
+}
 
 struct Widget {
     window: HWND,
@@ -343,7 +353,7 @@ impl Widget {
         }
     }
     fn draw(&self) {
-        let scale = unsafe { GetDpiForSystem() } as f32 / 96.;
+        let scale = scale_at(self.place());
         let items = catalog(self.en);
         let title = items.iter().find(|v| v["id"] == self.id.as_str()).and_then(|v| v["title"].as_str());
         let Some((w, h, pixels)) = tile(&self.id, title.unwrap_or_default(), scale, if self.hover { 0.97 } else { 0.78 }) else {
@@ -362,13 +372,13 @@ impl Widget {
             self.app.visible(true);
         }
     }
-    fn menu(&self) {
-        let labels = [tr(self.en, "Otevřít", "Open"), tr(self.en, "Odebrat z plochy", "Remove from desktop")].map(wide);
-        match popup_menu(self.window, &[&labels[0], &labels[1]]) {
-            1 => open(&self.app, &self.id),
-            2 => self.put(None),
-            _ => {}
+    /// Back to its saved place, or onto another display while its own is gone.
+    fn settle(&self) {
+        let at = WANTED.lock().unwrap().places().get(&self.id).copied();
+        if let Some([x, y]) = at.map(|at| visible(at, &monitors())) {
+            unsafe { SetWindowPos(self.window, null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
         }
+        self.draw();
     }
 }
 unsafe extern "system" fn widget_proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
@@ -434,9 +444,28 @@ unsafe extern "system" fn widget_proc(h: HWND, msg: u32, w: usize, l: isize) -> 
                 }
                 return 0;
             }
-            WM_CAPTURECHANGED => widget.from = None,
+            // Another window took the mouse during a drag. The widget stays where it is now.
+            WM_CAPTURECHANGED => {
+                if widget.from.take().is_some() && widget.moved {
+                    let at = widget.place();
+                    widget.put(Some([at.x, at.y]));
+                }
+            }
             WM_RBUTTONUP => {
-                widget.menu();
+                let labels = [tr(widget.en, "Otevřít", "Open"), tr(widget.en, "Odebrat z plochy", "Remove from desktop")].map(wide);
+                // The menu handles other messages of this window, so nothing is borrowed meanwhile.
+                let chosen = popup_menu(h, &[&labels[0], &labels[1]]);
+                let widget = &*data;
+                match chosen {
+                    1 => open(&widget.app, &widget.id),
+                    2 => widget.put(None),
+                    _ => {}
+                }
+                return 0;
+            }
+            WM_DISPLAYCHANGE => widget.settle(),
+            WM_DPICHANGED => {
+                widget.draw();
                 return 0;
             }
             _ => {}
@@ -459,17 +488,21 @@ fn run(app: AppHandle) {
                 let mut wanted = WANTED.lock().unwrap();
                 (wanted.places().clone(), wanted.en)
             };
+            // A widget made while Explorer was still starting has no owner and would
+            // vanish with "Show desktop", so it is made again once the desktop is there.
+            let desktop = program_manager();
             list.retain(|w| {
-                let keep = places.contains_key(&w.id) && w.en == en && IsWindow(w.window) != 0;
+                let keep = places.contains_key(&w.id) && w.en == en && GetWindow(w.window, GW_OWNER) == desktop && IsWindow(w.window) != 0;
                 if !keep {
                     SetWindowLongPtrW(w.window, GWLP_USERDATA, 0);
                     DestroyWindow(w.window);
                 }
                 keep
             });
+            let screens = monitors();
             for (id, at) in &places {
                 if !list.iter().any(|w| w.id == *id) {
-                    list.extend(Widget::create(&app, id, visible(*at), en));
+                    list.extend(Widget::create(&app, id, visible(*at, &screens), en));
                 }
             }
             if GetMessageW(&mut msg, null_mut(), 0, 0) <= 0 {
@@ -483,14 +516,26 @@ fn run(app: AppHandle) {
         }
     }
 }
-/// A position on a display that is gone moves to the first one.
-fn visible(at: [i32; 2]) -> [i32; 2] {
-    let screens = monitors();
+/// A position on a display that is gone moves to the main one. The widgets keep
+/// their places among each other, so they do not pile up in one spot.
+fn visible(at: [i32; 2], screens: &[RECT]) -> [i32; 2] {
     let on = |r: &RECT| at[0] + 40 > r.left && at[0] + 40 < r.right && at[1] + 40 > r.top && at[1] + 40 < r.bottom;
-    match screens.first() {
-        Some(first) if !screens.iter().any(on) => [first.left + 40, first.top + 40],
-        _ => at,
+    if screens.is_empty() || screens.iter().any(on) {
+        return at;
     }
+    let r = main_display(screens);
+    let inside = |n: i32, start: i32, end: i32| start + (n - start).rem_euclid((end - start - 100).max(1));
+    [inside(at[0], r.left, r.right), inside(at[1], r.top, r.bottom)]
+}
+/// The first free spot, one below the other along the right edge.
+fn free_place(places: &Places, r: RECT, scale: f32) -> [i32; 2] {
+    let px = |n: i32| (n as f32 * scale) as i32;
+    let rows = ((r.bottom - r.top - px(80)) / px(130)).max(1);
+    let spot = |i: i32| [r.right - px(140 + i / rows * 110), r.top + px(40 + i % rows * 130)];
+    let free = |at: &[i32; 2]| {
+        !places.values().any(|p| (p[0] - at[0]).abs() < px(TILE.0) && (p[1] - at[1]).abs() < px(TILE.1))
+    };
+    (0..100).map(spot).find(free).unwrap_or(spot(0))
 }
 pub fn configure(app: &AppHandle, en: bool) {
     let mut wanted = WANTED.lock().unwrap();
@@ -532,12 +577,14 @@ impl App {
         let id = self.items[i]["id"].as_str().unwrap_or_default().to_owned();
         let at = at.map_or_else(
             || {
-                // One below the other along the right edge.
-                let r = monitors().first().copied().unwrap_or_default();
-                let row = WANTED.lock().unwrap().places().len() as i32 % 7;
-                [r.right - 140, r.top + 40 + row * 130]
+                let r = main_display(&monitors());
+                let scale = scale_at(POINT { x: r.left, y: r.top });
+                free_place(WANTED.lock().unwrap().places(), r, scale)
             },
-            |p| [p.x - TILE.0 / 2, p.y - TILE.1 / 2],
+            |p| {
+                let half = |n: i32| (n as f32 * scale_at(p) / 2.) as i32;
+                [p.x - half(TILE.0), p.y - half(TILE.1)]
+            },
         );
         self.set_widget(&id, Some(at));
         // Without QUANT there is no widget after a restart.
@@ -648,6 +695,30 @@ fn every_tool_has_a_picture() {
     }
 }
 #[test]
+fn widgets_stay_apart() {
+    let r = |left, right| RECT { left, top: 0, right, bottom: 1080 };
+    let main = r(0, 1920);
+    // The second display is unplugged. Its widgets move over without piling up.
+    let gone = [[1980, 60], [2084, 60], [2084, 190]];
+    assert_eq!(gone.map(|at| visible(at, &[r(1920, 3840), main])), gone);
+    let moved = gone.map(|at| visible(at, &[r(-1920, 0), main]));
+    for (i, a) in moved.iter().enumerate() {
+        assert!(a[0] >= 0 && a[0] < 1840 && a[1] >= 0 && a[1] < 1000, "{a:?}");
+        assert!(moved[..i].iter().all(|b| (a[0] - b[0]).abs() >= 96 || (a[1] - b[1]).abs() >= 94), "{moved:?}");
+    }
+    // New widgets do not cover each other or leave the display, also at 200 %.
+    for scale in [1., 1.5, 2.] {
+        let (w, h) = ((96. * scale) as i32, (94. * scale) as i32);
+        let mut places = Places::new();
+        for i in 0..12 {
+            let at = free_place(&places, main, scale);
+            assert!(at[0] >= 0 && at[0] + w <= 1920 && at[1] >= 0 && at[1] + h <= 1080, "{scale} {i} {at:?}");
+            assert!(places.values().all(|b| (at[0] - b[0]).abs() >= w || (at[1] - b[1]).abs() >= h), "{scale} {i} {at:?}");
+            places.insert(i.to_string(), at);
+        }
+    }
+}
+#[test]
 fn only_our_messages_open_tools() {
     let id = "ocr";
     let mut data = COPYDATASTRUCT { dwData: 1, cbData: 3, lpData: id.as_ptr() as _ };
@@ -686,10 +757,13 @@ fn widgets_on_desktop() {
 #[test]
 #[ignore = "Shows two widgets on the desktop for a moment"]
 fn widget_menu_and_drag() {
-    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_RETURN};
+    use windows_sys::Win32::{
+        System::Threading::{GR_GDIOBJECTS, GetCurrentProcess, GetGuiResources},
+        UI::Input::KeyboardAndMouse::{VK_DOWN, VK_RETURN},
+    };
     let app = headless::mock().a;
     WANTED.lock().unwrap().places = Some([("ocr".to_owned(), [300, 300])].into());
-    let widget = Widget::create(&app, "ocr", [300, 300], true).unwrap();
+    let mut widget = Widget::create(&app, "ocr", [300, 300], true).unwrap();
     unsafe {
         let (window, mut msg) = (widget.window as usize, MSG::default());
         let keys = std::thread::spawn(move || {
@@ -712,6 +786,17 @@ fn widget_menu_and_drag() {
             }
             assert_eq!(below(widget.window), order, "step {i}");
         }
+        // Another window takes the mouse during a drag: the new place counts.
+        SetCapture(widget.window);
+        (widget.from, widget.moved) = (Some(Default::default()), true);
+        ReleaseCapture();
+        assert_eq!(WANTED.lock().unwrap().places()["ocr"], [597, 300]);
+        // Redrawing keeps no GDI objects.
+        let objects = || GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS);
+        widget.draw();
+        let before = objects();
+        (0..200).for_each(|_| widget.draw());
+        assert_eq!(objects(), before);
         SetWindowLongPtrW(widget.window, GWLP_USERDATA, 0);
         DestroyWindow(widget.window);
     }
