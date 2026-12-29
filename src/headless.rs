@@ -27,6 +27,7 @@ pub(super) fn mock() -> App {
         page: "tools".into(),
         search: String::new(),
         searching: false,
+        finder: None,
         notice: String::new(),
         rescue: Default::default(),
         limiter: Default::default(),
@@ -750,12 +751,6 @@ fn search_input_navigation_and_clear() {
             assert_eq!(a.page, "tool");
         }
     }
-}
-#[test]
-fn czech_search_matches_all_terms() {
-    let tools = catalog(false);
-    assert!(super::layout::matches_query(&tools[0], "zaznam zvuk"));
-    assert!(!super::layout::matches_query(&tools[0], "zaznam hesla"));
 }
 #[test]
 fn search_cards_and_scrollbar_keep_their_space() {

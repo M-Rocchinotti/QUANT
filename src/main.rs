@@ -444,6 +444,8 @@ struct App {
     selected: usize,
     search: String,
     searching: bool,
+    /// The language and the words of every tool.
+    finder: Option<(bool, quant::search::Index)>,
     items: Vec<V>,
     icons: HashMap<String, TextureHandle>,
     deps: std::collections::BTreeMap<&'static str, Vec<&'static str>>,
@@ -557,6 +559,7 @@ impl App {
             page: String::new(),
             search: String::new(),
             searching: false,
+            finder: None,
             notice: String::new(),
             tool: Default::default(),
             tabs: Default::default(),

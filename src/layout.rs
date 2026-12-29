@@ -1,6 +1,7 @@
 use super::*;
 use controls::{font, tabs};
 use look::Order;
+use quant::search::{self, fold};
 /// Length of a normal move, in seconds. See the lengths in `controls`.
 pub const MOTION: f32 = 0.15;
 pub const BG: Color32 = Color32::from_rgb(11, 11, 14);
@@ -271,34 +272,6 @@ pub fn choose(ui: &mut Ui, id: &str, label: &str, v: &mut String, choices: &[(St
 fn search_id() -> Id {
     Id::new("tool-search")
 }
-pub(super) fn fold(s: &str) -> String {
-    s.to_lowercase()
-        .chars()
-        .map(|c| match c {
-            'á' => 'a',
-            'č' => 'c',
-            'ď' => 'd',
-            'é' | 'ě' => 'e',
-            'í' => 'i',
-            'ň' => 'n',
-            'ó' => 'o',
-            'ř' => 'r',
-            'š' => 's',
-            'ť' => 't',
-            'ú' | 'ů' => 'u',
-            'ý' => 'y',
-            'ž' => 'z',
-            _ => c,
-        })
-        .collect()
-}
-pub(super) fn matches_query(t: &V, q: &str) -> bool {
-    if q.trim().is_empty() {
-        return true;
-    }
-    let text = fold(&format!("{} {} {}", t["title"], t["tags"], t["sub"]));
-    q.split_whitespace().all(|word| text.contains(word))
-}
 // Keep the scrollbar in the window gutter, outside the clickable cards and stars
 // and inside the edge that resizes the window.
 /// `page` names what is shown. Another page fades in, while `key` may also hold
@@ -475,6 +448,16 @@ impl App {
         self.notice.clear();
         self.search.clear();
         self.searching = false;
+    }
+    /// Built again after a change of the language.
+    fn index(&mut self) -> &mut search::Index {
+        let items = &self.items;
+        let en = self.p.en;
+        if self.finder.as_ref().is_none_or(|(known, _)| *known != en) {
+            let tools = items.iter().map(|t| ["id", "title", "sub", "tags"].map(|k| t[k].as_str().unwrap_or("")));
+            self.finder = Some((en, search::Index::new(tools)));
+        }
+        &mut self.finder.as_mut().unwrap().1
     }
     pub fn icon(&self, p: &Painter, key: &str, pos: Pos2, d: f32, c: Color32) {
         if let Some(t) = self.icons.get(key) {
@@ -976,8 +959,8 @@ impl App {
                 }
             }
             if was_enter {
-                let q = fold(&self.search);
-                if let Some(i) = self.items.iter().position(|t| matches_query(t, &q)) {
+                let query = self.search.clone();
+                if let Some(&i) = self.index().find(&query).first() {
                     self.open_tool(i)
                 } else {
                     edit.response.request_focus()
@@ -1296,6 +1279,10 @@ impl App {
                     }),
                     _ => {}
                 }
+                // The best match comes first, whatever the usual order is.
+                if !q.trim().is_empty() {
+                    order = self.index().find(&q).to_vec();
+                }
                 for i in order {
                     let t = &self.items[i];
                     let id = t["id"].as_str().unwrap();
@@ -1321,9 +1308,6 @@ impl App {
                     }
                     let name = t["title"].as_str().unwrap();
                     let sub = t["sub"].as_str().unwrap();
-                    if !matches_query(t, &q) {
-                        continue;
-                    }
                     if count % n == 0 {
                         row = ui.allocate_space(vec2(ui.available_width(), h)).1;
                     }
