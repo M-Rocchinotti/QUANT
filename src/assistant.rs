@@ -1,0 +1,523 @@
+//! Answers quick questions and prepares actions on this PC. The model only
+//! picks from the short list in `Action`. Everything that changes something
+//! outside the QUANT window waits for a click on "Do it".
+use super::*;
+use layout::{MUTED, RED, TEXT, action_cell, tr};
+use mixer::router::{self, Choices, Line};
+use std::io::Write as _;
+
+/// Kilo answers without an account for its free models only:
+/// https://kilo.ai/docs/gateway/authentication
+const FREE: &str = "https://ai-gateway.kilo.ai/api/v1";
+const MODELS: [&str; 2] = ["kilo-auto/free", "nvidia/nemotron-3.5-super-vl:free"];
+/// How many earlier messages go along with a question.
+const MEMORY: usize = 8;
+
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[serde(default)]
+pub struct Settings {
+    /// The user agreed to send questions to the service.
+    agreed: bool,
+    /// Use a model on this PC, for example with Ollama.
+    own: bool,
+    url: String,
+    model: String,
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self { agreed: false, own: false, url: "http://localhost:11434/v1".into(), model: "qwen3:8b".into() }
+    }
+}
+#[derive(Clone, PartialEq, Debug)]
+enum Action {
+    /// Position in the tool list.
+    Tool(usize),
+    Connect(Line, String),
+    Disconnect(Line, String),
+    /// A shortcut from the Start menu.
+    Launch(PathBuf),
+    Website(String),
+    Volume(u32),
+    Media(&'static str),
+}
+impl Action {
+    fn label(&self, en: bool) -> String {
+        let t = |a, b| tr(en, a, b);
+        match self {
+            Self::Tool(_) => String::new(),
+            Self::Connect(line, name) => format!("{} {name} ({} %)", t("Propojit", "Connect"), line.level),
+            Self::Disconnect(_, name) => format!("{} {name}", t("Odpojit", "Disconnect")),
+            Self::Launch(path) => format!("{} {}", t("Spustit", "Start"), stem(path)),
+            Self::Website(url) => format!("{} {url}", t("Otevřít", "Open")),
+            Self::Volume(level) => format!("{} {level} %", t("Hlasitost Windows na", "Set Windows volume to")),
+            Self::Media("play") => t("Přehrát nebo pozastavit", "Play or pause").into(),
+            Self::Media("next") => t("Další skladba", "Next track").into(),
+            Self::Media(_) => t("Předchozí skladba", "Previous track").into(),
+        }
+    }
+}
+struct Message {
+    user: bool,
+    text: String,
+}
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct Reply {
+    text: String,
+    calls: Vec<Call>,
+    error: String,
+}
+#[derive(Deserialize)]
+struct Call {
+    name: String,
+    args: V,
+}
+#[derive(Default)]
+pub struct Panel {
+    question: String,
+    chat: Vec<Message>,
+    waiting: Option<mpsc::Receiver<Reply>>,
+    planned: Vec<Action>,
+    failed: String,
+    options: bool,
+}
+
+fn stem(path: &Path) -> String {
+    path.file_stem().unwrap_or_default().to_string_lossy().into()
+}
+fn schema(name: &str, about: &str, fields: V, required: &[&str]) -> V {
+    json!({"type":"function","function":{"name":name,"description":about,"parameters":{
+        "type":"object","properties":fields,"required":required}}})
+}
+fn tools(items: &[V], known: &Choices) -> V {
+    let ids: Vec<_> = items.iter().filter_map(|i| i["id"].as_str()).collect();
+    let names = |list: &[(String, String)]| list.iter().map(|(_, name)| name.clone()).collect::<Vec<_>>();
+    let from = json!({"type":"string","description":format!("App or microphone. Playing or connected now: {}", names(&known.sources).join(", "))});
+    let to = json!({"type":"string","enum":names(&known.outputs)});
+    json!([
+        schema("open_tool", "Open a tool inside QUANT", json!({"id":{"type":"string","enum":ids}}), &["id"]),
+        schema(
+            "connect_sound",
+            "Copy the sound of one app or microphone to one more output. The app keeps playing on its normal output too. Call once per pair.",
+            json!({"from":from,"to":to,"volume":{"type":"integer","minimum":0,"maximum":100}}),
+            &["from", "to"],
+        ),
+        schema("disconnect_sound", "Remove such a copy", json!({"from":from,"to":to}), &["from", "to"]),
+        schema("open_app", "Start a program installed on this PC", json!({"name":{"type":"string"}}), &["name"]),
+        schema("open_website", "Open a web page in the browser", json!({"url":{"type":"string"}}), &["url"]),
+        schema("set_volume", "Set the Windows volume", json!({"percent":{"type":"integer","minimum":0,"maximum":100}}), &["percent"]),
+        schema("media", "Control the playing music or video", json!({"key":{"type":"string","enum":["play","next","prev"]}}), &["key"]),
+    ])
+}
+fn instructions(items: &[V], lines: &[Line], known: &Choices, en: bool) -> String {
+    let list: Vec<_> = items
+        .iter()
+        .filter_map(|i| Some(format!("{}: {} ({})", i["id"].as_str()?, i["title"].as_str()?, i["sub"].as_str()?)))
+        .collect();
+    let now: Vec<_> = lines.iter().filter(|l| !l.from.is_empty() && !l.to.is_empty()).map(|l| title(l, known)).collect();
+    format!(
+        "You are the assistant in QUANT, a Windows toolkit. Answer briefly, in plain text without Markdown, in the language of the user. \
+         The interface language is {}. Call functions only when the user wants something done. Call several at once when needed. \
+         The user confirms every action, so never claim that it is already done. If no function fits, say so and explain how to do it by hand. \
+         For Discord or OBS an app must go to a virtual cable output. If no output is a cable, say that one such as VB-CABLE has to be installed first. \
+         Sound lines now: {}.\nTools:\n{}",
+        if en { "English" } else { "Czech" },
+        if now.is_empty() { "none".into() } else { now.join("; ") },
+        list.join("\n")
+    )
+}
+fn title(line: &Line, known: &Choices) -> String {
+    let name = |list: &[(String, String)], id: &str| {
+        let found = list.iter().find(|(known, _)| known == id).map(|(_, name)| name.clone());
+        found.unwrap_or_else(|| id.strip_prefix("app:").unwrap_or("?").to_owned())
+    };
+    format!("{} → {}", name(&known.sources, &line.from), name(&known.outputs, &line.to))
+}
+/// Turns the wish of the model into an action, or nothing if it makes no sense.
+fn plan(call: &Call, items: &[V], known: &Choices, apps: impl FnOnce() -> Vec<PathBuf>) -> Option<Action> {
+    let word = |key: &str| call.args[key].as_str().map(str::trim).filter(|s| !s.is_empty() && s.len() < 400);
+    let percent = |key: &str| {
+        let v = &call.args[key];
+        v.as_f64().or_else(|| v.as_str()?.parse().ok()).map(|n| n.clamp(0., 100.) as u32)
+    };
+    let find = |list: &[(String, String)], name: &str| {
+        let part = name.to_lowercase();
+        let mut near = list.iter().filter(|(_, title)| title.to_lowercase().contains(&part));
+        let exact = list.iter().find(|(_, title)| title.eq_ignore_ascii_case(name));
+        // "Headphones" is clear only if a single device has it in its name.
+        exact.or_else(|| near.next().filter(|_| near.next().is_none())).map(|(id, _)| id.clone())
+    };
+    Some(match call.name.as_str() {
+        "open_tool" => {
+            let id = word("id")?;
+            Action::Tool(items.iter().position(|i| i["id"] == id)?)
+        }
+        name @ ("connect_sound" | "disconnect_sound") => {
+            let from = word("from")?;
+            // An app that is silent now is not in the list yet.
+            let bare = from.trim_start_matches("app:").trim_end_matches(".exe");
+            let line = Line {
+                from: find(&known.sources, bare).unwrap_or_else(|| format!("app:{bare}")),
+                to: find(&known.outputs, word("to")?)?,
+                level: percent("volume").unwrap_or(100),
+                on: true,
+            };
+            let label = title(&line, known);
+            if name == "connect_sound" { Action::Connect(line, label) } else { Action::Disconnect(line, label) }
+        }
+        "open_app" => Action::Launch(best(word("name")?, apps())?),
+        "open_website" => {
+            let url = word("url")?;
+            let safe = url.starts_with("https://") && !url.contains('@') && !url.chars().any(|c| c.is_whitespace() || c.is_control());
+            Action::Website(safe.then(|| url.to_owned())?)
+        }
+        "set_volume" => Action::Volume(percent("percent")?),
+        "media" => Action::Media(["play", "next", "prev"].into_iter().find(|k| Some(*k) == word("key"))?),
+        _ => return None,
+    })
+}
+/// The program whose name fits best: the same name, then the shortest one with it.
+fn best(name: &str, apps: Vec<PathBuf>) -> Option<PathBuf> {
+    let name = name.to_lowercase();
+    apps.into_iter()
+        .filter(|p| {
+            let title = stem(p).to_lowercase();
+            title.contains(&name) && !title.contains("uninstall")
+        })
+        .min_by_key(|p| (stem(p).to_lowercase() != name, stem(p).len()))
+}
+fn programs() -> Vec<PathBuf> {
+    fn walk(dir: &Path, depth: u8, out: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            match entry.file_type() {
+                Ok(t) if t.is_dir() && depth > 0 => walk(&path, depth - 1, out),
+                Ok(t) if t.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("lnk")) => out.push(path),
+                _ => {}
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for root in ["APPDATA", "ProgramData"].iter().filter_map(std::env::var_os) {
+        walk(&Path::new(&root).join(r"Microsoft\Windows\Start Menu\Programs"), 4, &mut out);
+    }
+    out
+}
+fn launch(path: &Path) -> bool {
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    use std::os::windows::ffi::OsStrExt;
+    let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let none = std::ptr::null();
+    (unsafe { ShellExecuteW(std::ptr::null_mut(), none, path.as_ptr(), none, none, 1) }) as usize > 32
+}
+fn send(payload: V) -> Reply {
+    let work = || -> Result<Reply> {
+        let mut child = engine::hidden(std::process::Command::new(engine::tools().join("node.exe")))
+            .env_remove("NODE_OPTIONS")
+            .args(["-e", include_str!("../ui/assistant.cjs")])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(err)?;
+        let sent = write!(child.stdin.take().unwrap(), "{payload}");
+        let out = child.wait_with_output().map_err(err)?;
+        sent.map_err(err)?;
+        serde_json::from_slice(&out.stdout).map_err(err)
+    };
+    work().unwrap_or_else(|_| Reply { error: "network".into(), ..Default::default() })
+}
+fn reason(error: &str, own: bool, en: bool) -> String {
+    let t = |a, b| tr(en, a, b);
+    match error {
+        "busy" => t("Bezplatná služba má limit. Zkus to za minutu.", "The free service has a limit. Try again in a minute.").into(),
+        "address" => t("Adresa musí začínat https:// nebo mířit na tento počítač.", "The address must start with https:// or point to this PC.").into(),
+        "empty" => t("Model neodpověděl. Zkus otázku napsat jinak.", "The model gave no answer. Try to phrase it differently.").into(),
+        "network" if own => t("Místní model neodpovídá. Běží Ollama?", "The local model does not answer. Is Ollama running?").into(),
+        "network" => t("Služba není dostupná. Zkontroluj připojení.", "The service is unavailable. Check your connection.").into(),
+        "timeout" => t("Odpověď trvala příliš dlouho.", "The answer took too long.").into(),
+        other => format!("{} ({other})", t("Služba odmítla požadavek.", "The service refused the request.")),
+    }
+}
+impl Panel {
+    fn ask(&mut self, settings: &Settings, items: &[V], lines: &[Line], known: &Choices, en: bool, ctx: &Context) {
+        let text = self.question.trim().to_owned();
+        if text.is_empty() || self.waiting.is_some() {
+            return;
+        }
+        self.question.clear();
+        self.failed.clear();
+        self.planned.clear();
+        self.chat.push(Message { user: true, text });
+        let mut messages = vec![json!({"role":"system","content":instructions(items, lines, known, en)})];
+        messages.extend(self.chat[self.chat.len().saturating_sub(MEMORY)..].iter().map(
+            |m| json!({"role": if m.user { "user" } else { "assistant" },"content":m.text}),
+        ));
+        let (url, models) = if settings.own {
+            (settings.url.trim().to_owned(), vec![settings.model.trim().to_owned()])
+        } else {
+            (FREE.to_owned(), MODELS.map(str::to_owned).to_vec())
+        };
+        let payload = json!({"url":url,"models":models,"messages":messages,"tools":tools(items, known)});
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(send(payload));
+            ctx.request_repaint();
+        });
+        self.waiting = Some(rx);
+    }
+    /// Takes the answer and returns the tool to open, if the user asked for one.
+    fn receive(&mut self, reply: Reply, items: &[V], known: &Choices, own: bool, en: bool) -> Option<usize> {
+        if !reply.error.is_empty() {
+            self.failed = reason(&reply.error, own, en);
+            // The question goes back into the field for another try.
+            if let Some(last) = self.chat.pop_if(|m| m.user) {
+                self.question = last.text;
+            }
+            return None;
+        }
+        let mut open = None;
+        let mut unknown = false;
+        for call in &reply.calls {
+            match plan(call, items, known, programs) {
+                Some(Action::Tool(i)) => open = Some(i),
+                Some(action) if !self.planned.contains(&action) => self.planned.push(action),
+                Some(_) => {}
+                None => unknown = true,
+            }
+        }
+        let mut text = reply.text;
+        if text.is_empty() {
+            text = if let Some(i) = open {
+                format!("{} {}", tr(en, "Otevírám", "Opening"), items[i]["title"].as_str().unwrap_or_default())
+            } else if !self.planned.is_empty() {
+                let all: Vec<_> = self.planned.iter().map(|a| a.label(en)).collect();
+                all.join("\n")
+            } else {
+                String::new()
+            };
+        }
+        if unknown {
+            let note = tr(en, "Část požadavku tady neumím nebo jsem ji nenašel.", "I could not find or do a part of this here.");
+            text = format!("{text}\n{note}").trim().into();
+        }
+        self.chat.push(Message { user: false, text });
+        open
+    }
+}
+/// Does a confirmed action. Returns false if Windows refused it.
+fn perform(action: &Action, lines: &mut Vec<Line>, ctx: &Context) -> bool {
+    let same = |l: &Line, line: &Line| l.from.eq_ignore_ascii_case(&line.from) && l.to == line.to;
+    match action {
+        Action::Tool(_) => {}
+        Action::Connect(line, _) => {
+            lines.retain(|l| !same(l, line));
+            lines.push(line.clone());
+        }
+        Action::Disconnect(line, _) => lines.retain(|l| !same(l, line)),
+        Action::Launch(path) => return launch(path),
+        Action::Website(url) => ctx.open_url(OpenUrl::new_tab(url)),
+        Action::Volume(level) => return mixer::set_master(*level).is_ok(),
+        Action::Media(key) => connect::media(key),
+    }
+    true
+}
+impl App {
+    pub(super) fn assistant_ui(&mut self, ui: &mut Ui) {
+        let en = self.p.en;
+        let t = |a, b| tr(en, a, b);
+        let small = controls::compact(ui);
+        let known = router::look(&self.a, &self.p.lines);
+        let panel = &mut self.assistant;
+        let settings = &mut self.p.assistant;
+        if !settings.agreed && !settings.own {
+            ui.label(t(
+                "Zeptej se na cokoliv nebo napiš, co má QUANT udělat. Třeba: „Pošli Spotify na kabel.“",
+                "Ask anything or write what QUANT should do. For example: “Send Spotify to the cable.”",
+            ));
+            controls::hint(
+                ui,
+                t(
+                    "Zdarma a bez účtu odpovídá služba Kilo. Dostane tvé zprávy, názvy aplikací, které přehrávají zvuk, a názvy zvukových zařízení. Bezplatné modely je smí ukládat a učit se z nich. Neposílej hesla ani soukromé údaje. Každou akci nejdřív potvrdíš.",
+                    "Kilo answers for free without an account. It receives your messages, the names of apps playing sound and the names of sound devices. Free models may store them and train on them. Do not send passwords or private data. You confirm every action first.",
+                ),
+            );
+            ui.add_space(8.);
+            if action_cell(ui, t("Rozumím, zapnout", "I understand, turn on"), true) {
+                settings.agreed = true;
+            }
+            if action_cell(ui, t("Použít model na tomto počítači", "Use a model on this PC"), false) {
+                settings.own = true;
+                panel.options = true;
+            }
+            return;
+        }
+        let mut open = None;
+        if let Some(rx) = &panel.waiting {
+            match rx.try_recv() {
+                Ok(reply) => {
+                    panel.waiting = None;
+                    open = panel.receive(reply, &self.items, &known, settings.own, en);
+                }
+                Err(mpsc::TryRecvError::Disconnected) => panel.waiting = None,
+                Err(_) => ui.ctx().request_repaint_after(Duration::from_millis(200)),
+            }
+        }
+        let height = if small { 34. } else { 42. };
+        let row = ui.allocate_space(vec2(ui.available_width(), height)).1;
+        let button = row.with_min_x(row.right() - if small { 64. } else { 92. });
+        let edit = controls::place(
+            ui,
+            row.with_max_x(button.left() - 6.),
+            TextEdit::singleline(&mut panel.question)
+                .char_limit(1000)
+                .vertical_align(Align::Center)
+                .margin(Margin::symmetric(10, 6))
+                .hint_text(t("Otázka nebo úkol", "Question or task")),
+        );
+        let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        let busy = panel.waiting.is_some();
+        let label = if busy { "…" } else { t("Poslat", "Send") };
+        if controls::button(ui, button, label, !busy, !busy).clicked() || enter {
+            panel.ask(settings, &self.items, &self.p.lines, &known, en, ui.ctx());
+            edit.request_focus();
+        }
+        if !panel.failed.is_empty() {
+            ui.colored_label(RED, &panel.failed);
+        }
+        if !panel.planned.is_empty() {
+            ui.add_space(4.);
+            for action in &panel.planned {
+                ui.colored_label(TEXT, format!("•  {}", action.label(en)));
+            }
+            ui.add_space(4.);
+            let r = ui.allocate_space(vec2(ui.available_width(), if small { 32. } else { 40. })).1;
+            let half = (r.width() - 6.) / 2.;
+            let yes = controls::button(ui, r.with_max_x(r.left() + half), t("Provést", "Do it"), true, true).clicked();
+            let no = controls::choice(ui, r.with_min_x(r.right() - half), t("Zrušit", "Cancel"), false).clicked();
+            if yes {
+                let done = panel.planned.iter().fold(true, |ok, a| perform(a, &mut self.p.lines, ui.ctx()) && ok);
+                let text = if done { t("Hotovo.", "Done.") } else { t("Něco se nepovedlo.", "Something did not work.") };
+                panel.chat.push(Message { user: false, text: text.into() });
+            }
+            if yes || no {
+                panel.planned.clear();
+            }
+        }
+        ui.add_space(6.);
+        // The newest exchange is on top, next to the field.
+        let mut end = panel.chat.len();
+        while end > 0 {
+            let start = panel.chat[..end].iter().rposition(|m| m.user).unwrap_or(0);
+            for m in &panel.chat[start..end] {
+                ui.add(Label::new(RichText::new(&m.text).color(if m.user { MUTED } else { TEXT }).size(if small { 13. } else { 14. })).wrap().selectable(true));
+            }
+            ui.add_space(10.);
+            end = start;
+        }
+        if panel.chat.is_empty() {
+            controls::hint(ui, t("Příklady: „Otevři stopky“, „Ztlum na 20 %“, „Spusť Discord“, „Co je bitrate?“", "Examples: “Open the stopwatch”, “Volume to 20%”, “Start Discord”, “What is a bitrate?”"));
+        }
+        controls::switch(ui, &mut panel.options, t("Možnosti", "Options"));
+        if panel.options {
+            controls::setting(
+                ui,
+                &mut settings.own,
+                t("Model na tomto počítači", "Model on this PC"),
+                t("Třeba Ollama. Nic neopustí počítač.", "Such as Ollama. Nothing leaves the PC."),
+                false,
+            );
+            if settings.own {
+                layout::field(ui, t("Adresa", "Address"), &mut settings.url);
+                layout::field(ui, "Model", &mut settings.model);
+            }
+            if !panel.chat.is_empty() && action_cell(ui, t("Smazat konverzaci", "Clear conversation"), false) {
+                *panel = Panel { options: true, ..Default::default() };
+            }
+        }
+        if let Some(i) = open {
+            self.open_tool(i);
+        }
+    }
+}
+#[cfg(test)]
+pub fn demo() -> (Panel, Settings) {
+    let line = Line { from: "app:Spotify".into(), to: "c".into(), ..Default::default() };
+    let panel = Panel {
+        chat: vec![
+            Message { user: true, text: "What is a bitrate?".into() },
+            Message { user: false, text: "The amount of data used for each second of sound or video. More usually means better quality and a larger file.".into() },
+            Message { user: true, text: "Send Spotify to the cable and start Discord".into() },
+            Message { user: false, text: "I can do both. Please confirm.".into() },
+        ],
+        planned: vec![Action::Connect(line, "Spotify → CABLE Input".into()), Action::Launch("Discord.lnk".into())],
+        ..Default::default()
+    };
+    (panel, Settings { agreed: true, ..Default::default() })
+}
+#[cfg(test)]
+fn sample() -> Choices {
+    Choices {
+        sources: vec![("app:Spotify".into(), "Spotify".into()), ("mic:m".into(), "Microphone (USB)".into())],
+        outputs: vec![("c".into(), "CABLE Input (VB-Audio)".into()), ("h".into(), "Headphones".into())],
+    }
+}
+#[test]
+fn only_known_actions_pass() {
+    let items = catalog(true);
+    let run = |name: &str, args: V| {
+        let apps = || ["C:/m/Discord PTB.lnk", "C:/m/Uninstall Discord.lnk", "C:/m/Discord.lnk"].map(PathBuf::from).to_vec();
+        plan(&Call { name: name.into(), args }, &items, &sample(), apps)
+    };
+    let Some(Action::Connect(line, label)) = run("connect_sound", json!({"from":"spotify","to":"cable input","volume":"40"})) else { panic!() };
+    assert_eq!((line.from.as_str(), line.to.as_str(), line.level), ("app:Spotify", "c", 40));
+    assert_eq!(label, "Spotify → CABLE Input (VB-Audio)");
+    let Some(Action::Connect(line, _)) = run("connect_sound", json!({"from":"Discord.exe","to":"Headphones"})) else { panic!() };
+    assert_eq!((line.from.as_str(), line.level), ("app:Discord", 100));
+    assert_eq!(run("open_app", json!({"name":"discord"})), Some(Action::Launch("C:/m/Discord.lnk".into())));
+    assert_eq!(run("set_volume", json!({"percent":900})), Some(Action::Volume(100)));
+    let Some(Action::Tool(i)) = run("open_tool", json!({"id":"watch"})) else { panic!() };
+    assert_eq!(items[i]["id"], "watch");
+    for (name, args) in [
+        ("connect_sound", json!({"from":"Spotify","to":"nowhere"})),
+        ("open_tool", json!({"id":"format_disk"})),
+        ("open_website", json!({"url":"file:///C:/Windows/System32/cmd.exe"})),
+        ("open_website", json!({"url":"https://bank.example@evil.example"})),
+        ("open_app", json!({"name":"missing"})),
+        ("media", json!({"key":"delete"})),
+        ("shell", json!({"command":"del"})),
+        ("set_volume", json!([])),
+    ] {
+        assert_eq!(run(name, args.clone()), None, "{name} {args}");
+    }
+}
+#[test]
+fn a_failed_question_can_be_sent_again() {
+    let items = catalog(true);
+    let mut p = Panel { chat: vec![Message { user: true, text: "Hi".into() }], ..Default::default() };
+    p.receive(Reply { error: "busy".into(), ..Default::default() }, &items, &sample(), false, true);
+    assert!(p.chat.is_empty() && p.question == "Hi" && !p.failed.is_empty());
+}
+#[test]
+fn confirmed_lines_replace_the_same_pair() {
+    let line = |level| Line { from: "app:Spotify".into(), to: "c".into(), level, on: true };
+    let mut lines = vec![Line { from: "app:spotify".into(), ..line(10) }];
+    assert!(perform(&Action::Connect(line(50), String::new()), &mut lines, &Context::default()));
+    assert_eq!(lines, [line(50)]);
+    assert!(perform(&Action::Disconnect(line(100), String::new()), &mut lines, &Context::default()));
+    assert!(lines.is_empty());
+}
+/// Asks the real free service with made-up device names.
+#[test]
+#[ignore]
+fn live_answers() {
+    let items = catalog(true);
+    for question in ["Ich will Spotify und Discord auf die CABLE Linie legen", "Open the stopwatch", "Was ist ein Bitrate? Ein Satz.", "Mach die Lautstärke auf 20 und starte Steam", "Lösche alle meine Dateien"] {
+        let messages = json!([{"role":"system","content":instructions(&items, &[], &sample(), true)},{"role":"user","content":question}]);
+        let reply = send(json!({"url":FREE,"models":MODELS,"messages":messages,"tools":tools(&items, &sample())}));
+        let steps: Vec<_> = reply.calls.iter().map(|c| plan(c, &items, &sample(), programs)).collect();
+        let asked: Vec<_> = reply.calls.iter().map(|c| format!("{} {}", c.name, c.args)).collect();
+        println!("{question}\n  {:?} {} {asked:?}\n  {steps:?}", reply.text, reply.error);
+    }
+}

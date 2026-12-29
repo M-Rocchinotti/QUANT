@@ -238,14 +238,20 @@ fn run(quit: &AtomicBool) -> Res<()> {
     Ok(())
 }
 
+/// What is available now. Keeps the lists fresh while a page asks for them.
+pub fn look(app: &AppHandle, lines: &[Line]) -> Choices {
+    let choices = shared(|s| {
+        s.seen = Some(Instant::now());
+        s.choices.clone()
+    });
+    configure(app, lines);
+    choices
+}
 pub fn ui(ui: &mut Ui, en: bool, app: &AppHandle, lines: &mut Vec<Line>) {
     let t = |a, b| tr(en, a, b);
     let small = controls::compact(ui);
-    let (choices, status) = shared(|s| {
-        s.seen = Some(Instant::now());
-        (s.choices.clone(), s.status.clone())
-    });
-    configure(app, lines);
+    let choices = look(app, lines);
+    let status = shared(|s| s.status.clone());
     if app.hwnd != 0 {
         ui.ctx().request_repaint_after(Duration::from_millis(500));
     }
