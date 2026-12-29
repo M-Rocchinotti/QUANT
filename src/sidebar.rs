@@ -638,3 +638,38 @@ fn side_bar_cost() {
         unsafe { DestroyWindow(bar.window) };
     }
 }
+/// Runs the real thread of the bar and prints its processor time while nothing
+/// happens: `cargo test -- --ignored --nocapture side_bar_idle`.
+#[test]
+#[ignore = "Shows the side bar on the screen for some seconds"]
+fn side_bar_idle() {
+    use windows_sys::Win32::{Foundation::FILETIME, System::Threading::{GetCurrentThread, GetThreadTimes}};
+    let app = headless::mock().a;
+    let quit = app.quit.clone();
+    SHARED.lock().unwrap().settings = Some(Settings { on: true, ..Default::default() });
+    let bar = std::thread::spawn(move || {
+        run(app, false);
+        let mut t = [FILETIME::default(); 4];
+        let [a, b, kernel, user] = &mut t;
+        unsafe { GetThreadTimes(GetCurrentThread(), a, b, kernel, user) };
+        (t[2].dwLowDateTime + t[3].dwLowDateTime) as f64 / 10_000.
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    let thread = SHARED.lock().unwrap().thread;
+    let window = unsafe { FindWindowW(windows_sys::w!("QUANTSideBar"), null()) };
+    let width = || {
+        let mut r = RECT::default();
+        unsafe { GetWindowRect(window, &mut r) };
+        r.right - r.left
+    };
+    let handle = width();
+    for open in [true, false] {
+        unsafe { PostThreadMessageW(thread, TOGGLE, 0, 0) };
+        std::thread::sleep(Duration::from_millis(700));
+        assert_eq!(width() > handle, open);
+    }
+    std::thread::sleep(Duration::from_secs(9));
+    quit.store(true, SeqCst);
+    unsafe { PostThreadMessageW(thread, WM_NULL, 0, 0) };
+    println!("{} ms of processor time in 11 seconds, with opening once", bar.join().unwrap());
+}
