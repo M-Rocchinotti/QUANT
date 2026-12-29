@@ -32,7 +32,8 @@ impl Default for Settings {
 enum Action {
     /// Position in the tool list.
     Tool(usize),
-    Connect(Line, String),
+    /// The user fills in an end that is still empty.
+    Connect(Line),
     Disconnect(Line, String),
     /// A shortcut from the Start menu.
     Launch(PathBuf),
@@ -41,11 +42,12 @@ enum Action {
     Media(&'static str),
 }
 impl Action {
-    fn label(&self, en: bool) -> String {
+    fn label(&self, known: &Choices, en: bool) -> String {
         let t = |a, b| tr(en, a, b);
         match self {
             Self::Tool(_) => String::new(),
-            Self::Connect(line, name) => format!("{} {name} ({} %)", t("Propojit", "Connect"), line.level),
+            Self::Connect(line) if line.complete() => format!("{} {} ({} %)", t("Propojit", "Connect"), title(line, known), line.level),
+            Self::Connect(_) => t("Vyber odkud a kam:", "Choose where the sound comes from and where it goes:").into(),
             Self::Disconnect(_, name) => format!("{} {name}", t("Odpojit", "Disconnect")),
             Self::Launch(path) => format!("{} {}", t("Spustit", "Start"), stem(path)),
             Self::Website(url) => format!("{} {url}", t("Otevřít", "Open")),
@@ -98,9 +100,9 @@ fn tools(items: &[V], known: &Choices) -> V {
         schema("open_tool", "Open a tool inside QUANT", json!({"id":{"type":"string","enum":ids}}), &["id"]),
         schema(
             "connect_sound",
-            "Copy the sound of one app or microphone to one more output. The app keeps playing on its normal output too. Call once per pair.",
+            "Create a sound line: copy the sound of one app or microphone to one more output. The app keeps playing on its normal output too. Call once per pair. Leave out from or to if the user did not name it, then the user picks it from a list here in the chat.",
             json!({"from":from,"to":to,"volume":{"type":"integer","minimum":0,"maximum":100}}),
-            &["from", "to"],
+            &[],
         ),
         schema("disconnect_sound", "Remove such a copy", json!({"from":from,"to":to}), &["from", "to"]),
         schema("open_app", "Start a program installed on this PC", json!({"name":{"type":"string"}}), &["name"]),
@@ -114,12 +116,13 @@ fn instructions(items: &[V], lines: &[Line], known: &Choices, en: bool) -> Strin
         .iter()
         .filter_map(|i| Some(format!("{}: {} ({})", i["id"].as_str()?, i["title"].as_str()?, i["sub"].as_str()?)))
         .collect();
-    let now: Vec<_> = lines.iter().filter(|l| !l.from.is_empty() && !l.to.is_empty()).map(|l| title(l, known)).collect();
+    let now: Vec<_> = lines.iter().filter(|l| l.complete()).map(|l| title(l, known)).collect();
     format!(
         "You are the assistant in QUANT, a Windows toolkit. Answer briefly, in plain text without Markdown, in the language of the user. \
          The interface language is {}. Call functions only when the user wants something done. Call several at once when needed. \
          The user confirms every action, so never claim that it is already done. If no function fits, say so and explain how to do it by hand. \
-         For Discord or OBS an app must go to a virtual cable output. If no output is a cable, say that one such as VB-CABLE has to be installed first. \
+         For anything about sound lines use connect_sound or disconnect_sound right here, also for a vague wish such as help with lines. Never open the mixer tool for that. \
+         Use open_tool only when the user wants to see a tool. For Discord or OBS an app must go to a virtual cable output. If no output is a cable, say that one such as VB-CABLE has to be installed first and offer https://vb-audio.com/Cable/. \
          Sound lines now: {}.\nTools:\n{}",
         if en { "English" } else { "Czech" },
         if now.is_empty() { "none".into() } else { now.join("; ") },
@@ -153,17 +156,24 @@ fn plan(call: &Call, items: &[V], known: &Choices, apps: impl FnOnce() -> Vec<Pa
             Action::Tool(items.iter().position(|i| i["id"] == id)?)
         }
         name @ ("connect_sound" | "disconnect_sound") => {
-            let from = word("from")?;
             // An app that is silent now is not in the list yet.
-            let bare = from.trim_start_matches("app:").trim_end_matches(".exe");
+            let from = word("from").map(|from| {
+                let bare = from.trim_start_matches("app:").trim_end_matches(".exe");
+                find(&known.sources, bare).unwrap_or_else(|| format!("app:{bare}"))
+            });
+            let to = word("to").and_then(|to| find(&known.outputs, to));
             let line = Line {
-                from: find(&known.sources, bare).unwrap_or_else(|| format!("app:{bare}")),
-                to: find(&known.outputs, word("to")?)?,
+                from: from.unwrap_or_default(),
+                to: to.unwrap_or_default(),
                 level: percent("volume").unwrap_or(100),
                 on: true,
             };
-            let label = title(&line, known);
-            if name == "connect_sound" { Action::Connect(line, label) } else { Action::Disconnect(line, label) }
+            if name == "connect_sound" {
+                Action::Connect(line)
+            } else {
+                let label = line.complete().then(|| title(&line, known))?;
+                Action::Disconnect(line, label)
+            }
         }
         "open_app" => Action::Launch(best(word("name")?, apps())?),
         "open_website" => {
@@ -287,12 +297,16 @@ impl Panel {
                 None => unknown = true,
             }
         }
+        // The line is set up here, so the chat stays open.
+        if self.planned.iter().any(|a| matches!(a, Action::Connect(_))) {
+            open = None;
+        }
         let mut text = reply.text;
         if text.is_empty() {
             text = if let Some(i) = open {
                 format!("{} {}", tr(en, "Otevírám", "Opening"), items[i]["title"].as_str().unwrap_or_default())
             } else if !self.planned.is_empty() {
-                let all: Vec<_> = self.planned.iter().map(|a| a.label(en)).collect();
+                let all: Vec<_> = self.planned.iter().map(|a| a.label(known, en)).collect();
                 all.join("\n")
             } else {
                 String::new()
@@ -311,7 +325,7 @@ fn perform(action: &Action, lines: &mut Vec<Line>, ctx: &Context) -> bool {
     let same = |l: &Line, line: &Line| l.from.eq_ignore_ascii_case(&line.from) && l.to == line.to;
     match action {
         Action::Tool(_) => {}
-        Action::Connect(line, _) => {
+        Action::Connect(line) => {
             lines.retain(|l| !same(l, line));
             lines.push(line.clone());
         }
@@ -388,13 +402,23 @@ impl App {
         }
         if !panel.planned.is_empty() {
             ui.add_space(4.);
-            for action in &panel.planned {
-                ui.colored_label(TEXT, format!("•  {}", action.label(en)));
+            let mut remove = None;
+            for (i, action) in panel.planned.iter_mut().enumerate() {
+                ui.colored_label(TEXT, format!("•  {}", action.label(&known, en)));
+                if let Action::Connect(line) = action
+                    && ui.push_id(i, |ui| router::ends(ui, line, &known, en)).inner
+                {
+                    remove = Some(i);
+                }
             }
+            if let Some(i) = remove {
+                panel.planned.remove(i);
+            }
+            let ready = panel.planned.iter().all(|a| !matches!(a, Action::Connect(line) if !line.complete()));
             ui.add_space(4.);
             let r = ui.allocate_space(vec2(ui.available_width(), if small { 32. } else { 40. })).1;
             let half = (r.width() - 6.) / 2.;
-            let yes = controls::button(ui, r.with_max_x(r.left() + half), t("Provést", "Do it"), true, true).clicked();
+            let yes = controls::button(ui, r.with_max_x(r.left() + half), t("Provést", "Do it"), ready, ready).clicked();
             let no = controls::choice(ui, r.with_min_x(r.right() - half), t("Zrušit", "Cancel"), false).clicked();
             if yes {
                 let done = panel.planned.iter().fold(true, |ok, a| perform(a, &mut self.p.lines, ui.ctx()) && ok);
@@ -451,7 +475,7 @@ pub fn demo() -> (Panel, Settings) {
             Message { user: true, text: "Send Spotify to the cable and start Discord".into() },
             Message { user: false, text: "I can do both. Please confirm.".into() },
         ],
-        planned: vec![Action::Connect(line, "Spotify → CABLE Input".into()), Action::Launch("Discord.lnk".into())],
+        planned: vec![Action::Connect(line), Action::Connect(Line { from: "app:Discord".into(), ..Default::default() }), Action::Launch("Discord.lnk".into())],
         ..Default::default()
     };
     (panel, Settings { agreed: true, ..Default::default() })
@@ -470,17 +494,21 @@ fn only_known_actions_pass() {
         let apps = || ["C:/m/Discord PTB.lnk", "C:/m/Uninstall Discord.lnk", "C:/m/Discord.lnk"].map(PathBuf::from).to_vec();
         plan(&Call { name: name.into(), args }, &items, &sample(), apps)
     };
-    let Some(Action::Connect(line, label)) = run("connect_sound", json!({"from":"spotify","to":"cable input","volume":"40"})) else { panic!() };
+    let Some(Action::Connect(line)) = run("connect_sound", json!({"from":"spotify","to":"cable input","volume":"40"})) else { panic!() };
     assert_eq!((line.from.as_str(), line.to.as_str(), line.level), ("app:Spotify", "c", 40));
-    assert_eq!(label, "Spotify → CABLE Input (VB-Audio)");
-    let Some(Action::Connect(line, _)) = run("connect_sound", json!({"from":"Discord.exe","to":"Headphones"})) else { panic!() };
+    assert_eq!(title(&line, &sample()), "Spotify → CABLE Input (VB-Audio)");
+    let Some(Action::Connect(line)) = run("connect_sound", json!({"from":"Discord.exe","to":"Headphones"})) else { panic!() };
     assert_eq!((line.from.as_str(), line.level), ("app:Discord", 100));
     assert_eq!(run("open_app", json!({"name":"discord"})), Some(Action::Launch("C:/m/Discord.lnk".into())));
     assert_eq!(run("set_volume", json!({"percent":900})), Some(Action::Volume(100)));
+    // What is missing or unknown is chosen by the user.
+    for args in [json!({}), json!({"to":"nowhere"})] {
+        assert_eq!(run("connect_sound", args), Some(Action::Connect(Line::default())));
+    }
     let Some(Action::Tool(i)) = run("open_tool", json!({"id":"watch"})) else { panic!() };
     assert_eq!(items[i]["id"], "watch");
     for (name, args) in [
-        ("connect_sound", json!({"from":"Spotify","to":"nowhere"})),
+        ("disconnect_sound", json!({"from":"Spotify","to":"nowhere"})),
         ("open_tool", json!({"id":"format_disk"})),
         ("open_website", json!({"url":"file:///C:/Windows/System32/cmd.exe"})),
         ("open_website", json!({"url":"https://bank.example@evil.example"})),
@@ -500,10 +528,18 @@ fn a_failed_question_can_be_sent_again() {
     assert!(p.chat.is_empty() && p.question == "Hi" && !p.failed.is_empty());
 }
 #[test]
+fn lines_are_set_up_in_the_chat() {
+    let call = |name: &str, args| Call { name: name.into(), args };
+    let mut p = Panel::default();
+    let calls = vec![call("open_tool", json!({"id":"mixer"})), call("connect_sound", json!({"from":"Spotify"}))];
+    assert_eq!(p.receive(Reply { calls, ..Default::default() }, &catalog(true), &sample(), false, true), None);
+    assert!(matches!(&p.planned[..], [Action::Connect(line)] if line.from == "app:Spotify" && line.to.is_empty()));
+}
+#[test]
 fn confirmed_lines_replace_the_same_pair() {
     let line = |level| Line { from: "app:Spotify".into(), to: "c".into(), level, on: true };
     let mut lines = vec![Line { from: "app:spotify".into(), ..line(10) }];
-    assert!(perform(&Action::Connect(line(50), String::new()), &mut lines, &Context::default()));
+    assert!(perform(&Action::Connect(line(50)), &mut lines, &Context::default()));
     assert_eq!(lines, [line(50)]);
     assert!(perform(&Action::Disconnect(line(100), String::new()), &mut lines, &Context::default()));
     assert!(lines.is_empty());
@@ -513,7 +549,7 @@ fn confirmed_lines_replace_the_same_pair() {
 #[ignore]
 fn live_answers() {
     let items = catalog(true);
-    for question in ["Ich will Spotify und Discord auf die CABLE Linie legen", "Open the stopwatch", "Was ist ein Bitrate? Ein Satz.", "Mach die Lautstärke auf 20 und starte Steam", "Lösche alle meine Dateien"] {
+    for question in ["Kannst du mir helfen, im App Mixer Lines zu erstellen?", "Ich will Spotify und Discord auf die CABLE Linie legen", "Open the stopwatch", "Was ist ein Bitrate? Ein Satz.", "Mach die Lautstärke auf 20 und starte Steam", "Lösche alle meine Dateien"] {
         let messages = json!([{"role":"system","content":instructions(&items, &[], &sample(), true)},{"role":"user","content":question}]);
         let reply = send(json!({"url":FREE,"models":MODELS,"messages":messages,"tools":tools(&items, &sample())}));
         let steps: Vec<_> = reply.calls.iter().map(|c| plan(c, &items, &sample(), programs)).collect();
