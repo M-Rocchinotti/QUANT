@@ -19,6 +19,7 @@ pub struct Panel {
     needs_keys: bool,
     pub needs_source: bool,
 }
+const PROJECT: &str = "https://github.com/noqter/QUANT";
 const REPORTS: &str = "https://github.com/noqter/QUANT/issues";
 /// Everyone who wrote code in the project. Bots are left out.
 const CREDITS: [&str; 7] = [
@@ -1769,6 +1770,14 @@ impl App {
                 }
             }
         });
+        ui.add_space(6.);
+        let r = ui.allocate_space(vec2(ui.available_width(), 34.)).1;
+        if controls::choice(ui, r, t("Projekt QUANT na GitHubu", "QUANT on GitHub"), false)
+            .on_hover_text(PROJECT)
+            .clicked()
+        {
+            ui.ctx().open_url(OpenUrl::new_tab(PROJECT));
+        }
         ui.add_space(10.);
         ui.horizontal(|ui| {
             ui.label(
