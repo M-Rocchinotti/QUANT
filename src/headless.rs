@@ -265,6 +265,7 @@ fn preview() {
             ("finder", 0),
             ("display", 0),
             ("mixer", 0),
+            ("lines", 0),
             ("mic", 0),
             ("boost", 0),
             ("high", 0),
@@ -441,7 +442,7 @@ fn preview() {
                 "case" => 51,
                 "finder" => 2,
                 "display" => 65,
-                "mixer" => 66,
+                "mixer" | "lines" => 66,
                 "mic" | "boost" | "high" | "listen" | "monitor" => 67,
                 "phone" | "sharing" => 68,
                 "voice" => 72,
@@ -479,6 +480,8 @@ fn preview() {
             a.mixer.stop_listening();
             a.hello = name == "hello";
             a.updates.updated = name == "updated";
+            a.mixer.lines = name == "lines";
+            a.p.lines = mixer::router::demo();
             if name == "high" {
                 a.mixer.high_example();
             }

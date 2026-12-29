@@ -366,6 +366,8 @@ struct Prefs {
     limit: limiter::Settings,
     look: look::Settings,
     shot: shot::Settings,
+    /// Sound lines from apps and microphones to outputs.
+    lines: Vec<mixer::router::Line>,
     /// The version that last ran, to say once that QUANT was updated.
     seen: String,
 }
@@ -425,6 +427,7 @@ impl Default for Prefs {
             limit: Default::default(),
             look: Default::default(),
             shot: Default::default(),
+            lines: Default::default(),
             seen: String::new(),
         }
     }
@@ -750,6 +753,7 @@ impl App {
         desktop::configure(&self.a, self.p.en);
         sidebar::configure(&self.a, self.p.en);
         shot::configure(&self.p.shot, self.p.record.sounds, self.p.en);
+        mixer::router::configure(&self.a, &self.p.lines);
     }
     fn persist(&mut self) {
         // The size changes with every step of a drag. Save it once, at the end.
