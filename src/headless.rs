@@ -1643,7 +1643,7 @@ fn cutter_saves_what_the_handles_show() {
         }
         // The handle sits above the time field; take the left edge of the green bar.
         let bar = out.shapes.iter().find_map(|op| match &op.shape {
-            Shape::Rect(r) if r.fill == layout::green() && r.rect.height() == 6. => Some(r.rect),
+            Shape::Rect(r) if r.fill == layout::green() && (r.rect.height() - (size.y > 400.) as u8 as f32 * 10.) == 12. => Some(r.rect),
             _ => None,
         }).unwrap();
         let (from, to) = (bar.left_center(), bar.left_center() + vec2(bar.width() / 4., 0.));
@@ -1654,8 +1654,18 @@ fn cutter_saves_what_the_handles_show() {
         frame(&mut a, vec![press(to, false)]);
         out = frame(&mut a, vec![]);
         assert!(text(&out, "From 00:01.00").is_some(), "small {small}");
+        // The end can be taken right after the start, with a press that misses it a little.
+        let (from, to) = (bar.right_center() - vec2(3., 0.), bar.left_center() + vec2(bar.width() * 0.75, 0.));
+        frame(&mut a, vec![E::PointerMoved(from)]);
+        frame(&mut a, vec![press(from, true)]);
+        out = frame(&mut a, vec![]);
+        assert!(text(&out, "From 00:01.00").is_some() && text(&out, "To 00:04.00").is_some(), "small {small}");
+        frame(&mut a, vec![E::PointerMoved(to)]);
+        frame(&mut a, vec![press(to, false)]);
+        out = frame(&mut a, vec![]);
+        assert!(text(&out, "From 00:01.00").is_some() && text(&out, "To 00:03.0").is_some(), "small {small}");
         // Type the end into its field.
-        let end = text(&out, "To 00:04.00").unwrap();
+        let end = text(&out, "To 00:03.0").unwrap();
         frame(&mut a, vec![E::PointerMoved(end)]);
         frame(&mut a, vec![press(end, true)]);
         frame(&mut a, vec![press(end, false)]);

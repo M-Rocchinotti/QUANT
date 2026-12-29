@@ -846,9 +846,8 @@ struct FramePreview {
     updated: Option<Instant>,
     pending: Option<mpsc::Receiver<(u64, Option<f64>, Option<ColorImage>)>>,
     texture: Option<TextureHandle>,
-    /// The cutter keeps its start and end here, and which of them moved last.
-    range: Option<[f64; 2]>,
-    end: bool,
+    /// The parts that the cutter keeps.
+    parts: Option<cut::Parts>,
 }
 impl FramePreview {
     /// Loads the picture at `at` (in hundredths of a second) and draws it into `r`.
