@@ -51,7 +51,7 @@ unsafe extern "system" fn draw(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             | if style == 0 {
                 DT_WORDBREAK | DT_END_ELLIPSIS
             } else {
-                DT_SINGLELINE | DT_VCENTER
+                DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS
             };
         DrawTextW(dc, label.as_ptr(), n, &mut r, flags);
         SelectObject(dc, old);

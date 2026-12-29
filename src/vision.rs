@@ -94,7 +94,7 @@ pub fn grab(area: RECT, limit: u32) -> Result<image::RgbImage> {
     }
     Ok(img)
 }
-fn recognize(img: &image::RgbImage, lang: &str) -> windows::core::Result<String> {
+pub(super) fn recognize(img: &image::RgbImage, lang: &str) -> windows::core::Result<String> {
     use windows::{
         Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap},
         Media::Ocr::OcrEngine,

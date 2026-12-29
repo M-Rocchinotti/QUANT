@@ -1323,6 +1323,7 @@ impl App {
                     t("Uložit klip", "Save clip"),
                     t("Otevřít QUANT", "Open QUANT"),
                     t("Snímek obrazovky", "Screenshot"),
+                    t("Zkopírovat text z obrazovky", "Copy text from screen"),
                 ]
                 .iter()
                 .enumerate()
