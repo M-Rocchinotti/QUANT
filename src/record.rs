@@ -1327,6 +1327,7 @@ impl App {
                     t("Stopky: kolo", "Stopwatch: lap"),
                     t("Stopky: reset", "Stopwatch: reset"),
                     t("Stopky: stop a skrýt", "Stopwatch: stop and hide"),
+                    t("Postranní lišta", "Side bar"),
                 ]
                 .iter()
                 .enumerate()

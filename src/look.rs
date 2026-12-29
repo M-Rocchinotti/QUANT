@@ -275,6 +275,10 @@ impl App {
             number(ui, t("Hustota skla (%)", "Glass tint (%)"), &mut look.glass_density, 0, 100);
         }
         ui.add_space(8.);
+        // from sidebar.rs: the handle on the edge of the screen
+        if let Err(e) = sidebar::switch_ui(ui, &self.a, en) {
+            self.notice = record::message(en, &e);
+        }
         if layout::action_cell(ui, t("Výchozí vzhled", "Reset look"), false) {
             *look = Settings {
                 hidden: std::mem::take(&mut look.hidden),

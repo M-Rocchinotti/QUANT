@@ -31,6 +31,7 @@ mod suite;
 mod tabs;
 mod stopwatch;
 mod desktop;
+mod sidebar;
 mod symbols;
 mod tools;
 mod updates;
@@ -744,6 +745,7 @@ impl App {
         );
         stopwatch::configure(self.p.watch, self.p.en);
         desktop::configure(&self.a, self.p.en);
+        sidebar::configure(&self.a, self.p.en);
         shot::configure(&self.p.shot, self.p.record.sounds, self.p.en);
     }
     fn persist(&mut self) {
