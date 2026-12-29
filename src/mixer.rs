@@ -7,6 +7,8 @@ use windows::{
     },
     core::Interface,
 };
+#[path = "router.rs"]
+pub mod router;
 type Res<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 use controls::{font, place, tooltip};
@@ -808,6 +810,8 @@ pub struct Panel {
     pending: [bool; 2],
     errors: [String; 2],
     only_active: bool,
+    /// The app mixer shows the lines between apps and outputs.
+    pub lines: bool,
 }
 impl Panel {
     pub fn tab(&self) -> usize {
@@ -1087,6 +1091,15 @@ impl App {
         let en = self.p.en;
         let t = |a, b| tr(en, a, b);
         let p = &mut self.mixer;
+        if !mic {
+            let mut tab = usize::from(p.lines);
+            controls::tabs(ui, "mixer-mode", &mut tab, &[t("Hlasitost", "Levels"), t("Linky", "Lines")]);
+            ui.add_space(if controls::compact(ui) { 7. } else { 10. });
+            p.lines = tab == 1;
+            if p.lines {
+                return router::ui(ui, en, &self.a, &mut self.p.lines);
+            }
+        }
         let i = mic as usize;
         if self.a.hwnd != 0 {
             p.read(mic);
