@@ -1498,7 +1498,7 @@ impl App {
         if ty == "narration" {
             let folder = self.p.folder.clone();
             self.narration
-                .ui(ui, en, &mut self.p.narration, &folder, self.a.hwnd != 0);
+                .ui(ui, en, &mut self.p.narration, &folder, self.a.hwnd);
             return;
         }
         if matches!(
