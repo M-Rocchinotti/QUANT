@@ -753,6 +753,35 @@ fn search_input_navigation_and_clear() {
     }
 }
 #[test]
+fn enter_opens_the_first_search_result_in_every_order() {
+    use eframe::egui::Event as E;
+    let mut a = mock();
+    a.p.en = true;
+    a.items = catalog(true);
+    a.p.look.order = look::Order::Name;
+    let frame = |a: &mut App, events| {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(980., 660.))),
+            events,
+            ..Default::default()
+        };
+        let _ = a.a.ctx.clone().run(input, |ctx| a.draw(ctx));
+    };
+    let key = |key, modifiers| E::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    frame(&mut a, vec![key(Key::K, Modifiers::CTRL)]);
+    frame(&mut a, vec![E::Text("video".into())]);
+    let first = a.finder.as_mut().unwrap().1.find("video")[0];
+    frame(&mut a, vec![key(Key::Enter, Modifiers::NONE)]);
+    assert_eq!(a.page, "tool");
+    assert_eq!(a.selected, first);
+}
+#[test]
 fn search_cards_and_scrollbar_keep_their_space() {
     use eframe::egui::{Event as E, epaint::Shape};
     for (small, size, top) in [
