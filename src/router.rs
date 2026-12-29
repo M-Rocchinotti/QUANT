@@ -255,72 +255,139 @@ pub fn ui(ui: &mut Ui, en: bool, app: &AppHandle, lines: &mut Vec<Line>) {
     if app.hwnd != 0 {
         ui.ctx().request_repaint_after(Duration::from_millis(500));
     }
+    // A saved app or device stays readable while it is away.
+    let name = |known: &[(String, String)], value: &str| {
+        let found = known.iter().find(|(id, _)| id == value).map(|(_, name)| name.clone());
+        found.unwrap_or_else(|| value.strip_prefix("app:").unwrap_or(t("Odpojené zařízení", "Disconnected device")).into())
+    };
     controls::hint(
         ui,
         t(
-            "Každá linka přidá kopii zvuku na další výstup. Aplikace hraje dál i tam, kde hrála.",
-            "Each line adds a copy of the sound to another output. The app also keeps playing where it did.",
+            "Linka pošle zvuk aplikace nebo mikrofonu ještě na jedno místo. Tam, kde hraje teď, hraje dál.",
+            "A line sends the sound of an app or microphone to one more place. It keeps playing where it plays now.",
         ),
     );
+    let cable = choices.outputs.iter().find(|(_, name)| is_cable(name));
     let mut remove = None;
     for (i, line) in lines.iter_mut().enumerate() {
         ui.push_id(i, |ui| {
-            let r = ui.allocate_space(vec2(ui.available_width(), if small { 32. } else { 40. })).1;
-            let cross = r.with_min_x(r.right() - 28.);
+            let height = if small { 32. } else { 40. };
+            let r = ui.allocate_space(vec2(ui.available_width(), height + 18.)).1;
+            let cross = Rect::from_min_max(pos2(r.right() - 28., r.top() + 18.), r.max);
             let half = (cross.left() - r.left() - 34.) / 2.;
-            let from = r.with_max_x(r.left() + half);
-            let to = Rect::from_min_size(pos2(from.right() + 26., r.top()), vec2(half, r.height()));
-            // A saved app or device stays readable while it is away.
-            let list = |known: &[(String, String)], value: &str| {
-                let mut list = known.to_vec();
-                if !value.is_empty() && !list.iter().any(|(id, _)| id == value) {
-                    let name = value.strip_prefix("app:").unwrap_or(t("Odpojené zařízení", "Disconnected device"));
-                    list.push((value.into(), name.into()));
-                }
+            let from = Rect::from_min_size(pos2(r.left(), cross.top()), vec2(half, height));
+            let to = from.translate(vec2(half + 26., 0.));
+            for (area, title) in [
+                (from, t("VSTUP: zvuk z", "INPUT: sound from")),
+                (to, t("VÝSTUP: hraje i na", "OUTPUT: also plays on")),
+            ] {
+                ui.painter().text(area.left_top() - vec2(0., 4.), Align2::LEFT_BOTTOM, title, font(11., true), MUTED);
+            }
+            let mut sources: Vec<_> = choices.sources.iter().map(|(id, name)| (id.clone(), described(id, name, en))).collect();
+            let mut outputs = choices.outputs.clone();
+            for (list, known, value) in [(&mut sources, &choices.sources, &line.from), (&mut outputs, &choices.outputs, &line.to)] {
                 if value.is_empty() {
                     list.insert(0, (String::new(), t("Vybrat…", "Choose…").into()));
+                } else if !list.iter().any(|(id, _)| id == value) {
+                    list.push((value.clone(), described(value, &name(known, value), en)));
                 }
-                list
-            };
-            let sources = list(&choices.sources, &line.from);
-            let outputs = list(&choices.outputs, &line.to);
+            }
             controls::combo(ui, from, "from", t("Odkud", "From"), &mut line.from, &sources);
             controls::combo(ui, to, "to", t("Kam", "To"), &mut line.to, &outputs);
-            ui.painter().text(pos2(from.right() + 13., r.center().y), Align2::CENTER_CENTER, "→", font(15., false), MUTED);
+            ui.painter().text(pos2(from.right() + 13., from.center().y), Align2::CENTER_CENTER, "→", font(15., false), MUTED);
             if controls::choice(ui, cross, "×", false).on_hover_text(t("Odebrat linku", "Remove line")).clicked() {
                 remove = Some(i);
             }
             controls::number(ui, t("Hlasitost (%)", "Volume (%)"), &mut line.level, 0, 100);
             let now = status.iter().find(|(key, _)| key.0 == line.from && key.1 == line.to).map(|s| s.1);
-            let text = match now {
-                _ if line.from.is_empty() || line.to.is_empty() => t("Vyber zdroj a výstup.", "Choose a source and an output."),
-                _ if !line.on => t("Vypnuto", "Off"),
-                Some(Status::Playing) => t("Propojeno", "Connected"),
-                Some(Status::Same) => t("Aplikace už na tomto výstupu hraje.", "The app already plays on this output."),
-                Some(Status::Failed) => t("Zařízení není dostupné. Zkouším to znovu.", "Device unavailable. Trying again."),
-                _ => t("Čeká na zvuk z aplikace.", "Waiting for sound from the app."),
-            };
-            controls::setting(ui, &mut line.on, t("Zapnuto", "On"), text, false);
+            let text = sentence(line, now, &name(&choices.sources, &line.from), &name(&choices.outputs, &line.to), en);
+            controls::setting(ui, &mut line.on, t("Zapnuto", "On"), &text, false);
             ui.add_space(if small { 4. } else { 10. });
         });
     }
     if let Some(i) = remove {
         lines.remove(i);
     }
-    if layout::action_cell(ui, t("+ Přidat linku", "+ Add line"), lines.is_empty()) && lines.len() < 16 {
+    // The other end of the cable is a microphone for other programs.
+    if let Some((_, name)) = cable.filter(|(id, _)| lines.iter().any(|l| l.to == *id)) {
+        ui.colored_label(layout::TEXT, format!("{} {}.", t("Poslední krok: v Discordu nebo OBS vyber jako mikrofon", "Last step: in Discord or OBS choose this as the microphone:"), other_end(name)));
+        ui.add_space(6.);
+    }
+    if layout::action_cell(ui, t("+ Přidat linku", "+ Add line"), false) && lines.len() < 16 {
         lines.push(Line::default());
     }
-    let cable = |name: &str| ["cable", "voicemeeter", "virtual"].iter().any(|v| name.to_lowercase().contains(v));
-    if !choices.outputs.is_empty() && !choices.outputs.iter().any(|(_, name)| cable(name)) {
+    if let Some((id, _)) = cable {
+        // Music and voice together for the others in a call.
+        let has = |prefix: &str| lines.iter().any(|l| l.to == *id && l.from.starts_with(prefix));
+        if !(has("app:") && has("mic:")) && layout::action_cell(ui, t("Ostatní v hovoru mají slyšet mou hudbu", "Others in a call should hear my music"), lines.is_empty()) {
+            for prefix in ["app:", "mic:"] {
+                if !lines.iter().any(|l| l.to == *id && l.from.starts_with(prefix)) {
+                    let from = music(&choices.sources, prefix).unwrap_or_default();
+                    lines.push(Line { from, to: id.clone(), ..Default::default() });
+                }
+            }
+        }
+    } else if !choices.outputs.is_empty() {
+        ui.add_space(8.);
+        ui.label(RichText::new(t("Zvuk do Discordu nebo OBS", "Sound into Discord or OBS")).strong());
         controls::hint(
             ui,
             t(
-                "Pro Discord nebo OBS je potřeba virtuální kabel, třeba zdarma VB-CABLE.",
-                "To reach Discord or OBS you need a virtual cable, such as the free VB-CABLE.",
+                "K tomu je potřeba virtuální kabel. Je to ovladač Windows, který QUANT nesmí přibalit. VB-CABLE je zdarma:",
+                "This needs a virtual cable. It is a Windows driver that QUANT may not include. VB-CABLE is free:",
             ),
         );
-        ui.hyperlink_to("vb-audio.com/Cable", "https://vb-audio.com/Cable/");
+        for step in [
+            t("1.  Stáhni VB-CABLE a rozbal ho.", "1.  Download VB-CABLE and unpack it."),
+            t("2.  Spusť VBCABLE_Setup_x64 jako správce a restartuj počítač.", "2.  Run VBCABLE_Setup_x64 as administrator and restart the PC."),
+            t("3.  Vrať se sem. QUANT kabel najde sám.", "3.  Come back here. QUANT finds the cable on its own."),
+        ] {
+            ui.label(step);
+        }
+        ui.add_space(4.);
+        if layout::action_cell(ui, t("Otevřít stránku VB-CABLE", "Open the VB-CABLE page"), false) {
+            ui.ctx().open_url(OpenUrl::new_tab("https://vb-audio.com/Cable/"));
+        }
     }
+}
+fn is_cable(name: &str) -> bool {
+    ["cable", "voicemeeter", "virtual"].iter().any(|v| name.to_lowercase().contains(v))
+}
+/// What goes into "CABLE Input" comes out of the microphone "CABLE Output".
+fn other_end(name: &str) -> String {
+    name.replace("Input", "Output")
+}
+/// "App · Discord" and "Microphone · …" keep the two kinds of sources apart.
+fn described(id: &str, name: &str, en: bool) -> String {
+    match id.split_once(':') {
+        Some(("app", _)) => format!("{} · {name}", tr(en, "Aplikace", "App")),
+        Some(("mic", _)) if ["mic", "mik"].iter().any(|v| name.to_lowercase().starts_with(v)) => name.into(),
+        Some(("mic", _)) => format!("{} · {name}", tr(en, "Mikrofon", "Microphone")),
+        _ => name.into(),
+    }
+}
+/// Says in one sentence what the line does right now.
+fn sentence(line: &Line, status: Option<Status>, from: &str, to: &str, en: bool) -> String {
+    let t = |a, b| tr(en, a, b);
+    match status {
+        _ if line.from.is_empty() => t("Vyber vlevo, čí zvuk chceš poslat.", "Choose on the left whose sound to send.").into(),
+        _ if line.to.is_empty() => format!("{} {from}.", t("Vyber vpravo, kde má ještě hrát", "Choose on the right where to also play")),
+        _ if !line.on => t("Vypnuto", "Off").into(),
+        Some(Status::Playing) => format!("{from} {} {to}.", t("teď hraje i na", "now also plays on")),
+        Some(Status::Same) => format!("{from} {} {to}. {}", t("už hraje na", "already plays on"), t("Vyber jiný výstup.", "Choose another output.")),
+        Some(Status::Failed) => format!("{to} {}", t("není dostupné. Zkouším to znovu.", "is unavailable. Trying again.")),
+        _ => format!("{} {from}…", t("Čekám na zvuk z", "Waiting for sound from")),
+    }
+}
+/// A music player if one is running, or else the first microphone or nothing.
+fn music(sources: &[(String, String)], prefix: &str) -> Option<String> {
+    let players = ["spotify", "music", "tidal", "deezer", "vlc", "foobar2000", "winamp"];
+    let mut list = sources.iter().filter(|(id, name)| id.starts_with(prefix) && !is_cable(name));
+    let found = match prefix {
+        "app:" => list.find(|(_, name)| players.iter().any(|p| name.to_lowercase().contains(p))),
+        _ => list.next(),
+    };
+    found.map(|(id, _)| id.clone())
 }
 #[cfg(test)]
 pub fn demo() -> Vec<Line> {
@@ -337,6 +404,24 @@ pub fn demo() -> Vec<Line> {
     ]
 }
 
+#[test]
+fn a_call_gets_music_and_voice() {
+    let list = [("app:Discord", "Discord"), ("app:Spotify", "Spotify"), ("mic:c", "CABLE Output (VB-Audio)"), ("mic:m", "Shure")]
+        .map(|(id, name)| (id.to_owned(), name.to_owned()));
+    // Never the call itself, and never the cable into itself.
+    assert_eq!(music(&list, "app:").as_deref(), Some("app:Spotify"));
+    assert_eq!(music(&list, "mic:").as_deref(), Some("mic:m"));
+    assert_eq!(music(&list[..1], "app:"), None);
+    assert_eq!(other_end("CABLE Input (VB-Audio Virtual Cable)"), "CABLE Output (VB-Audio Virtual Cable)");
+}
+#[test]
+fn the_status_names_both_ends() {
+    let line = Line { from: "app:Discord".into(), to: "h".into(), ..Default::default() };
+    let say = |line: &Line, status| sentence(line, status, "Discord", "Headphones", true);
+    assert_eq!(say(&line, Some(Status::Same)), "Discord already plays on Headphones. Choose another output.");
+    assert_eq!(say(&line, Some(Status::Playing)), "Discord now also plays on Headphones.");
+    assert_eq!(say(&Line { to: String::new(), ..line }, None), "Choose on the right where to also play Discord.");
+}
 #[test]
 fn only_complete_lines_run() {
     let line = |from: &str, to: &str, on| Line { from: from.into(), to: to.into(), on, level: 50 };
