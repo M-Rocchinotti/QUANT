@@ -3,6 +3,7 @@
 //! outside the QUANT window waits for a click on "Do it".
 use super::*;
 use layout::{MUTED, RED, TEXT, action_cell, tr};
+use dictation::Phase;
 use mixer::router::{self, Choices, Line};
 use std::io::Write as _;
 
@@ -86,6 +87,11 @@ pub struct Panel {
     options: bool,
     // from accounts.rs: connects an account
     form: accounts::Form,
+    // from dictation.rs: listens to a spoken question
+    speech: Option<dictation::Job>,
+    /// The offer to download the speech model is open.
+    offer: bool,
+    shown: bool,
 }
 
 fn stem(path: &Path) -> String {
@@ -257,6 +263,62 @@ fn reason(error: &str, service: &str, en: bool) -> String {
     }
 }
 impl Panel {
+    /// Closes the microphone when the page is no longer visible.
+    pub fn idle(&mut self) {
+        if !std::mem::take(&mut self.shown)
+            && let Some(job) = &self.speech
+            && !matches!(job.phase(), Phase::Download(_))
+        {
+            self.speech = None;
+        }
+    }
+    /// Shows the state of the microphone. Returns true once the question is written down.
+    fn speech_ui(&mut self, ui: &mut Ui, en: bool) -> bool {
+        let t = |a, b| tr(en, a, b);
+        if self.offer {
+            controls::hint(
+                ui,
+                t(
+                    "QUANT rozpozná řeč přímo na tomto počítači, zvuk ho neopustí. Jednou k tomu stáhne model Whisper (190 MB z huggingface.co).",
+                    "QUANT recognises speech on this PC, the sound never leaves it. It downloads the Whisper model for this once (190 MB from huggingface.co).",
+                ),
+            );
+            if action_cell(ui, t("Stáhnout a mluvit", "Download and speak"), true) {
+                self.speech = Some(dictation::Job::download(ui.ctx()));
+                self.offer = false;
+            }
+            if action_cell(ui, t("Teď ne", "Not now"), false) {
+                self.offer = false;
+            }
+        }
+        let Some(job) = &self.speech else { return false };
+        let text = match job.phase() {
+            Phase::Download(percent) => format!("{} {percent} %", t("Stahuji model řeči:", "Downloading the speech model:")),
+            Phase::Listen(_) => t("Poslouchám… Skončím, až se odmlčíš.", "Listening… I stop when you pause.").into(),
+            Phase::Write => t("Přepisuji… Poprvé to trvá déle.", "Writing it down… The first time takes longer.").into(),
+            Phase::Done(result) => {
+                self.speech = None;
+                return match result {
+                    // The model has arrived, so the question can start.
+                    Ok(text) if text.is_empty() => {
+                        self.speech = Some(dictation::Job::listen(ui.ctx()));
+                        false
+                    }
+                    Ok(text) => {
+                        self.question = text;
+                        true
+                    }
+                    Err(e) => {
+                        self.failed = dictation::reason(&e, en);
+                        false
+                    }
+                };
+            }
+        };
+        ui.label(text);
+        ui.ctx().request_repaint_after(Duration::from_millis(200));
+        false
+    }
     fn ask(&mut self, settings: &Settings, items: &[V], lines: &[Line], known: &Choices, en: bool, ctx: &Context) {
         let text = self.question.trim().to_owned();
         if text.is_empty() || self.waiting.is_some() {
@@ -412,9 +474,10 @@ impl App {
         let height = if small { 34. } else { 42. };
         let row = ui.allocate_space(vec2(ui.available_width(), height)).1;
         let button = row.with_min_x(row.right() - if small { 64. } else { 92. });
+        let mic = button.translate(vec2(-height - 6., 0.)).with_max_x(button.left() - 6.);
         let edit = controls::place(
             ui,
-            row.with_max_x(button.left() - 6.),
+            row.with_max_x(mic.left() - 6.),
             TextEdit::singleline(&mut panel.question)
                 .char_limit(1000)
                 .vertical_align(Align::Center)
@@ -422,11 +485,35 @@ impl App {
                 .hint_text(t("Otázka nebo úkol", "Question or task")),
         );
         let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        let listening = panel.speech.as_ref().map(|job| job.phase());
+        let hint = if listening.is_some() { t("Hotovo", "Finish") } else { t("Mluvit", "Speak") };
+        let pressed = controls::choice(ui, mic, "", listening.is_some()).on_hover_text(hint).clicked();
+        let tint = if listening.is_some() { layout::BG } else { TEXT };
+        if let Some(Phase::Listen(level)) = listening {
+            ui.painter().circle_stroke(mic.center(), 9. + level * mic.height() / 3., Stroke::new(1.5, tint));
+        }
+        if let Some(icon) = self.icons.get("microphone") {
+            let area = Rect::from_center_size(mic.center(), Vec2::splat(if small { 15. } else { 18. }));
+            ui.painter().image(icon.id(), area, Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)), tint);
+        }
+        if pressed {
+            panel.failed.clear();
+            match (&panel.speech, listening) {
+                (Some(job), Some(Phase::Listen(_))) => job.finish(),
+                (Some(_), _) => panel.speech = None,
+                (None, _) if dictation::ready() => panel.speech = Some(dictation::Job::listen(ui.ctx())),
+                (None, _) => panel.offer = !panel.offer,
+            }
+        }
+        panel.shown = true;
+        let spoken = panel.speech_ui(ui, en);
         let busy = panel.waiting.is_some();
         let label = if busy { "…" } else { t("Poslat", "Send") };
-        if controls::button(ui, button, label, !busy, !busy).clicked() || enter {
+        if controls::button(ui, button, label, !busy, !busy).clicked() || enter || spoken {
             panel.ask(settings, &self.items, &self.p.lines, &known, en, ui.ctx());
-            edit.request_focus();
+            if !spoken {
+                edit.request_focus();
+            }
         }
         if settings.service == "chatgpt" {
             ui.horizontal(|ui| {
@@ -542,6 +629,10 @@ pub fn demo() -> (Panel, Settings) {
         ..Default::default()
     };
     (panel, Settings { agreed: true, ..Default::default() })
+}
+#[cfg(test)]
+pub fn speech_demo() -> Panel {
+    Panel { offer: true, ..Default::default() }
 }
 /// A service without an account, or a connected one.
 #[cfg(test)]

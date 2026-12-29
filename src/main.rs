@@ -1,5 +1,6 @@
 mod accounts;
 mod assistant;
+mod dictation;
 mod capture;
 mod clicker;
 mod connect;
@@ -826,6 +827,7 @@ impl eframe::App for App {
             }
             capture::typing(false);
             self.narration.idle();
+            self.assistant.idle();
             self.persist();
             return;
         }
@@ -864,6 +866,7 @@ impl eframe::App for App {
         }
         capture::typing(ctx.wants_keyboard_input() && ctx.input(|i| i.focused));
         self.narration.idle();
+        self.assistant.idle();
         self.persist();
         self.first = false;
     }
