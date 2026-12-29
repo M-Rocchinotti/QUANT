@@ -1323,6 +1323,9 @@ impl App {
                     t("Otevřít QUANT", "Open QUANT"),
                     t("Snímek obrazovky", "Screenshot"),
                     t("Zkopírovat text z obrazovky", "Copy text from screen"),
+                    t("Stopky: start a pauza", "Stopwatch: start and pause"),
+                    t("Stopky: kolo", "Stopwatch: lap"),
+                    t("Stopky: reset", "Stopwatch: reset"),
                 ]
                 .iter()
                 .enumerate()

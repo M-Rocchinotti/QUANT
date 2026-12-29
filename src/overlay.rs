@@ -5,6 +5,8 @@ use windows_sys::Win32::{
     Foundation::HWND, Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW,
 };
 
+/// Banner style of the stopwatch: one large line per row.
+pub const TIME: isize = 4;
 pub fn elapsed(n: u64) -> String {
     format!("{:02}:{:02}:{:02}", n / 3600, n / 60 % 60, n % 60)
 }
@@ -14,15 +16,20 @@ unsafe extern "system" fn draw(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             return DefWindowProcW(h, msg, w, l);
         }
         let mut ps = PAINTSTRUCT::default();
-        let dc = BeginPaint(h, &mut ps);
+        let screen = BeginPaint(h, &mut ps);
         let mut r = RECT::default();
         GetClientRect(h, &mut r);
+        // Drawn aside and copied at once, so fast changes do not flicker.
+        let (w, height) = (r.right, r.bottom);
+        let dc = CreateCompatibleDC(screen);
+        let page = CreateCompatibleBitmap(screen, w, height);
+        let empty = SelectObject(dc, page);
         let style = GetWindowLongPtrW(h, GWLP_USERDATA);
         let bg = CreateSolidBrush(if style == 1 { 0x24205a } else { 0x191510 });
         FillRect(dc, &r, bg);
         DeleteObject(bg);
         let font = CreateFontW(
-            if style == 0 { -21 } else { -16 },
+            if matches!(style, 0 | TIME) { -21 } else { -16 },
             0,
             0,
             0,
@@ -50,12 +57,18 @@ unsafe extern "system" fn draw(h: HWND, msg: u32, w: usize, l: isize) -> isize {
             | DT_CENTER
             | if style == 0 {
                 DT_WORDBREAK | DT_END_ELLIPSIS
+            } else if style == TIME {
+                0
             } else {
                 DT_SINGLELINE | DT_VCENTER
             };
         DrawTextW(dc, label.as_ptr(), n, &mut r, flags);
         SelectObject(dc, old);
         DeleteObject(font);
+        BitBlt(screen, 0, 0, w, height, dc, 0, 0, SRCCOPY);
+        SelectObject(dc, empty);
+        DeleteObject(page);
+        DeleteDC(dc);
         EndPaint(h, &ps);
         0
     }
@@ -142,14 +155,16 @@ impl Banner {
                 match style {
                     0 => 800,
                     3 => 400,
+                    TIME => 230,
                     _ => 186,
                 },
             );
             let h = match style {
                 0 => 92,
+                TIME => 12 + 30 * label.lines().count() as i32,
                 _ => 36,
             };
-            let x = if matches!(style, 0 | 3) {
+            let x = if matches!(style, 0 | 3 | TIME) {
                 (monitor.left + monitor.right - w) / 2
             } else if self.left {
                 monitor.left + 18

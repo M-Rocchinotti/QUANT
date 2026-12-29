@@ -47,7 +47,7 @@ pub(super) fn mock() -> App {
         updates: Default::default(),
         first: true,
         sync_visible: false,
-        clocks: Default::default(),
+        countdown: Default::default(),
         display: Default::default(),
         click_session: Default::default(),
         mixer: mixer::Panel::demo(),

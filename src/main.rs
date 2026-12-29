@@ -29,6 +29,7 @@ mod sound;
 mod storage;
 mod suite;
 mod tabs;
+mod stopwatch;
 mod symbols;
 mod tools;
 mod updates;
@@ -335,6 +336,8 @@ struct Prefs {
     check_updates: bool,
     show_record: bool,
     show_clips: bool,
+    /// The stopwatch stays on the screen above other windows.
+    show_watch: bool,
     quit_on_close: bool,
     favs: HashSet<String>,
     favorite_folders: std::collections::BTreeSet<String>,
@@ -385,6 +388,7 @@ impl Default for Prefs {
             greeting: true,
             show_record: true,
             show_clips: false,
+            show_watch: false,
             folder,
             quit_on_close: false,
             favs: Default::default(),
@@ -467,7 +471,7 @@ struct App {
     hello: bool,
     first: bool,
     sync_visible: bool,
-    clocks: [tools::Clock; 2],
+    countdown: tools::Clock,
     display: display::Panel,
     click_session: clicker::Session,
     mixer: mixer::Panel,
@@ -578,7 +582,7 @@ impl App {
             deps: engine::dependencies(),
             first: true,
             sync_visible: autostart_launch(),
-            clocks: Default::default(),
+            countdown: Default::default(),
             display: Default::default(),
             click_session: Default::default(),
             mixer: Default::default(),
@@ -730,6 +734,7 @@ impl App {
             self.p.look.corner,
             self.p.look.badge_alpha(),
         );
+        stopwatch::configure(self.p.show_watch, self.p.en, self.p.record.monitor);
         shot::configure(&self.p.shot, self.p.record.sounds, self.p.en);
     }
     fn persist(&mut self) {
