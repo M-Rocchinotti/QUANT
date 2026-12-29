@@ -54,7 +54,7 @@ fn hex([r, g, b]: [u8; 3]) -> String {
 }
 fn rgb(s: &str) -> Option<[u8; 3]> {
     let s = s.trim().trim_start_matches('#');
-    if s.len() == 6 && s.is_ascii() {
+    if s.len() == 6 && s.bytes().all(|b| b.is_ascii_hexdigit()) {
         let x = u32::from_str_radix(s, 16).ok()?;
         Some([(x >> 16) as _, (x >> 8) as _, x as _])
     } else {
@@ -83,6 +83,10 @@ fn lum(col: [u8; 3]) -> f32 {
             }
         })
         .sum()
+}
+/// Rounds away binary noise, so 4.1 GB is 4100000000 B and not 4099999999.9999995 B.
+fn tidy(n: f64) -> f64 {
+    format!("{n:.14e}").parse().unwrap_or(n)
 }
 fn transform(id: &str, s: &str, m: &str, n: f64, en: bool) -> Option<String> {
     let mut lines: Vec<_> = s.lines().map(str::trim).filter(|s| !s.is_empty()).collect();
@@ -209,7 +213,7 @@ fn transform(id: &str, s: &str, m: &str, n: f64, en: bool) -> Option<String> {
             units
                 .iter()
                 .enumerate()
-                .map(|(i, u)| format!("{} {u}", x / 1000_f64.powi(i as i32)))
+                .map(|(i, u)| format!("{} {u}", tidy(x / 1000_f64.powi(i as i32))))
                 .collect::<Vec<_>>()
                 .join("\n")
         }
@@ -2269,6 +2273,12 @@ mod tests {
                 .unwrap()
                 .contains("1000 KB")
         );
+        // Six characters can be a HEX color or a short RGB list.
+        assert_eq!(rgb("10,0,0"), Some([10, 0, 0]));
+        assert_eq!(rgb("#0a0b0c"), Some([10, 11, 12]));
+        assert_eq!(rgb("zzzzzz"), None);
+        let bytes = transform("units", "4.1", "GB", 0., true).unwrap();
+        assert!(bytes.starts_with("4100000000 B\n4100000 KB\n4100 MB\n4.1 GB\n"), "{bytes}");
         assert!(transform("b64", "??", "Decode", 0., true).is_none());
         // Mail and certificates wrap Base64, and copied text often ends with a new line.
         assert_eq!(transform("b64", " aGVs\r\nbG8=\n", "Decode", 0., true).unwrap(), "hello");
