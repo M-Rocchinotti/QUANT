@@ -31,13 +31,51 @@ const TILE: (i32, i32) = (96, 94);
 static ASKED: Mutex<Option<String>> = Mutex::new(None);
 /// Position of each widget on the screen, in pixels.
 pub type Places = BTreeMap<String, [i32; 2]>;
+/// The widgets keep their own settings file. The main window draws nothing while
+/// it is hidden in the tray, so it could not save a change for them.
 struct Wanted {
-    places: Places,
+    /// Read from the file before the first use.
+    places: Option<Places>,
     en: bool,
     /// Thread of the widgets, 0 before the first one.
     thread: u32,
 }
-static WANTED: Mutex<Wanted> = Mutex::new(Wanted { places: BTreeMap::new(), en: false, thread: 0 });
+static WANTED: Mutex<Wanted> = Mutex::new(Wanted { places: None, en: false, thread: 0 });
+const SETTINGS: &str = "widgets";
+
+impl Wanted {
+    fn places(&mut self) -> &mut Places {
+        self.places.get_or_insert_with(|| {
+            let file = fs::read(dir().join(format!("{SETTINGS}.json")));
+            file.ok().and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default()
+        })
+    }
+}
+/// Moves, adds or (without a position) removes a widget and saves that.
+fn put(app: &AppHandle, id: &str, at: Option<[i32; 2]>) -> Result<()> {
+    let mut wanted = WANTED.lock().unwrap();
+    let places = wanted.places();
+    match at {
+        Some(at) => places.insert(id.into(), at),
+        None => places.remove(id),
+    };
+    let saved = if app.hwnd == 0 { Ok(()) } else { write(SETTINGS, places) };
+    refresh(app, &mut wanted);
+    saved
+}
+/// Wakes the thread of the widgets, or starts it for the first one.
+fn refresh(app: &AppHandle, wanted: &mut Wanted) {
+    if app.hwnd == 0 {
+        return;
+    }
+    if wanted.thread != 0 {
+        unsafe { PostThreadMessageW(wanted.thread, WM_NULL, 0, 0) };
+    } else if !wanted.places().is_empty() && !STARTED.swap(true, SeqCst) {
+        let app = app.clone();
+        std::thread::spawn(move || run(app));
+    }
+}
+static STARTED: AtomicBool = AtomicBool::new(false);
 
 /// The tool after `--tool` on the command line.
 pub fn requested() -> Option<String> {
@@ -296,6 +334,12 @@ impl Widget {
         let _ = self.app.emit("open-tool", &self.id);
         self.app.visible(true);
     }
+    fn put(&self, at: Option<[i32; 2]>) {
+        if let Err(e) = put(&self.app, &self.id, at) {
+            let _ = self.app.emit("capture-warning", e);
+            self.app.visible(true);
+        }
+    }
     fn menu(&self) {
         unsafe {
             let menu = CreatePopupMenu();
@@ -310,9 +354,7 @@ impl Widget {
             DestroyMenu(menu);
             match key {
                 1 => self.open(),
-                2 => {
-                    let _ = self.app.emit("widget", json!([self.id, null]));
-                }
+                2 => self.put(None),
                 _ => {}
             }
         }
@@ -328,7 +370,13 @@ unsafe extern "system" fn widget_proc(h: HWND, msg: u32, w: usize, l: isize) -> 
         match msg {
             WM_MOUSEACTIVATE => return MA_NOACTIVATE as isize,
             // Clicks and other windows never lift a widget above programs.
-            WM_WINDOWPOSCHANGING => (*(l as *mut WINDOWPOS)).hwndInsertAfter = HWND_BOTTOM,
+            // A plain move keeps its order: sorting it again on every step flickers.
+            WM_WINDOWPOSCHANGING => {
+                let change = &mut *(l as *mut WINDOWPOS);
+                if change.flags & SWP_NOZORDER == 0 {
+                    change.hwndInsertAfter = HWND_BOTTOM;
+                }
+            }
             WM_LBUTTONDOWN => {
                 let mut at = POINT::default();
                 GetCursorPos(&mut at);
@@ -349,7 +397,7 @@ unsafe extern "system" fn widget_proc(h: HWND, msg: u32, w: usize, l: isize) -> 
                     let (x, y) = (at.x - from.x, at.y - from.y);
                     widget.moved |= x.abs().max(y.abs()) > 4;
                     if widget.moved {
-                        SetWindowPos(h, null_mut(), start.x + x, start.y + y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+                        SetWindowPos(h, null_mut(), start.x + x, start.y + y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
                     }
                 }
                 return 0;
@@ -369,7 +417,7 @@ unsafe extern "system" fn widget_proc(h: HWND, msg: u32, w: usize, l: isize) -> 
                 ReleaseCapture();
                 if widget.moved {
                     let at = widget.place();
-                    let _ = widget.app.emit("widget", json!([widget.id, [at.x, at.y]]));
+                    widget.put(Some([at.x, at.y]));
                 } else {
                     widget.act();
                 }
@@ -397,8 +445,8 @@ fn run(app: AppHandle) {
         let mut list: Vec<Box<Widget>> = Vec::new();
         while !app.quit.load(SeqCst) {
             let (places, en) = {
-                let wanted = WANTED.lock().unwrap();
-                (wanted.places.clone(), wanted.en)
+                let mut wanted = WANTED.lock().unwrap();
+                (wanted.places().clone(), wanted.en)
             };
             list.retain(|w| {
                 let keep = places.contains_key(&w.id) && w.en == en && IsWindow(w.window) != 0;
@@ -433,22 +481,10 @@ fn visible(at: [i32; 2]) -> [i32; 2] {
         _ => at,
     }
 }
-pub fn configure(app: &AppHandle, places: &Places, en: bool) {
-    if app.hwnd == 0 {
-        return;
-    }
+pub fn configure(app: &AppHandle, en: bool) {
     let mut wanted = WANTED.lock().unwrap();
-    let first = wanted.places.is_empty() && wanted.thread == 0;
-    if wanted.places == *places && wanted.en == en {
-        return;
-    }
-    (wanted.places, wanted.en) = (places.clone(), en);
-    if wanted.thread != 0 {
-        unsafe { PostThreadMessageW(wanted.thread, WM_NULL, 0, 0) };
-    } else if first && !places.is_empty() {
-        let app = app.clone();
-        std::thread::spawn(move || run(app));
-    }
+    wanted.en = en;
+    refresh(app, &mut wanted);
 }
 
 /// A tool card that is being dragged out of the window.
@@ -466,14 +502,10 @@ impl App {
             self.open_tool(i);
         }
     }
-    /// `[id, position]` from a widget. No position removes it.
-    pub fn widget_event(&mut self, v: V) {
-        let id = v[0].as_str().unwrap_or_default().to_owned();
-        match serde_json::from_value::<[i32; 2]>(v[1].clone()) {
-            Ok(at) => self.p.widgets.insert(id, at),
-            Err(_) => self.p.widgets.remove(&id),
-        };
-        self.persist();
+    fn set_widget(&mut self, id: &str, at: Option<[i32; 2]>) {
+        if let Err(e) = put(&self.a, id, at) {
+            self.notice = record::message(self.p.en, &e);
+        }
     }
     fn title(&self, i: usize) -> String {
         self.items[i]["title"].as_str().unwrap_or_default().into()
@@ -491,12 +523,12 @@ impl App {
             || {
                 // One below the other along the right edge.
                 let r = monitors().first().copied().unwrap_or_default();
-                let row = self.p.widgets.len() as i32 % 7;
+                let row = WANTED.lock().unwrap().places().len() as i32 % 7;
                 [r.right - 140, r.top + 40 + row * 130]
             },
             |p| [p.x - TILE.0 / 2, p.y - TILE.1 / 2],
         );
-        self.p.widgets.insert(id, at);
+        self.set_widget(&id, Some(at));
         // Without QUANT there is no widget after a restart.
         if !self.auto && self.a.hwnd != 0 {
             self.auto = true;
@@ -518,7 +550,7 @@ impl App {
             self.add_icon(i);
             ui.close_menu();
         }
-        let shown = self.p.widgets.contains_key(&id);
+        let shown = WANTED.lock().unwrap().places().contains_key(&id);
         let label = if shown {
             tr(en, "Odebrat widget z plochy", "Remove desktop widget")
         } else {
@@ -526,7 +558,7 @@ impl App {
         };
         if ui.button(label).clicked() {
             if shown {
-                self.p.widgets.remove(&id);
+                self.set_widget(&id, None);
             } else {
                 self.add_widget(i, None);
             }
@@ -623,5 +655,40 @@ fn widgets_on_desktop() {
         assert_eq!(unsafe { GetWindow(w.window, GW_OWNER) }, program_manager());
         unsafe { SetWindowLongPtrW(w.window, GWLP_USERDATA, 0) };
         unsafe { DestroyWindow(w.window) };
+    }
+}
+/// Picks "Remove" in the menu of a real widget and drags another one while the
+/// screen is watched: `cargo test -- --ignored widget_menu_and_drag`.
+#[test]
+#[ignore = "Shows two widgets on the desktop for a moment"]
+fn widget_menu_and_drag() {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_DOWN, VK_RETURN};
+    let app = headless::mock().a;
+    WANTED.lock().unwrap().places = Some([("ocr".to_owned(), [300, 300])].into());
+    let widget = Widget::create(&app, "ocr", [300, 300], true).unwrap();
+    unsafe {
+        let (window, mut msg) = (widget.window as usize, MSG::default());
+        let keys = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            for key in [VK_DOWN, VK_DOWN, VK_RETURN] {
+                PostMessageW(window as _, WM_KEYDOWN, key as _, 0);
+                std::thread::sleep(Duration::from_millis(60));
+            }
+        });
+        SendMessageW(widget.window, WM_RBUTTONUP, 0, 0);
+        keys.join().unwrap();
+        assert!(WANTED.lock().unwrap().places().is_empty(), "the widget is still wanted");
+        // A move must never lift, lower or repaint the widget.
+        let below = |h| GetWindow(h, GW_HWNDNEXT);
+        let order = below(widget.window);
+        for i in 0..100 {
+            SetWindowPos(widget.window, null_mut(), 300 + i * 3, 300, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                DispatchMessageW(&msg);
+            }
+            assert_eq!(below(widget.window), order, "step {i}");
+        }
+        SetWindowLongPtrW(widget.window, GWLP_USERDATA, 0);
+        DestroyWindow(widget.window);
     }
 }

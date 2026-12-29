@@ -362,8 +362,6 @@ struct Prefs {
     limit: limiter::Settings,
     look: look::Settings,
     shot: shot::Settings,
-    /// Tools on the desktop and their places.
-    widgets: desktop::Places,
     /// The version that last ran, to say once that QUANT was updated.
     seen: String,
 }
@@ -422,7 +420,6 @@ impl Default for Prefs {
             limit: Default::default(),
             look: Default::default(),
             shot: Default::default(),
-            widgets: Default::default(),
             seen: String::new(),
         }
     }
@@ -646,7 +643,6 @@ impl App {
         while let Ok((id, v)) = self.rx.try_recv() {
             match id {
                 "open-tool" => self.open_id(v.as_str().unwrap_or_default()),
-                "widget" => self.widget_event(v),
                 "mode" if self.preview.is_none() => self.toggle(),
                 "suite" => self.suite_event(v.as_str().unwrap_or_default()),
                 "suite-error" => self.notice = v.as_str().unwrap_or_default().into(),
@@ -742,7 +738,7 @@ impl App {
             self.p.look.corner,
             self.p.look.badge_alpha(),
         );
-        desktop::configure(&self.a, &self.p.widgets, self.p.en);
+        desktop::configure(&self.a, self.p.en);
         shot::configure(&self.p.shot, self.p.record.sounds);
     }
     fn persist(&mut self) {
