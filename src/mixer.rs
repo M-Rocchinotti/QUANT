@@ -118,6 +118,7 @@ fn inspect_audio() {
 
 // COM objects never cross threads. Presentation data and user commands do.
 /// Sets the volume of the default Windows output and unmutes it.
+/// Never on the window thread, which belongs to another kind of COM apartment.
 pub(super) fn set_master(percent: u32) -> Res<()> {
     let _com = Apartment::open()?;
     let device = DeviceEnumerator::new()?.get_default_device(Direction::Render)?;

@@ -3,7 +3,10 @@
 use super::*;
 use quant::narration_core::{RATE, Wav};
 use sha2::{Digest, Sha256};
-use std::process::{Command, Stdio};
+use std::{
+    io::{Read, Write as _},
+    process::{Command, Stdio},
+};
 
 /// Whisper "small" knows about 100 languages and is quick enough without a
 /// graphics card. MIT license: https://huggingface.co/ggerganov/whisper.cpp
@@ -50,19 +53,25 @@ impl Job {
         });
         job
     }
-    pub fn download(ctx: &Context) -> Self {
-        Self::start(Phase::Download(0), ctx, |show, alive, _| download(&folder(), show, alive).map(|()| String::new()))
+    /// An empty result means that the question can start. It must not start
+    /// on its own later, when the user opens the hidden window again.
+    pub fn download(ctx: &Context, hwnd: isize) -> Self {
+        Self::start(Phase::Download(0), ctx, move |show, alive, _| {
+            download(&folder(), show, alive)?;
+            if visible(hwnd) { Ok(String::new()) } else { Err("cancelled".into()) }
+        })
     }
-    pub fn listen(ctx: &Context) -> Self {
-        Self::start(Phase::Listen(0.), ctx, |show, alive, enough| {
+    pub fn listen(ctx: &Context, hwnd: isize) -> Self {
+        Self::start(Phase::Listen(0.), ctx, move |show, alive, enough| {
             let folder = folder();
+            tidy(&folder);
             let work = tempfile::tempdir_in(&folder).map_err(err)?;
             let file = work.path().join("speech.wav");
-            if !record(&file, show, alive, enough)? {
+            if !record(&file, show, &|| alive.load(SeqCst) && visible(hwnd), enough)? {
                 return Err("silence".into());
             }
             show(Phase::Write);
-            transcribe(&folder, work.path())
+            transcribe(&folder, work.path(), alive)
         })
     }
     pub fn phase(&self) -> Phase {
@@ -70,6 +79,19 @@ impl Job {
     }
     pub fn finish(&self) {
         self.enough.store(true, SeqCst);
+    }
+}
+/// Windows does not redraw a hidden window, so the page cannot notice it itself.
+fn visible(hwnd: isize) -> bool {
+    hwnd == 0 || unsafe { IsWindowVisible(hwnd as _) != 0 && IsIconic(hwnd as _) == 0 }
+}
+/// Removes recordings and partial downloads that a closed QUANT left behind.
+fn tidy(folder: &Path) {
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let old = || entry.metadata().and_then(|m| m.modified()).ok()?.elapsed().ok();
+        if entry.file_name().to_string_lossy().starts_with(".tmp") && old().is_some_and(|age| age > Duration::from_secs(3600)) {
+            let _ = fs::remove_dir_all(entry.path());
+        }
     }
 }
 fn folder() -> PathBuf {
@@ -80,57 +102,84 @@ pub fn ready() -> bool {
 }
 fn download(folder: &Path, show: &dyn Fn(Phase), alive: &AtomicBool) -> Result<()> {
     fs::create_dir_all(folder).map_err(err)?;
+    tidy(folder);
     let work = tempfile::tempdir_in(folder).map_err(err)?;
     let part = work.path().join(MODEL);
     let curl = PathBuf::from(std::env::var_os("SystemRoot").ok_or("Windows")?).join(r"System32\curl.exe");
     let mut child = engine::hidden(Command::new(curl))
-        .args(["-q", "--fail", "--silent", "--location", "--proto", "=https", "--max-time", "1800", "--retry", "2", "-o"])
-        .arg(&part)
+        .args(["-q", "--fail", "--silent", "--location", "--proto", "=https", "--max-time", "1800", "--speed-limit", "1", "--speed-time", "20"])
         .arg(ADDRESS)
-        .stdout(Stdio::null())
+        // The data goes through QUANT, so curl ends together with it.
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
         .map_err(err)?;
-    let done = loop {
-        if let Some(status) = child.try_wait().map_err(err)? {
-            break status.success();
-        }
-        if !alive.load(SeqCst) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err("cancelled".into());
-        }
-        show(Phase::Download((fs::metadata(&part).map_or(0, |m| m.len()) * 100 / SIZE).min(100)));
-        std::thread::sleep(Duration::from_millis(300));
-    };
+    let saved = save(child.stdout.take().unwrap(), &part, show, alive);
+    if saved.is_err() {
+        let _ = child.kill();
+    }
+    let done = child.wait().map_err(err)?.success();
+    let digest = saved?;
     if !done {
         return Err("network".into());
     }
-    let mut hash = Sha256::new();
-    std::io::copy(&mut fs::File::open(&part).map_err(err)?, &mut hash).map_err(err)?;
-    if format!("{:x}", hash.finalize()) != DIGEST {
+    if digest != DIGEST {
         return Err("damaged".into());
     }
     fs::rename(part, folder.join(MODEL)).map_err(err)
+}
+/// Writes the incoming model to a file and returns its SHA-256.
+fn save(mut data: impl Read, file: &Path, show: &dyn Fn(Phase), alive: &AtomicBool) -> Result<String> {
+    let mut out = fs::File::create(file).map_err(err)?;
+    let mut hash = Sha256::new();
+    let (mut size, mut percent) = (0, 0);
+    let mut buffer = vec![0; 1 << 16];
+    loop {
+        let n = data.read(&mut buffer).map_err(err)?;
+        if !alive.load(SeqCst) {
+            return Err("cancelled".into());
+        }
+        if n == 0 {
+            return Ok(format!("{:x}", hash.finalize()));
+        }
+        size += n as u64;
+        if size > SIZE {
+            return Err("damaged".into());
+        }
+        hash.update(&buffer[..n]);
+        out.write_all(&buffer[..n]).map_err(err)?;
+        if size * 100 / SIZE != percent {
+            percent = size * 100 / SIZE;
+            show(Phase::Download(percent));
+        }
+    }
 }
 
 /// Notices when somebody starts and stops talking.
 struct Ear {
     /// Loudness of the quiet room.
     floor: f32,
+    /// The quietest piece of the first moment.
+    first: f32,
     seconds: f32,
     quiet: f32,
     spoken: f32,
 }
 impl Default for Ear {
     fn default() -> Self {
-        Self { floor: 0.004, seconds: 0., quiet: 0., spoken: 0. }
+        Self { floor: 0.004, first: 1., seconds: 0., quiet: 0., spoken: 0. }
     }
 }
 impl Ear {
     /// Takes the loudness of the next piece. Returns true when the question is over.
     fn hear(&mut self, level: f32, seconds: f32) -> bool {
         self.seconds += seconds;
+        // A fan or a street is there before the first word. The limit keeps
+        // somebody audible who talks at once. Many devices start with zeros.
+        if self.seconds < 0.4 && level > 0.0005 {
+            self.first = self.first.min(level);
+            self.floor = self.first.clamp(0.004, 0.012);
+        }
         if level > (self.floor * 3.).max(0.008) {
             self.spoken += seconds;
             self.quiet = 0.;
@@ -148,11 +197,12 @@ impl Ear {
     }
 }
 /// Records the default microphone. Returns false if nobody spoke.
-fn record(file: &Path, show: &dyn Fn(Phase), alive: &AtomicBool, enough: &AtomicBool) -> Result<bool> {
+fn record(file: &Path, show: &dyn Fn(Phase), wanted: &dyn Fn() -> bool, enough: &AtomicBool) -> Result<bool> {
     const PIECE: usize = RATE as usize / 20;
     let mut wav = Wav::create(file.into()).map_err(err)?;
     let mut ear = Ear::default();
     let mut failed = None;
+    let start = Instant::now();
     let open = AtomicBool::new(true);
     let mut mono = Vec::with_capacity(PIECE);
     sound::microphone("", &open, |samples| {
@@ -171,7 +221,9 @@ fn record(file: &Path, show: &dyn Fn(Phase), alive: &AtomicBool, enough: &Atomic
                 return;
             }
         }
-        if enough.load(SeqCst) || !alive.load(SeqCst) {
+        // Some virtual microphones open but never send a sound.
+        let stuck = start.elapsed().as_secs_f32() > LONGEST + 5.;
+        if enough.load(SeqCst) || !wanted() || stuck {
             open.store(false, SeqCst);
         }
     })
@@ -180,23 +232,34 @@ fn record(file: &Path, show: &dyn Fn(Phase), alive: &AtomicBool, enough: &Atomic
         return Err(err(e));
     }
     wav.finish().map_err(err)?;
-    if !alive.load(SeqCst) {
+    if !wanted() {
         return Err("cancelled".into());
     }
     Ok(ear.heard() || enough.load(SeqCst))
 }
 /// Turns `speech.wav` in the work folder into text. Relative names keep drive
 /// letters and spaces out of the filter options.
-fn transcribe(folder: &Path, work: &Path) -> Result<String> {
+fn transcribe(folder: &Path, work: &Path, alive: &AtomicBool) -> Result<String> {
     let name = work.file_name().unwrap().to_string_lossy();
     let filter = format!("whisper=model={MODEL}:language=auto:queue={LONGEST}:format=text:destination={name}/text.txt");
-    let done = engine::hidden(Command::new(engine::tools().join("ffmpeg.exe")))
+    let mut child = engine::hidden(Command::new(engine::tools().join("ffmpeg.exe")))
         .current_dir(folder)
         .args(["-v", "error", "-i", &format!("{name}/speech.wav"), "-vn", "-af", &filter, "-f", "null", "-"])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
+        .spawn()
         .map_err(err)?;
+    let done = loop {
+        if let Some(status) = child.try_wait().map_err(err)? {
+            break status;
+        }
+        if !alive.load(SeqCst) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("cancelled".into());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
     let text = fs::read_to_string(work.join("text.txt")).unwrap_or_default();
     if !done.success() {
         return Err("whisper".into());
@@ -244,6 +307,30 @@ fn a_pause_ends_the_question() {
     // Quiet voice over a humming room.
     assert!(run(&[(0.006, 2.), (0.03, 1.), (0.006, 9.)]).0);
     assert!(run(&[(0.1, 60.)]).1 <= 30.1);
+    // Loud fan: it is not a word, and the pause after the question still counts.
+    let (heard, end) = run(&[(0., 0.1), (0.025, 3.), (0.15, 1.), (0.025, 9.)]);
+    assert!(heard && (5.3..5.8).contains(&end), "{end}");
+    let (heard, end) = run(&[(0.025, 20.)]);
+    assert!(!heard && end < 6.3, "{end}");
+    // Somebody talks before the microphone is ready.
+    assert!(run(&[(0.06, 1.), (0.002, 9.)]).0);
+}
+#[test]
+fn a_download_stops_and_checks_its_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("model");
+    let seen = std::cell::Cell::new(0);
+    let show = |p| if let Phase::Download(n) = p { seen.set(n) };
+    let run = |data: &mut dyn Read, alive| save(data, &file, &show, &AtomicBool::new(alive));
+    assert_eq!(run(&mut std::io::empty(), true).unwrap(), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    run(&mut std::io::repeat(1).take(SIZE / 50), true).unwrap();
+    assert!((1..=2).contains(&seen.get()));
+    assert_eq!(run(&mut std::io::repeat(1), false).unwrap_err(), "cancelled");
+}
+#[test]
+fn a_hidden_window_never_listens() {
+    // No window has this handle.
+    assert!(!visible(-2) && visible(0));
 }
 #[test]
 fn notes_are_not_words() {
@@ -264,7 +351,7 @@ fn writes_down_recordings() {
         let work = tempfile::tempdir_in(&folder).unwrap();
         fs::copy(&file, work.path().join("speech.wav")).unwrap();
         let start = Instant::now();
-        println!("{}: {:?} in {:?}", file.display(), transcribe(&folder, work.path()), start.elapsed());
+        println!("{}: {:?} in {:?}", file.display(), transcribe(&folder, work.path(), &AtomicBool::new(true)), start.elapsed());
     }
 }
 /// Listens to the real microphone for up to 6 seconds.
@@ -273,7 +360,7 @@ fn writes_down_recordings() {
 fn records_a_question() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("a.wav");
-    let result = record(&file, &|_| {}, &AtomicBool::new(true), &AtomicBool::new(false));
+    let result = record(&file, &|_| {}, &|| true, &AtomicBool::new(false));
     println!("{result:?}, {} bytes", fs::metadata(&file).unwrap().len());
     assert!(result.is_ok());
 }

@@ -71,6 +71,9 @@ struct Reply {
     text: String,
     calls: Vec<Call>,
     error: String,
+    /// The Start menu, read in the background if a program should start.
+    #[serde(skip)]
+    programs: Vec<PathBuf>,
 }
 #[derive(Deserialize)]
 struct Call {
@@ -81,8 +84,12 @@ struct Call {
 pub struct Panel {
     question: String,
     chat: Vec<Message>,
+    /// Messages before this one were meant for another service and stay here.
+    since: usize,
     waiting: Option<mpsc::Receiver<Reply>>,
     planned: Vec<Action>,
+    /// Confirmed actions that still run. Tells whether all of them worked.
+    doing: Option<mpsc::Receiver<bool>>,
     failed: String,
     options: bool,
     // from accounts.rs: connects an account
@@ -226,9 +233,17 @@ fn programs() -> Vec<PathBuf> {
 fn launch(path: &Path) -> bool {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
     use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
     let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
     let none = std::ptr::null();
-    (unsafe { ShellExecuteW(std::ptr::null_mut(), none, path.as_ptr(), none, none, 1) }) as usize > 32
+    unsafe {
+        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let started = ShellExecuteW(std::ptr::null_mut(), none, path.as_ptr(), none, none, 1) as usize > 32;
+        if com {
+            CoUninitialize();
+        }
+        started
+    }
 }
 fn send(payload: V) -> Reply {
     let work = || -> Result<Reply> {
@@ -243,7 +258,11 @@ fn send(payload: V) -> Reply {
         let sent = write!(child.stdin.take().unwrap(), "{payload}");
         let out = child.wait_with_output().map_err(err)?;
         sent.map_err(err)?;
-        serde_json::from_slice(&out.stdout).map_err(err)
+        let mut reply: Reply = serde_json::from_slice(&out.stdout).map_err(err)?;
+        if reply.calls.iter().any(|c| c.name == "open_app") {
+            reply.programs = programs();
+        }
+        Ok(reply)
     };
     work().unwrap_or_else(|_| Reply { error: "network".into(), ..Default::default() })
 }
@@ -273,7 +292,7 @@ impl Panel {
         }
     }
     /// Shows the state of the microphone. Returns true once the question is written down.
-    fn speech_ui(&mut self, ui: &mut Ui, en: bool) -> bool {
+    fn speech_ui(&mut self, ui: &mut Ui, hwnd: isize, en: bool) -> bool {
         let t = |a, b| tr(en, a, b);
         if self.offer {
             controls::hint(
@@ -284,7 +303,7 @@ impl Panel {
                 ),
             );
             if action_cell(ui, t("Stáhnout a mluvit", "Download and speak"), true) {
-                self.speech = Some(dictation::Job::download(ui.ctx()));
+                self.speech = Some(dictation::Job::download(ui.ctx(), hwnd));
                 self.offer = false;
             }
             if action_cell(ui, t("Teď ne", "Not now"), false) {
@@ -301,7 +320,7 @@ impl Panel {
                 return match result {
                     // The model has arrived, so the question can start.
                     Ok(text) if text.is_empty() => {
-                        self.speech = Some(dictation::Job::listen(ui.ctx()));
+                        self.speech = Some(dictation::Job::listen(ui.ctx(), hwnd));
                         false
                     }
                     Ok(text) => {
@@ -319,6 +338,25 @@ impl Panel {
         ui.ctx().request_repaint_after(Duration::from_millis(200));
         false
     }
+    /// The user has chosen another service. It gets nothing from this conversation,
+    /// and an answer that is still on its way no longer counts.
+    fn switch(&mut self) {
+        if self.waiting.take().is_some() {
+            self.take_back();
+        }
+        self.form = Default::default();
+        self.failed.clear();
+        self.planned.clear();
+        self.since = self.chat.len();
+    }
+    /// The unanswered question goes back into the field for another try.
+    fn take_back(&mut self) {
+        if let Some(last) = self.chat.pop_if(|m| m.user)
+            && self.question.trim().is_empty()
+        {
+            self.question = last.text;
+        }
+    }
     fn ask(&mut self, settings: &Settings, items: &[V], lines: &[Line], known: &Choices, en: bool, ctx: &Context) {
         let text = self.question.trim().to_owned();
         if text.is_empty() || self.waiting.is_some() {
@@ -329,7 +367,7 @@ impl Panel {
         self.planned.clear();
         self.chat.push(Message { user: true, text });
         let mut messages = vec![json!({"role":"system","content":instructions(items, lines, known, en)})];
-        messages.extend(self.chat[self.chat.len().saturating_sub(MEMORY)..].iter().map(
+        messages.extend(self.chat[self.chat.len().saturating_sub(MEMORY).max(self.since)..].iter().map(
             |m| json!({"role": if m.user { "user" } else { "assistant" },"content":m.text}),
         ));
         let mut payload = json!({"url":FREE,"models":MODELS,"messages":messages,"tools":tools(items, known)});
@@ -350,6 +388,9 @@ impl Panel {
                 Some(Err(error)) => Reply { error, ..Default::default() },
                 Some(Ok(account)) => {
                     payload["key"] = json!(account.key);
+                    if payload["model"].as_str().is_none_or(str::is_empty) {
+                        payload["model"] = json!(account.best());
+                    }
                     send(payload)
                 }
                 None => send(payload),
@@ -363,16 +404,13 @@ impl Panel {
     fn receive(&mut self, reply: Reply, items: &[V], known: &Choices, service: &str, en: bool) -> Option<usize> {
         if !reply.error.is_empty() {
             self.failed = reason(&reply.error, service, en);
-            // The question goes back into the field for another try.
-            if let Some(last) = self.chat.pop_if(|m| m.user) {
-                self.question = last.text;
-            }
+            self.take_back();
             return None;
         }
         let mut open = None;
         let mut unknown = false;
         for call in &reply.calls {
-            match plan(call, items, known, programs) {
+            match plan(call, items, known, || reply.programs.clone()) {
                 Some(Action::Tool(i)) => open = Some(i),
                 Some(action) if !self.planned.contains(&action) => self.planned.push(action),
                 Some(_) => {}
@@ -402,22 +440,36 @@ impl Panel {
         open
     }
 }
-/// Does a confirmed action. Returns false if Windows refused it.
-fn perform(action: &Action, lines: &mut Vec<Line>, ctx: &Context) -> bool {
+/// Does the confirmed actions. Windows may take seconds to start a program, so
+/// that runs in the background. The result is false if Windows refused something.
+fn perform(actions: Vec<Action>, lines: &mut Vec<Line>, ctx: &Context) -> mpsc::Receiver<bool> {
     let same = |l: &Line, line: &Line| l.from.eq_ignore_ascii_case(&line.from) && l.to == line.to;
-    match action {
-        Action::Tool(_) => {}
-        Action::Connect(line) => {
-            lines.retain(|l| !same(l, line));
-            lines.push(line.clone());
+    let mut slow = Vec::new();
+    for action in actions {
+        match action {
+            Action::Tool(_) => {}
+            Action::Connect(line) => {
+                lines.retain(|l| !same(l, &line));
+                lines.push(line);
+            }
+            Action::Disconnect(line, _) => lines.retain(|l| !same(l, &line)),
+            Action::Website(url) => ctx.open_url(OpenUrl::new_tab(url)),
+            Action::Media(key) => connect::media(key),
+            Action::Launch(_) | Action::Volume(_) => slow.push(action),
         }
-        Action::Disconnect(line, _) => lines.retain(|l| !same(l, line)),
-        Action::Launch(path) => return launch(path),
-        Action::Website(url) => ctx.open_url(OpenUrl::new_tab(url)),
-        Action::Volume(level) => return mixer::set_master(*level).is_ok(),
-        Action::Media(key) => connect::media(key),
     }
-    true
+    let (tx, done) = mpsc::channel();
+    let ctx = ctx.clone();
+    std::thread::spawn(move || {
+        let run = |action: &Action| match action {
+            Action::Launch(path) => launch(path),
+            Action::Volume(level) => mixer::set_master(*level).is_ok(),
+            _ => true,
+        };
+        let _ = tx.send(slow.iter().fold(true, |ok, action| run(action) && ok));
+        ctx.request_repaint();
+    });
+    done
 }
 impl App {
     pub(super) fn assistant_ui(&mut self, ui: &mut Ui) {
@@ -464,6 +516,11 @@ impl App {
                 Err(_) => ui.ctx().request_repaint_after(Duration::from_millis(200)),
             }
         }
+        if let Some(done) = panel.doing.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            panel.doing = None;
+            let text = if done { t("Hotovo.", "Done.") } else { t("Něco se nepovedlo.", "Something did not work.") };
+            panel.chat.push(Message { user: false, text: text.into() });
+        }
         let account = accounts::find(&settings.service);
         let connected = account.is_none_or(|s| accounts::get(s.id).is_some());
         if !connected {
@@ -501,12 +558,12 @@ impl App {
             match (&panel.speech, listening) {
                 (Some(job), Some(Phase::Listen(_))) => job.finish(),
                 (Some(_), _) => panel.speech = None,
-                (None, _) if dictation::ready() => panel.speech = Some(dictation::Job::listen(ui.ctx())),
+                (None, _) if dictation::ready() => panel.speech = Some(dictation::Job::listen(ui.ctx(), self.a.hwnd)),
                 (None, _) => panel.offer = !panel.offer,
             }
         }
         panel.shown = true;
-        let spoken = panel.speech_ui(ui, en);
+        let spoken = panel.speech_ui(ui, self.a.hwnd, en);
         let busy = panel.waiting.is_some();
         let label = if busy { "…" } else { t("Poslat", "Send") };
         if controls::button(ui, button, label, !busy, !busy).clicked() || enter || spoken {
@@ -545,9 +602,7 @@ impl App {
             let yes = controls::button(ui, r.with_max_x(r.left() + half), t("Provést", "Do it"), ready, ready).clicked();
             let no = controls::choice(ui, r.with_min_x(r.right() - half), t("Zrušit", "Cancel"), false).clicked();
             if yes {
-                let done = panel.planned.iter().fold(true, |ok, a| perform(a, &mut self.p.lines, ui.ctx()) && ok);
-                let text = if done { t("Hotovo.", "Done.") } else { t("Něco se nepovedlo.", "Something did not work.") };
-                panel.chat.push(Message { user: false, text: text.into() });
+                panel.doing = Some(perform(std::mem::take(&mut panel.planned), &mut self.p.lines, ui.ctx()));
             }
             if yes || no {
                 panel.planned.clear();
@@ -587,8 +642,7 @@ impl App {
         let before = settings.service.clone();
         layout::choose(ui, "assistant-service", t("Kdo odpovídá", "Who answers"), &mut settings.service, &choices);
         if settings.service != before {
-            panel.form = Default::default();
-            panel.failed.clear();
+            panel.switch();
         }
         if settings.service == "local" {
             layout::field(ui, t("Adresa", "Address"), &mut settings.url);
@@ -702,10 +756,26 @@ fn lines_are_set_up_in_the_chat() {
 fn confirmed_lines_replace_the_same_pair() {
     let line = |level| Line { from: "app:Spotify".into(), to: "c".into(), level, on: true };
     let mut lines = vec![Line { from: "app:spotify".into(), ..line(10) }];
-    assert!(perform(&Action::Connect(line(50)), &mut lines, &Context::default()));
-    assert_eq!(lines, [line(50)]);
-    assert!(perform(&Action::Disconnect(line(100), String::new()), &mut lines, &Context::default()));
-    assert!(lines.is_empty());
+    let mut run = |action| {
+        let done = perform(vec![action], &mut lines, &Context::default());
+        assert!(done.recv().unwrap());
+        lines.clone()
+    };
+    assert_eq!(run(Action::Connect(line(50))), [line(50)]);
+    assert!(run(Action::Disconnect(line(100), String::new())).is_empty());
+    let done = perform(vec![Action::Launch("Z:/missing.lnk".into())], &mut lines, &Context::default());
+    assert!(!done.recv().unwrap());
+}
+#[test]
+fn another_service_gets_a_new_conversation() {
+    let say = |user, text: &str| Message { user, text: text.into() };
+    let (_tx, waiting) = mpsc::channel();
+    let mut p = Panel { chat: vec![say(true, "private"), say(false, "ok"), say(true, "more")], waiting: Some(waiting), ..Default::default() };
+    p.planned.push(Action::Volume(5));
+    p.switch();
+    assert!(p.waiting.is_none() && p.planned.is_empty() && p.question == "more");
+    // The old messages stay on screen but are not sent.
+    assert_eq!((p.chat.len(), p.since), (2, 2));
 }
 /// Asks the real free service with made-up device names.
 #[test]
