@@ -74,9 +74,9 @@
   {
     "id": "mega",
     "title": "Mega Converter",
-    "sub": "34 formats · batch mode",
+    "sub": "Video, audio, images · 38 formats",
     "type": "file",
-    "tags": "mega converter převod převodník konvertor batch hromadně mp4 mkv mov webm avi m4v ts flv ogv gif mp3 wav flac m4a aac opus ogg aiff wma ac3 caf png jpg webp bmp tiff ico avif tga ppm pdf srt vtt ass video image zvuk titulky",
+    "tags": "mega converter převod převodník konvertor batch hromadně mp4 mkv mov webm avi wmv mpg mpeg m4v 3gp ts mts flv ogv gif mp3 wav flac m4a aac opus ogg aiff wma ac3 caf png jpg webp bmp tiff ico avif tga ppm pdf srt vtt ass video image zvuk titulky",
     "group": "video",
     "category": "media"
   },

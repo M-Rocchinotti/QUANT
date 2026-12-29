@@ -1582,7 +1582,7 @@ pub fn subfolder(name: &str) -> &'static str {
         // The library does not list these, the converter still makes them.
         None => match name.rsplit('.').next().unwrap_or_default() {
             "pdf" | "txt" | "srt" | "vtt" | "ass" => "Documents",
-            "m4v" | "ts" | "flv" | "ogv" => "Videos",
+            "wmv" | "mpg" | "m4v" | "3gp" | "ts" | "mts" | "flv" | "ogv" => "Videos",
             "aiff" | "wma" | "ac3" | "caf" => "Audio",
             _ => "Images",
         },
@@ -1938,7 +1938,7 @@ pub fn rename_entry(folder: &Path, entry: &Entry, name: &str, cache: &Path) -> R
 #[test]
 fn every_result_has_the_right_folder() {
     for (folder, list) in [
-        ("Videos", "mp4 mkv mov webm avi m4v ts flv ogv gif"),
+        ("Videos", "mp4 mkv mov webm avi wmv mpg m4v 3gp ts mts flv ogv gif"),
         ("Audio", "mp3 wav flac m4a aac opus ogg aiff wma ac3 caf"),
         ("Images", "png jpg webp bmp tiff ico avif tga ppm"),
         ("Documents", "pdf txt srt vtt ass"),

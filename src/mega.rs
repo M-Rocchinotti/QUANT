@@ -211,7 +211,7 @@ pub fn convert(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> Result
         // MPEG-TS cannot signal a long final held frame. Repeat it through
         // its original end time while leaving constant-rate inputs alone.
         #[cfg(target_os = "macos")]
-        let pad = if ext == "ts" && mac_media::variable_rate(src, dir, cancel)? {
+        let pad = if matches!(ext, "ts" | "mts") && mac_media::variable_rate(src, dir, cancel)? {
             cfr = format!("{},{pad}", crate::extras::source_fps(1));
             cfr.as_str()
         } else {
@@ -263,6 +263,20 @@ pub fn convert(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> Result
                     "libvorbis",
                     "-q:a",
                     "5",
+                ]);
+            }
+            // Windows Media for older PCs and presentations.
+            "wmv" => {
+                c.args([
+                    "-c:v", "wmv2", "-q:v", ["9", "5", "2"][q],
+                    "-c:a", "wmav2",
+                ]);
+            }
+            // MPEG-2 for DVD players and TVs. FFmpeg picks the nearest allowed frame rate.
+            "mpg" => {
+                c.args([
+                    "-c:v", "mpeg2video", "-q:v", ["9", "5", "2"][q],
+                    "-c:a", "mp2",
                 ]);
             }
             "avi" => {
@@ -620,7 +634,7 @@ mod tests {
         }
         println!("matrix {n} files, errors {failed:?}");
         assert!(failed.is_empty());
-        assert_eq!(n, 102);
+        assert_eq!(n, 114);
         assert!(video.exists() && subs.exists() && photo.exists());
     }
 }
