@@ -1670,6 +1670,47 @@ fn free_window_picks_the_layout_by_width() {
 }
 
 #[test]
+fn recorded_shortcuts_do_not_trigger_the_window() {
+    use eframe::egui::Event as E;
+    let press = |a: &mut App, key, modifiers| {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(980., 660.))),
+            modifiers,
+            events: vec![E::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            }],
+            ..Default::default()
+        };
+        let _ = a.a.ctx.clone().run(input, |ctx| a.draw(ctx));
+    };
+    let mut a = mock();
+    a.p.compact = false;
+    a.page = "settings".into();
+    a.record.keys_page = true;
+    pointer_frame(&mut a, Pos2::ZERO, None);
+    for (key, expected) in [(Key::K, "Ctrl+K"), (Key::M, "Ctrl+M")] {
+        a.record.record_key(4);
+        press(&mut a, key, Modifiers::CTRL);
+        assert_eq!(a.record.draft.keys[4], expected);
+        assert!(!a.recording_key() && !a.searching && !a.flip);
+        assert_eq!(a.page, "settings");
+    }
+    // Escape only cancels, and leaving the tool forgets a waiting stop key.
+    a.record.record_key(4);
+    press(&mut a, Key::Escape, Modifiers::NONE);
+    assert_eq!(a.page, "settings");
+    assert_eq!(a.record.draft.keys[4], "Ctrl+M");
+    assert!(!a.recording_key());
+    a.click_session.binding = true;
+    a.go("tools");
+    assert!(!a.recording_key());
+}
+
+#[test]
 fn clicker_stop_key_can_be_changed() {
     use eframe::egui::Event as E;
     let mut a = mock();

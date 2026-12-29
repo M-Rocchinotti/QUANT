@@ -19,6 +19,12 @@ pub struct Panel {
     needs_keys: bool,
     pub needs_source: bool,
 }
+#[cfg(test)]
+impl Panel {
+    pub(super) fn record_key(&mut self, index: usize) {
+        self.listen = Some(index);
+    }
+}
 const REPORTS: &str = "https://github.com/noqter/QUANT/issues";
 /// Everyone who wrote code in the project. Bots are left out.
 const CREDITS: [&str; 7] = [
@@ -341,7 +347,12 @@ impl App {
             if v[1] == 4 { "Mouse4" } else { "Mouse5" },
         ))
     }
+    /// True while the next key press is recorded as a shortcut.
+    pub fn recording_key(&self) -> bool {
+        self.record.listen.is_some() || self.click_session.binding
+    }
     pub fn cancel_bind(&mut self) {
+        self.click_session.binding = false;
         if self.record.listen.take().is_some() {
             let _ = capture::keys_pause(self.a.clone(), false);
         }
@@ -1382,8 +1393,8 @@ impl App {
                     let key = ui.input(|i| {
                         i.events.iter().find_map(|e| match e {
                             EventKey::Key {
-                                key, pressed: true, ..
-                            } => Some(format!("{key:?}").replace("Num", "")),
+                                key, physical_key, pressed: true, ..
+                            } => capture::pressed_name(*key, *physical_key, capture::down),
                             EventKey::PointerButton {
                                 button,
                                 pressed: true,
@@ -2052,8 +2063,8 @@ impl App {
             if s.binding
                 && let Some(key) = ui.input(|i| {
                     i.events.iter().find_map(|e| match e {
-                        EventKey::Key { key, pressed: true, .. } => {
-                            Some(format!("{key:?}").replace("Num", ""))
+                        EventKey::Key { key, physical_key, pressed: true, .. } => {
+                            capture::pressed_name(*key, *physical_key, capture::down)
                         }
                         _ => None,
                     })

@@ -1710,8 +1710,12 @@ impl App {
         {
             self.library_load()
         }
+        // A shortcut being recorded must reach its field, so Ctrl+K and others wait.
+        let recording_key = self.recording_key();
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            if self.click_session.active() {
+            if recording_key {
+                self.cancel_bind()
+            } else if self.click_session.active() {
                 clicker::click_stop();
             } else if self.delete.is_some() || self.files.rename.is_some() {
                 self.cancel_file_edit();
@@ -1725,7 +1729,7 @@ impl App {
             }
         }
         let small = self.p.compact || ctx.input(|i| i.screen_rect().width() < 580.);
-        if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::K)) {
+        if !recording_key && ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::K)) {
             if !self.searching {
                 self.go("tools");
                 self.searching = true;
@@ -1741,10 +1745,12 @@ impl App {
                 state.store(ctx, id);
             }
         }
-        if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::M)) {
-            self.toggle()
+        if !recording_key {
+            if ctx.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::M)) {
+                self.toggle()
+            }
+            self.tab_keys(ctx);
         }
-        self.tab_keys(ctx);
         let screen = ctx.input(|i| i.screen_rect().size());
         // Sizes slide with the window instead of jumping at fixed widths.
         let pad = if small { 14. } else { roomy(screen.x, 15., 28.) };
