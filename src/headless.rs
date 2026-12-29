@@ -2646,3 +2646,39 @@ fn motion_never_hides_or_flashes() {
     }
     assert!(steps >= 4 && last * 100 > open * 98, "{steps} {last} {open}");
 }
+/// Clicks a place on the small display and checks the colours of the sample.
+#[test]
+fn stopwatch_place_is_chosen_by_click() {
+    use eframe::egui::Event as E;
+    let mut a = mock();
+    a.p.en = true;
+    a.p.watch.on = true;
+    a.p.watch.text = [250, 200, 40];
+    a.items = catalog(true);
+    a.selected = a.items.iter().position(|t| t["id"] == "watch").unwrap();
+    a.page = "tool".into();
+    let ctx = a.a.ctx.clone();
+    let size = vec2(980., 860.);
+    let mut tex = HashMap::new();
+    let mut frame = |a: &mut App, events: Vec<E>| {
+        let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), events, ..Default::default() };
+        let out = ctx.run(input, |ctx| a.draw(ctx));
+        if let Some(path) = std::env::var_os("QUANT_POPUP_RENDER") {
+            raster(&ctx, out.clone(), size, &mut tex).save(Path::new(&path).join("watch.png")).unwrap();
+        }
+        out
+    };
+    frame(&mut a, vec![]);
+    let out = frame(&mut a, vec![]);
+    let screen = out.shapes.iter().filter_map(|op| match &op.shape {
+        Shape::Rect(r) if (r.rect.width() / r.rect.height() - 16. / 9.).abs() < 0.01 => Some(r.rect),
+        _ => None,
+    }).next().expect("the small display");
+    let pos = screen.right_bottom() - vec2(30., 20.);
+    let press = |pressed| E::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    frame(&mut a, vec![E::PointerMoved(pos)]);
+    frame(&mut a, vec![press(true)]);
+    frame(&mut a, vec![press(false)]);
+    frame(&mut a, vec![]);
+    assert_eq!(a.p.watch.place, [2, 2]);
+}

@@ -645,10 +645,10 @@ fn clock(ui: &mut Ui, c: &mut Clock, count: bool, en: bool) {
     if running {
         ui.ctx().request_repaint_after(Duration::from_millis(32));
     }
-    ui.columns(if count { 2 } else { 3 }, |cols| {
+    ui.columns(if count { 2 } else { 4 }, |cols| {
         let text = if count && c.since.is_some() || !count && running {
             tr(en, "Pauza", "Pause")
-        } else if !elapsed.is_zero() && !d.is_zero() {
+        } else if !elapsed.is_zero() && !d.is_zero() && (count || !watch.ended()) {
             tr(en, "Pokračovat", "Resume")
         } else {
             "Start"
@@ -673,6 +673,13 @@ fn clock(ui: &mut Ui, c: &mut Clock, count: bool, en: bool) {
                 .inner
         {
             stopwatch::press(stopwatch::Key::Lap);
+        }
+        if !count {
+            let on = !elapsed.is_zero() && !watch.ended();
+            let stop = cols[2].add_enabled_ui(on, |u| action_cell(u, "Stop", false)).inner;
+            if stop {
+                stopwatch::press(stopwatch::Key::Stop);
+            }
         }
         if action_cell(cols.last_mut().unwrap(), "Reset", false) {
             if !count {
@@ -1609,9 +1616,10 @@ impl App {
                 clock(ui, &mut self.countdown, id == "countdown", en);
                 if id == "watch" {
                     let t = |a, b| tr(en, a, b);
-                    controls::switch(ui, &mut self.p.show_watch, t("Čas na obrazovce", "Time on the screen"));
+                    self.p.watch.ui(ui, en);
                     self.key_row(ui, t("Start a pauza", "Start and pause"), 6);
                     self.key_row(ui, t("Kolo", "Lap"), 7);
+                    self.key_row(ui, t("Stop a skrýt", "Stop and hide"), 9);
                     self.key_row(ui, "Reset", 8);
                 }
             } else {

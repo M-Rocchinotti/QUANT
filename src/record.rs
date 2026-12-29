@@ -1326,6 +1326,7 @@ impl App {
                     t("Stopky: start a pauza", "Stopwatch: start and pause"),
                     t("Stopky: kolo", "Stopwatch: lap"),
                     t("Stopky: reset", "Stopwatch: reset"),
+                    t("Stopky: stop a skrýt", "Stopwatch: stop and hide"),
                 ]
                 .iter()
                 .enumerate()
