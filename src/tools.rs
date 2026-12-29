@@ -1527,6 +1527,9 @@ impl App {
         }
         if ty == "ocr" || ty == "translate" {
             self.vision.ui(ui, en, &self.p.folder, ty == "translate");
+            if ty == "ocr" {
+                self.key_row(ui, tr(en, "Text přímo z obrazovky", "Copy straight from the screen"), 5);
+            }
             return;
         }
         if ty == "screenshot" {

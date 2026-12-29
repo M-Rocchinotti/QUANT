@@ -730,7 +730,7 @@ impl App {
             self.p.look.corner,
             self.p.look.badge_alpha(),
         );
-        shot::configure(&self.p.shot, self.p.record.sounds);
+        shot::configure(&self.p.shot, self.p.record.sounds, self.p.en);
     }
     fn persist(&mut self) {
         // The size changes with every step of a drag. Save it once, at the end.
