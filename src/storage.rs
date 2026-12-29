@@ -40,6 +40,17 @@ fn allocated(path: &Path, meta: &fs::Metadata) -> Option<u64> {
     (ok != 0).then_some(info.AllocationSize.try_into().ok()?)
 }
 
+/// Set QUANT_SCAN to a folder to time a real scan.
+#[test]
+fn scan_speed() {
+    let Some(root) = std::env::var_os("QUANT_SCAN") else { return };
+    let since = Instant::now();
+    let (stop, count) = (AtomicBool::new(false), AtomicUsize::new(0));
+    let tree = Tree::scan_with_status(root.into(), &stop, &count, &Mutex::default(), false).unwrap();
+    println!("{} items, {} in {:.2?}, denied {}, links {}",
+        tree.nodes.len(), human(tree.nodes[0].size), since.elapsed(), tree.inaccessible, tree.links);
+}
+
 #[test]
 fn allocated_scan_matches_file_allocation() {
     let dir = tempfile::tempdir().unwrap();
@@ -183,69 +194,74 @@ impl Tree {
             return Err("root".into());
         }
         let mut tree = Self::new(root);
-        let mut stack = vec![0];
         let mut bytes = 0u64;
-        while let Some(parent) = stack.pop() {
-            if stop.load(SeqCst) {
-                return Err("cancel".into());
+        let walk = Walk::default();
+        let (tx, rx) = mpsc::channel();
+        // Reading a folder mostly waits for the system, so use a few more
+        // threads than a CPU bound job would.
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(4, 16);
+        let done: Result<()> = std::thread::scope(|scope| {
+            for _ in 0..threads {
+                let (tx, walk) = (tx.clone(), &walk);
+                scope.spawn(move || {
+                    while let Some((id, path)) = walk.next() {
+                        let _ = tx.send((id, Folder::read(&path, on_disk, stop), path));
+                    }
+                });
             }
-            let path = tree.path(parent);
-            let entries = match fs::read_dir(&path) {
-                Ok(v) => v,
-                Err(_) if parent == 0 => return Err("access".into()),
-                Err(_) => {
-                    tree.denied(&path);
-                    continue;
+            drop(tx);
+            walk.push(vec![(0, tree.root.clone())]);
+            // Only this thread builds the tree. A folder is always added before
+            // its content, which `finish` relies on.
+            let mut open = 1;
+            let mut shown = Instant::now();
+            let result = loop {
+                if open == 0 {
+                    break Ok(());
                 }
-            };
-            for item in entries {
+                let Ok((parent, folder, path)) = rx.recv() else {
+                    break Err(String::from("access"));
+                };
                 if stop.load(SeqCst) {
-                    return Err("cancel".into());
+                    break Err("cancel".into());
                 }
-                let Ok(e) = item else {
+                open -= 1;
+                let Some(folder) = folder else {
+                    if parent == 0 {
+                        break Err(String::from("access"));
+                    }
                     tree.denied(&path);
                     continue;
                 };
-                let Ok(meta) = e.metadata() else {
-                    tree.denied(&e.path());
-                    continue;
-                };
-                // Never follow junctions into another volume or back into a parent.
-                if meta.file_attributes() & 0x400 != 0 {
-                    tree.links += 1;
-                    continue;
+                tree.links += folder.links;
+                for path in &folder.denied {
+                    tree.denied(path);
                 }
-                let Ok(name) = e.file_name().into_string() else {
-                    tree.denied(&e.path());
-                    continue;
-                };
-                let id = tree.add(
-                    parent,
-                    &name,
-                    meta.is_dir(),
-                    if !meta.is_file() {
-                        0
-                    } else if on_disk {
-                        allocated(&e.path(), &meta).unwrap_or(meta.len())
-                    } else {
-                        meta.len()
-                    },
-                );
-                if meta.is_dir() {
-                    stack.push(id);
+                let mut next = Vec::new();
+                for item in folder.items {
+                    let id = tree.add(parent, &item.name, item.dir, item.size);
+                    if item.dir {
+                        next.push((id, path.join(&item.name)));
+                    }
+                    bytes = bytes.saturating_add(item.size);
                 }
-                bytes = bytes.saturating_add(tree.nodes[id].size);
-                if id % 512 == 0 {
+                open += next.len();
+                walk.push(next);
+                if shown.elapsed() > Duration::from_millis(30) {
+                    shown = Instant::now();
                     *status.lock().unwrap() = Progress {
                         bytes,
-                        path: path.clone(),
+                        path,
                         skipped: tree.inaccessible + tree.links,
                         sorting: false,
                     };
-                    progress.store(id, SeqCst);
+                    progress.store(tree.nodes.len() - 1, SeqCst);
                 }
-            }
-        }
+            };
+            walk.close();
+            result
+        });
+        done?;
         progress.store(tree.nodes.len() - 1, SeqCst);
         *status.lock().unwrap() = Progress {
             bytes,
@@ -287,6 +303,85 @@ impl Tree {
             .map(|Reverse((_, id))| id)
             .collect();
         Ok(())
+    }
+}
+/// Folders waiting for a free thread.
+#[derive(Default)]
+struct Walk {
+    /// The folders, and true once the scan has ended.
+    list: Mutex<(Vec<(usize, PathBuf)>, bool)>,
+    changed: std::sync::Condvar,
+}
+impl Walk {
+    fn push(&self, folders: Vec<(usize, PathBuf)>) {
+        self.list.lock().unwrap().0.extend(folders);
+        self.changed.notify_all();
+    }
+    fn close(&self) {
+        self.list.lock().unwrap().1 = true;
+        self.changed.notify_all();
+    }
+    /// Waits for a folder. None means that the scan is over.
+    fn next(&self) -> Option<(usize, PathBuf)> {
+        let mut list = self.list.lock().unwrap();
+        loop {
+            if list.1 {
+                return None;
+            }
+            if let Some(folder) = list.0.pop() {
+                return Some(folder);
+            }
+            list = self.changed.wait(list).unwrap();
+        }
+    }
+}
+struct Item {
+    name: String,
+    dir: bool,
+    size: u64,
+}
+/// What one thread found in one folder.
+#[derive(Default)]
+struct Folder {
+    items: Vec<Item>,
+    denied: Vec<PathBuf>,
+    links: usize,
+}
+impl Folder {
+    /// None when Windows does not let us list the folder.
+    fn read(path: &Path, on_disk: bool, stop: &AtomicBool) -> Option<Self> {
+        let mut folder = Self::default();
+        for item in fs::read_dir(path).ok()? {
+            if stop.load(SeqCst) {
+                break;
+            }
+            let Ok(e) = item else {
+                folder.denied.push(path.to_owned());
+                continue;
+            };
+            let Ok(meta) = e.metadata() else {
+                folder.denied.push(e.path());
+                continue;
+            };
+            // Never follow junctions into another volume or back into a parent.
+            if meta.file_attributes() & 0x400 != 0 {
+                folder.links += 1;
+                continue;
+            }
+            let Ok(name) = e.file_name().into_string() else {
+                folder.denied.push(e.path());
+                continue;
+            };
+            let size = if !meta.is_file() {
+                0
+            } else if on_disk {
+                allocated(&e.path(), &meta).unwrap_or(meta.len())
+            } else {
+                meta.len()
+            };
+            folder.items.push(Item { name, dir: meta.is_dir(), size });
+        }
+        Some(folder)
     }
 }
 #[derive(Default)]
@@ -1301,12 +1396,18 @@ impl Panel {
                 return;
             }
         }
-        if controls::tabs(
-            ui,
-            "storage",
-            &mut self.tab,
-            &[t("Mapa", "Map"), t("Seznam", "List"), t("Aplikace", "Apps")],
-        ) {
+        // Map and list show the same scan. Before it there is only a disk to choose.
+        let before = self.tab;
+        if self.choose || self.tree.is_none() {
+            let mut tab = usize::from(self.tab == 2);
+            if controls::tabs(ui, "storage-start", &mut tab, &[t("Disk", "Disk"), t("Aplikace", "Apps")]) {
+                self.tab = tab * 2;
+            }
+        } else {
+            let names = [t("Mapa", "Map"), t("Seznam", "List"), t("Aplikace", "Apps")];
+            controls::tabs(ui, "storage", &mut self.tab, &names);
+        }
+        if self.tab != before {
             self.reset();
             if real && self.tab == 2 {
                 self.apps = installed();
