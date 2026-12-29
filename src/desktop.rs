@@ -18,7 +18,7 @@ use windows_sys::Win32::{
     },
     UI::{
         HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
-        Input::KeyboardAndMouse::{GetAsyncKeyState, ReleaseCapture, SetCapture, VK_LBUTTON},
+        Input::KeyboardAndMouse::{GetAsyncKeyState, ReleaseCapture, SetCapture, VK_LBUTTON, VK_RBUTTON},
     },
 };
 
@@ -650,7 +650,9 @@ impl App {
     pub fn drop_card(&mut self, ctx: &Context) {
         let Some(i) = self.drag.0 else { return };
         ctx.request_repaint_after(Duration::from_millis(30));
-        if self.a.hwnd == 0 || unsafe { GetAsyncKeyState(VK_LBUTTON as i32) } < 0 {
+        // Windows reports the physical button, which is the right one for left-handed users.
+        let main = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0 { VK_RBUTTON } else { VK_LBUTTON };
+        if self.a.hwnd == 0 || unsafe { GetAsyncKeyState(main as i32) } < 0 {
             return;
         }
         self.drag = Drag(None);
