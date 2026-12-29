@@ -66,6 +66,39 @@ struct Cut {
     height: u32,
     sound: bool,
 }
+/// What ffprobe prints about a file, one value set per line.
+fn probe_lines(file: &Path, what: &[&str]) -> Vec<String> {
+    let out = crate::engine::hidden(Command::new(tool("ffprobe.exe")))
+        .args(["-v", "error", "-protocol_whitelist", "file,pipe", "-of", "csv"])
+        .args(what)
+        .arg(file)
+        .output();
+    out.map(|o| String::from_utf8_lossy(&o.stdout).lines().map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+/// How long the picture and sound of a copied part last. A subtitle can reach
+/// far past the cut, and joining by the file length would freeze the picture.
+fn picture_and_sound_length(file: &Path) -> Option<f64> {
+    // Seeking past the end reads only the last packets.
+    let lines = probe_lines(file, &["-read_intervals", "999999", "-show_entries",
+        "packet=codec_type,pts_time,duration_time:format=start_time,duration"]);
+    let (mut end, mut start, mut whole) = (None::<f64>, 0., f64::MAX);
+    for line in &lines {
+        let field: Vec<_> = line.split(',').collect();
+        let number = |i: usize| field.get(i).and_then(|v| v.parse::<f64>().ok());
+        match field[..] {
+            ["packet", "video" | "audio", ..] => {
+                if let Some(at) = number(2) {
+                    end = Some(end.unwrap_or(0.).max(at + number(3).unwrap_or(0.)));
+                }
+            }
+            ["format", ..] => (start, whole) = (number(1).unwrap_or(0.), number(2).unwrap_or(f64::MAX)),
+            _ => {}
+        }
+    }
+    // Packets past the cut can be in the file without being shown.
+    end.map(|end| (end - start).min(whole))
+}
 /// Saves parts of a video as one clip. The option is
 /// format:quality:start-end,start-end:height, with times in seconds and height 0
 /// for the original size.
@@ -98,12 +131,18 @@ pub fn cut(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> Result<Pat
     if ext == "copy" {
         let kind = src.extension().unwrap_or_default().to_string_lossy().to_lowercase();
         let dest = dir.join(format!("{stem} - cut.{kind}"));
+        // Embedded subtitle fonts need their name and type, or the file cannot
+        // be written. FFmpeg rejects the option when there are none.
+        let fonts = !probe_lines(src, &["-select_streams", "t", "-show_entries", "stream=index"]).is_empty();
         let save = |[start, end]: [f64; 2], file: &Path| {
             let mut c = crate::engine::copy_interval(src, start, end);
             // Timed data and chapters would keep the length of the original.
             c.args(["-map", "-0:d?", "-abort_on", "empty_output"])
-                .args(crate::engine::OMIT_SOURCE_TAGS)
-                .arg(file);
+                .args(crate::engine::OMIT_SOURCE_TAGS);
+            if fonts {
+                c.args(["-map_metadata:s:t", "0:s:t"]);
+            }
+            c.arg(file);
             run(c, dir, cancel)
         };
         if let [part] = parts[..] {
@@ -114,8 +153,12 @@ pub fn cut(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> Result<Pat
         let mut list = String::new();
         for (i, part) in parts.into_iter().enumerate() {
             let name = format!("{i}.{kind}");
-            save(part, &folder.path().join(&name))?;
+            let file = folder.path().join(&name);
+            save(part, &file)?;
             list += &format!("file '{name}'\n");
+            if let Some(length) = picture_and_sound_length(&file) {
+                list += &format!("duration {length:.3}\n");
+            }
         }
         let list_file = folder.path().join("list.txt");
         fs::write(&list_file, list).map_err(err)?;
@@ -732,6 +775,26 @@ mod tests {
                 assert!(g < 60 && (b > 150) == blue && (r > 150) != blue, "{option} {at} {r} {g} {b}");
             }
         }
+        // A subtitle over the cut and an embedded font must not break a copy.
+        let srt = dir.join("line.srt");
+        fs::write(&srt, "1\n00:00:00,500 --> 00:00:09,000\nlong line\n").unwrap();
+        fs::write(dir.join("font.ttf"), [1u8; 500]).unwrap();
+        let subtitled = dir.join("subtitled.mkv");
+        let made = hidden(Command::new(tool("ffmpeg.exe")))
+            .args(["-v", "error", "-i"]).arg(&src).arg("-i").arg(&srt)
+            .args(["-map", "0", "-map", "1", "-c", "copy", "-c:s", "srt", "-attach"]).arg(dir.join("font.ttf"))
+            .args(["-metadata:s:t", "mimetype=application/x-truetype-font"])
+            .arg(&subtitled).output().unwrap();
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        let out = tempfile::tempdir_in(dir).unwrap().keep();
+        let job = Job { kind: "cut".into(), source: subtitled.to_string_lossy().into(), option: "copy:normal:0.00-1.00,2.00-3.00:0".into() };
+        let joined = crate::engine::process(job, &out, &AtomicBool::new(false)).unwrap();
+        let info = probe(&joined);
+        assert!(info["streams"].as_array().unwrap().iter().any(|s| s["codec_type"] == "attachment"), "{info}");
+        let pictures = probe_lines(&joined, &["-select_streams", "V:0", "-show_entries", "packet=pts_time"]);
+        let mut times: Vec<f64> = pictures.iter().filter_map(|l| l.split(',').nth(1)?.parse().ok()).collect();
+        times.sort_by(f64::total_cmp);
+        assert!(times.len() > 40 && times.windows(2).all(|t| t[1] - t[0] < 0.2), "{times:?}");
         // Past the end there is nothing to save.
         assert!(run("mp4:normal:8-9:0").is_err());
         assert!(run("copy:normal:8-9:0").is_err());
