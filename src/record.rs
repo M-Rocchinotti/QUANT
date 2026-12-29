@@ -1558,8 +1558,8 @@ impl App {
             &mut self.p.show_record,
             t("Čas nahrávání na obrazovce", "On-screen recording timer"),
             t(
-                "Vpravo nahoře i při hraní.",
-                "Top right, even while playing.",
+                "Vidět i při hraní. Roh vybereš ve Vzhledu.",
+                "Visible even while playing. Choose the corner in Look.",
             ),
             true,
         );

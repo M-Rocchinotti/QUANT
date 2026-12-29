@@ -49,7 +49,8 @@ nnnoiseless={version="0.5",default-features=false}
 rustfft="6.4"
 sha2="0.10"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# Keep the catalog order of tool options, such as 0.5× before 2×.
+serde_json = { version = "1", features = ["preserve_order"] }
 url = "2"
 image = { version = "0.25", default-features = false, features = ["png","jpeg","webp","bmp","gif"] }
 ort = { version = "=2.0.0-rc.15", default-features = false, features = ["load-dynamic","api-17","std"] }

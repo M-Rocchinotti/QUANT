@@ -70,6 +70,21 @@ pub(super) fn mock() -> App {
     }
 }
 #[test]
+fn tool_options_keep_the_catalog_order() {
+    for en in [false, true] {
+        let tools = catalog(en);
+        for (id, expected) in [
+            ("speed", ["half", "slow", "fast", "double"]),
+            ("turn", ["left", "right", "half", "mirror"]),
+            ("crop", ["square", "wide", "tall", "post"]),
+        ] {
+            let tool = tools.iter().find(|t| t["id"] == id).unwrap();
+            let keys: Vec<_> = tool["options"].as_object().unwrap().keys().collect();
+            assert_eq!(keys, expected);
+        }
+    }
+}
+#[test]
 fn screens() {
     let mut a = mock();
     let ctx = a.a.ctx.clone();
