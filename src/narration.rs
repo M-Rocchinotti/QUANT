@@ -201,10 +201,7 @@ impl Panel {
             };
         }
         meter(ui, self.level, clipped, en);
-        ui.horizontal(|ui| {
-            ui.label(t("Zesílení", "Gain"));
-            ui.add(Slider::new(&mut settings.gain, -20.0..=30.0).step_by(0.5).suffix(" dB"));
-        });
+        controls::decimal(ui, t("Zesílení (dB)", "Gain (dB)"), &mut settings.gain, -20., 30., 0.5, 1);
         ui.horizontal_wrapped(|ui| {
             controls::checkbox(ui, &mut settings.denoise, t("Potlačit šum", "Noise removal"));
             controls::checkbox(ui, &mut settings.low_cut, t("Odstranit hučení", "Low cut"));

@@ -1856,9 +1856,12 @@ impl App {
         if link.is_none() && !draft.trim().is_empty() {
             hint(ui, t("Zkrať popis. Podrobnosti můžeš doplnit na GitHubu.", "Shorten the report. Add details on GitHub."));
         }
-        let btn = Button::new(t("Pokračovat na GitHub", "Continue to GitHub"))
-            .min_size(vec2(ui.available_width(), if self.p.compact { 32. } else { 40. }));
-        if ui.add_enabled(link.is_some(), btn).clicked() && let Some(url) = link {
+        let send = ui
+            .add_enabled_ui(link.is_some(), |ui| {
+                layout::action_cell(ui, t("Pokračovat na GitHub", "Continue to GitHub"), false)
+            })
+            .inner;
+        if send && let Some(url) = link {
             ui.ctx().open_url(OpenUrl::new_tab(url));
         }
         ui.horizontal_wrapped(|ui| {
@@ -1923,8 +1926,10 @@ impl App {
             } else {
                 t("vlastní prodlevy", "per-point delays").to_owned()
             };
+            // The stop key comes last and must stay visible in the compact window.
+            let dot = if small { " · " } else { "   ·   " };
             format!(
-                "{delay}   ·   {cycles}   ·   {} {} s   ·   {} {}",
+                "{delay}{dot}{cycles}{dot}{} {} s{dot}{} {}",
                 t("start za", "start in"),
                 p.countdown,
                 "stop",

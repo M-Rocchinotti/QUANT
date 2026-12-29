@@ -557,7 +557,10 @@ fn clock(ui: &mut Ui, c: &mut Clock, count: bool, en: bool) {
         ui.add_enabled_ui(!running, |ui| {
             ui.columns(4, |cols| {
                 for (col, m) in cols.iter_mut().zip([1, 5, 10, 25]) {
-                    if action_cell(col, &format!("{m} min"), c.mins == m) {
+                    // White marks a choice. Green is only for the action, here Start.
+                    let size = vec2(col.available_width(), if controls::compact(col) { 34. } else { 44. });
+                    let r = col.allocate_space(size).1;
+                    if controls::choice(col, r, &format!("{m} min"), c.mins == m).clicked() {
                         c.mins = m;
                         c.elapsed = Duration::ZERO
                     }
