@@ -483,7 +483,7 @@ fn run(app: AppHandle) {
         // Explorer destroys the widgets when it restarts. This brings them back.
         SetTimer(null_mut(), 0, 3000, None);
         let mut list: Vec<Box<Widget>> = Vec::new();
-        while !app.quit.load(SeqCst) {
+        'widgets: while !app.quit.load(SeqCst) {
             let (places, en) = {
                 let mut wanted = WANTED.lock().unwrap();
                 (wanted.places().clone(), wanted.en)
@@ -505,10 +505,16 @@ fn run(app: AppHandle) {
                     list.extend(Widget::create(&app, id, visible(*at, &screens), en));
                 }
             }
-            if GetMessageW(&mut msg, null_mut(), 0, 0) <= 0 {
-                break;
+            // Changes arrive as messages without a window. Mouse moves need no new look.
+            loop {
+                if GetMessageW(&mut msg, null_mut(), 0, 0) <= 0 {
+                    break 'widgets;
+                }
+                DispatchMessageW(&msg);
+                if msg.hwnd.is_null() {
+                    break;
+                }
             }
-            DispatchMessageW(&msg);
         }
         for w in list {
             SetWindowLongPtrW(w.window, GWLP_USERDATA, 0);
