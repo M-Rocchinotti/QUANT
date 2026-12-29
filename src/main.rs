@@ -30,6 +30,7 @@ mod storage;
 mod suite;
 mod tabs;
 mod stopwatch;
+mod desktop;
 mod symbols;
 mod tools;
 mod updates;
@@ -474,6 +475,7 @@ struct App {
     first: bool,
     sync_visible: bool,
     countdown: tools::Clock,
+    drag: desktop::Drag,
     display: display::Panel,
     click_session: clicker::Session,
     mixer: mixer::Panel,
@@ -604,11 +606,15 @@ impl App {
             symbols: Default::default(),
             cover: Default::default(),
             limits: None,
+            drag: Default::default(),
         };
         app.page = "tools".into();
         if app.p.look.start != "tools" && ["favorites", "library", "clipping", "capture"].contains(&app.p.look.start.as_str()) {
             let start = app.p.look.start.clone();
             app.go(&start);
+        }
+        if let Some(id) = desktop::requested() {
+            app.open_id(&id);
         }
         app.a.hub.set_mic_extra(&app.p.mic_extra);
         app.suite.init(&app.p.suite);
@@ -640,8 +646,10 @@ impl App {
         app
     }
     fn events(&mut self) {
+        self.open_requested();
         while let Ok((id, v)) = self.rx.try_recv() {
             match id {
+                "open-tool" => self.open_id(v.as_str().unwrap_or_default()),
                 "mode" if self.preview.is_none() => self.toggle(),
                 "suite" => self.suite_event(v.as_str().unwrap_or_default()),
                 "suite-error" => self.notice = v.as_str().unwrap_or_default().into(),
@@ -739,6 +747,7 @@ impl App {
         );
         stopwatch::configure(self.p.watch, self.p.en);
         shot::configure(&self.p.shot, self.p.record.sounds, self.p.en);
+        desktop::configure(&self.a, self.p.en);
     }
     fn persist(&mut self) {
         // The size changes with every step of a drag. Save it once, at the end.
@@ -996,6 +1005,9 @@ fn main() -> eframe::Result {
         if !h.is_null() {
             if autostart_launch() {
                 return Ok(());
+            }
+            if let Some(id) = desktop::requested() {
+                desktop::hand_over(h, &id);
             }
             ShowWindowAsync(h, SW_RESTORE);
             SetForegroundWindow(h);
