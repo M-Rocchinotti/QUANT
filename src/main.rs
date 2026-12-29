@@ -940,6 +940,24 @@ fn check_bundle() -> bool {
     }
     true
 }
+/// The window of a QUANT that already runs. The class name comes from winit. Without
+/// it a File Explorer window that shows a folder named QUANT counts as well.
+fn running_window() -> windows_sys::Win32::Foundation::HWND {
+    unsafe { FindWindowW(windows_sys::w!("Window Class"), windows_sys::w!("QUANT")) }
+}
+#[test]
+fn other_windows_named_quant_are_not_quant() {
+    let null = std::ptr::null_mut();
+    unsafe {
+        let other = CreateWindowExW(
+            0, windows_sys::w!("STATIC"), windows_sys::w!("QUANT"), WS_POPUP, 0, 0, 0, 0,
+            null, null, null, std::ptr::null(),
+        );
+        assert!(!other.is_null());
+        assert_ne!(running_window(), other);
+        DestroyWindow(other);
+    }
+}
 fn main() -> eframe::Result {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--limiter")) {
         std::process::exit(limiter::worker());
@@ -951,9 +969,8 @@ fn main() -> eframe::Result {
         std::process::exit(if check_bundle() { 0 } else { 2 });
     }
     let title = "QUANT";
-    let wide: Vec<_> = title.encode_utf16().chain([0]).collect();
     unsafe {
-        let mut h = FindWindowW(std::ptr::null(), wide.as_ptr());
+        let mut h = running_window();
         // The installer starts the new version with --updated. A copy that
         // still runs from before the update is closed, so the new one opens.
         if !h.is_null() && std::env::args_os().any(|a| a == "--updated") {
@@ -966,7 +983,7 @@ fn main() -> eframe::Result {
                 WaitForSingleObject(old, 5000);
                 CloseHandle(old);
             }
-            h = FindWindowW(std::ptr::null(), wide.as_ptr());
+            h = running_window();
         }
         if !h.is_null() {
             if autostart_launch() {
