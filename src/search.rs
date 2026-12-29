@@ -48,7 +48,8 @@ struct Entry {
 #[derive(Default)]
 pub struct Index {
     entries: Vec<Entry>,
-    query: String,
+    /// The query that `found` belongs to. None before the first one.
+    query: Option<String>,
     found: Vec<usize>,
 }
 impl Index {
@@ -67,8 +68,8 @@ impl Index {
     }
     /// Positions of the matching tools, the best one first.
     pub fn find(&mut self, query: &str) -> &[usize] {
-        if self.query != query {
-            self.query = query.into();
+        if self.query.as_deref() != Some(query) {
+            self.query = Some(query.into());
             self.found = self.rank(&fold(query));
         }
         &self.found
@@ -185,6 +186,8 @@ mod tests {
         for text in [include_str!("../ui/en.json"), include_str!("../ui/cs.json")] {
             let tools = catalog(text);
             let mut index = index(&tools);
+            // Enter on an empty field asks a new index for everything.
+            assert_eq!(index.find("").len(), tools.len());
             for (query, id) in [
                 ("snipping tool", "screenshot"), ("Snipping", "screenshot"), ("snippingtool", "screenshot"),
                 ("screenshto", "screenshot"), ("Bildschirmfoto", "screenshot"), ("wiztree", "disk"),
