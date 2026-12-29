@@ -1547,6 +1547,10 @@ impl App {
                         self.open_tool(i);
                         break;
                     }
+                    let id = &id.to_owned();
+                    if res.is_pointer_button_down_on() && res.ctx.input(|i| i.pointer.primary_down()) {
+                        self.hold_card(i);
+                    }
                     let mut hide = false;
                     res.context_menu(|ui| {
                         if ui.button(tr(en, "Otevřít v nové kartě", "Open in a new tab")).clicked() {
@@ -1568,6 +1572,7 @@ impl App {
                                 }
                             });
                         }
+                        self.desktop_menu(ui, i);
                         let hidden = self.p.look.hidden.contains(id);
                         if ui
                             .button(if hidden {
@@ -1751,6 +1756,7 @@ impl App {
             }
             self.tab_keys(ctx);
         }
+        self.drop_card(ctx);
         let screen = ctx.input(|i| i.screen_rect().size());
         // Sizes slide with the window instead of jumping at fixed widths.
         let pad = if small { 14. } else { roomy(screen.x, 15., 28.) };

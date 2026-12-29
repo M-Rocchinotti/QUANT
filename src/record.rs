@@ -1611,14 +1611,17 @@ impl App {
             true,
         ) && self.a.hwnd != 0
         {
-            let command = format!(
-                r#""{}" --autostart"#,
-                std::env::current_exe().unwrap().display()
-            );
-            if let Err(e) = system::set_autostart("QUANT", self.auto.then_some(command.as_str())) {
-                self.notice = e;
-                self.auto = !self.auto;
-            }
+            self.save_startup();
+        }
+    }
+    pub(super) fn save_startup(&mut self) {
+        let command = format!(
+            r#""{}" --autostart"#,
+            std::env::current_exe().unwrap().display()
+        );
+        if let Err(e) = system::set_autostart("QUANT", self.auto.then_some(command.as_str())) {
+            self.notice = e;
+            self.auto = !self.auto;
         }
     }
     pub fn settings(&mut self, ui: &mut Ui) {
