@@ -204,13 +204,18 @@ pub fn convert(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> Result
         let vf = format!("fps={fps},{scale},split[a][b];[a]palettegen=stats_mode=single[p];[b][p]paletteuse=new=1");
         c.args(["-map", "0:V:0", "-an", "-vf", &vf, "-loop", "0"]);
     } else {
-        let pad = "pad=ceil(iw/2)*2:ceil(ih/2)*2";
+        let pad = if ext == "mpg" {
+            // MPEG-2 also refuses a side that is a multiple of 4096, such as 4K cinema.
+            "pad='ceil(iw/2)*2+2*not(mod(ceil(iw/2)*2,4096))':'ceil(ih/2)*2+2*not(mod(ceil(ih/2)*2,4096))'"
+        } else {
+            "pad=ceil(iw/2)*2:ceil(ih/2)*2"
+        };
         #[cfg(target_os = "macos")]
         let cfr;
         // MPEG-TS cannot signal a long final held frame. Repeat it through
         // its original end time while leaving constant-rate inputs alone.
         #[cfg(target_os = "macos")]
-        let pad = if ext == "ts" && mac_media::variable_rate(src, dir, cancel)? {
+        let pad = if matches!(ext, "ts" | "mts") && mac_media::variable_rate(src, dir, cancel)? {
             cfr = format!("{},{pad}", crate::extras::source_fps(1));
             cfr.as_str()
         } else {
@@ -262,6 +267,20 @@ pub fn convert(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> Result
                     "libvorbis",
                     "-q:a",
                     "5",
+                ]);
+            }
+            // Windows Media for older PCs and presentations.
+            "wmv" => {
+                c.args([
+                    "-c:v", "wmv2", "-q:v", ["9", "5", "2"][q],
+                    "-c:a", "wmav2",
+                ]);
+            }
+            // MPEG-2 for DVD players and TVs. FFmpeg picks the nearest allowed frame rate.
+            "mpg" => {
+                c.args([
+                    "-c:v", "mpeg2video", "-q:v", ["9", "5", "2"][q],
+                    "-c:a", "mp2",
                 ]);
             }
             "avi" => {
@@ -518,6 +537,19 @@ mod tests {
         assert!(file.to_string_lossy().contains("sale %d off"), "{}", file.display());
     }
     #[test]
+    fn mpg_takes_a_4096_wide_video() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("cinema.mp4");
+        let made = hidden(Command::new(tool("ffmpeg.exe")))
+            .args(["-v", "error", "-f", "lavfi", "-i", "color=s=4096x2160:r=25:d=0.2", "-c:v", "libx264", "-preset", "ultrafast"])
+            .arg(&src)
+            .output()
+            .unwrap();
+        assert!(made.status.success());
+        let job = Job { kind: "mega".into(), source: src.to_string_lossy().into(), option: "mpg:normal".into() };
+        crate::engine::process(job, d.path(), &AtomicBool::new(false)).unwrap();
+    }
+    #[test]
     fn format_matrix() {
         let d = tempfile::tempdir().unwrap();
         let dir = d.path();
@@ -628,7 +660,7 @@ mod tests {
         }
         println!("matrix {n} files, errors {failed:?}");
         assert!(failed.is_empty());
-        assert_eq!(n, 102);
+        assert_eq!(n, 114);
         assert!(video.exists() && subs.exists() && photo.exists());
     }
 }

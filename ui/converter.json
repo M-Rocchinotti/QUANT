@@ -1,7 +1,7 @@
 {
   "video": {
     "input": ["mp4", "mkv", "mov", "avi", "webm", "m4v", "wmv", "mpg", "mpeg", "ts", "mts", "m2ts", "3gp", "flv", "ogv", "vob", "mxf", "gif"],
-    "output": ["mp4", "mkv", "mov", "webm", "avi", "m4v", "ts", "flv", "ogv", "gif"]
+    "output": ["mp4", "mkv", "mov", "webm", "avi", "wmv", "mpg", "m4v", "3gp", "ts", "mts", "flv", "ogv", "gif"]
   },
   "audio": {
     "input": ["mp3", "wav", "flac", "m4a", "aac", "opus", "ogg", "aiff", "aif", "wma", "ac3", "caf", "mp2", "oga", "amr", "ape", "alac", "mka"],

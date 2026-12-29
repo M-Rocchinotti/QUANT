@@ -192,7 +192,7 @@ pub fn combo(
         let mut enter =
             !search && !opening && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter));
         let mut jump = false;
-        let cols = if grid { 6 } else { 1 };
+        let cols = if grid { 7 } else { 1 };
         let delta = ui.input_mut(|i| {
             if i.consume_key(Modifiers::NONE, Key::ArrowDown) {
                 cols as isize
