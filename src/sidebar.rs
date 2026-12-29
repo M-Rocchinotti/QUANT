@@ -1,14 +1,13 @@
 //! The side bar: a small handle on the edge of the screen. A click or a shortcut
 //! opens a list of chosen tools above all windows, also while QUANT is in the tray.
 use super::*;
-use desktop::{TILE, paint, tile, wide};
+use desktop::{TILE, main_display, paint, scale_at, tile, wide};
 use layout::tr;
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::{
     Foundation::HWND,
     System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
     UI::{
-        HiDpi::GetDpiForSystem,
         Input::KeyboardAndMouse::{GetAsyncKeyState, ReleaseCapture, SetCapture, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON},
     },
 };
@@ -110,7 +109,7 @@ pub fn switch_ui(ui: &mut Ui, app: &AppHandle, en: bool) -> Result<()> {
 
 /// Display and side for a handle at this point.
 fn edge(at: Option<[i32; 2]>, screens: &[RECT]) -> (RECT, bool, i32) {
-    let main = screens.iter().find(|r| r.left == 0 && r.top == 0).or(screens.first()).copied().unwrap_or_default();
+    let main = main_display(screens);
     let Some([x, y]) = at else { return (main, false, (main.top + main.bottom) / 2) };
     let on = screens.iter().find(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom);
     let r = on.copied().unwrap_or(main);
@@ -132,6 +131,10 @@ fn render(shapes: String, (w, h): (i32, i32), scale: f32) -> Option<Vec<u8>> {
     resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut map.as_mut());
     Some(map.data().chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect())
 }
+/// Whether a mouse button is down anywhere on the screen.
+fn mouse_down() -> bool {
+    [VK_LBUTTON, VK_RBUTTON].iter().any(|k| unsafe { GetAsyncKeyState(i32::from(*k)) } < 0)
+}
 struct Bar {
     window: HWND,
     app: AppHandle,
@@ -145,11 +148,21 @@ struct Bar {
     moved: bool,
     /// Shape of the list: columns and rows.
     shape: (usize, usize),
+    /// The open list without a marked tile, so a moving mouse redraws only one tile.
+    plain: Option<(i32, i32, Vec<u8>)>,
+    /// The tile under the mouse when the button went down.
+    pressed: Option<usize>,
+    /// A mouse button was down at the last look, so it is no new click.
+    held: bool,
+    /// The window that had the focus before the list opened.
+    before: HWND,
 }
 impl Bar {
     fn create(app: &AppHandle, settings: Settings, en: bool) -> Option<Box<Self>> {
         unsafe {
             let class = WNDCLASSW {
+                // The second press of a double click on the handle must not pick a tool.
+                style: CS_DBLCLKS,
                 lpfnWndProc: Some(bar_proc),
                 hInstance: GetModuleHandleW(null()),
                 hCursor: LoadCursorW(null_mut(), IDC_HAND),
@@ -169,8 +182,9 @@ impl Bar {
                 SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE);
             }
             let mut bar = Box::new(Self {
-                window, app: app.clone(), en, settings, scale: GetDpiForSystem() as f32 / 96.,
+                window, app: app.clone(), en, settings, scale: 1.,
                 open: false, hover: None, from: None, moved: false, shape: (1, 1),
+                plain: None, pressed: None, held: false, before: null_mut(),
             });
             SetWindowLongPtrW(window, GWLP_USERDATA, &mut *bar as *mut Self as isize);
             Some(bar)
@@ -183,7 +197,15 @@ impl Bar {
         self.settings.tools.iter().map(String::as_str).chain([MORE])
     }
     fn draw(&mut self) {
+        // The mouse holds the handle. It gets its place when it is released.
+        if self.from.is_some() && self.moved {
+            return;
+        }
         let (screen, left, middle) = edge(self.settings.at, &monitors());
+        let scale = scale_at(POINT { x: (screen.left + screen.right) / 2, y: (screen.top + screen.bottom) / 2 });
+        if self.scale != scale {
+            (self.scale, self.plain) = (scale, None);
+        }
         let image = if self.open { self.list(screen.bottom - screen.top) } else { self.handle(left) };
         let Some((w, h, pixels)) = image else { return };
         let gap = if self.open { self.px(GAP) } else { 0 };
@@ -204,12 +226,24 @@ impl Bar {
         Some((w, h, render(shape, (w, h), self.scale)?))
     }
     fn list(&mut self, height: i32) -> Option<(i32, i32, Vec<u8>)> {
-        let ids: Vec<_> = self.ids().map(str::to_owned).collect();
-        self.shape = grid(ids.len(), height, self.scale);
+        let (w, h, mut out) = match &self.plain {
+            Some(plain) => plain.clone(),
+            None => {
+                let plain = self.plain_list(height)?;
+                self.plain.insert(plain).clone()
+            }
+        };
+        if let Some(i) = self.hover {
+            self.add_tile(&mut out, w, i, &catalog(self.en), 1.);
+        }
+        Some((w, h, out))
+    }
+    fn plain_list(&mut self, height: i32) -> Option<(i32, i32, Vec<u8>)> {
+        let count = self.ids().count();
+        self.shape = grid(count, height, self.scale);
         let (columns, rows) = self.shape;
         let (gap, tw, th) = (self.px(GAP), self.px(TILE.0), self.px(TILE.1));
         let (w, h) = (gap + columns as i32 * (tw + gap), gap + rows as i32 * (th + gap));
-        let items = catalog(self.en);
         // One backdrop, so the gaps catch the mouse as well.
         let mut out = render(
             r##"<rect x=".5" y=".5" width="{w}" height="{h}" rx="24" fill="#0b0b0e" fill-opacity=".93" stroke="#fff" stroke-opacity=".14"/>"##
@@ -218,26 +252,31 @@ impl Bar {
             (w, h),
             self.scale,
         )?;
-        for (i, id) in ids.iter().enumerate() {
-            let title = match items.iter().find(|v| v["id"] == id.as_str()).and_then(|v| v["title"].as_str()) {
-                _ if id == MORE => tr(self.en, "Další…", "More…"),
-                Some(title) => title,
-                None => continue,
-            };
-            // The first nine also have a number key.
-            let title = if i < 9 { format!("{} · {title}", i + 1) } else { title.into() };
-            let Some((_, _, pixels)) = tile(id, &title, self.scale, if self.hover == Some(i) { 1. } else { 0.35 }) else { continue };
-            let (x, y) = (gap + (i / rows) as i32 * (tw + gap), gap + (i % rows) as i32 * (th + gap));
-            for (row, line) in pixels.chunks_exact(tw as usize * 4).enumerate() {
-                let start = (((y + row as i32) * w + x) * 4) as usize;
-                for (under, over) in out[start..start + line.len()].chunks_exact_mut(4).zip(line.chunks_exact(4)) {
-                    for (u, o) in under.iter_mut().zip(over) {
-                        *u = (u32::from(*o) + u32::from(*u) * (255 - u32::from(over[3])) / 255).min(255) as u8;
-                    }
+        let items = catalog(self.en);
+        (0..count).for_each(|i| self.add_tile(&mut out, w, i, &items, 0.35));
+        Some((w, h, out))
+    }
+    /// Draws one tile over the picture of the list, which is `w` pixels wide.
+    fn add_tile(&self, out: &mut [u8], w: i32, i: usize, items: &[V], opacity: f32) {
+        let Some(id) = self.ids().nth(i) else { return };
+        let title = match items.iter().find(|v| v["id"] == id).and_then(|v| v["title"].as_str()) {
+            _ if id == MORE => tr(self.en, "Další…", "More…"),
+            Some(title) => title,
+            None => return,
+        };
+        // The first nine also have a number key.
+        let title = if i < 9 { format!("{} · {title}", i + 1) } else { title.into() };
+        let Some((tw, th, pixels)) = tile(id, &title, self.scale, opacity) else { return };
+        let (gap, rows) = (self.px(GAP), self.shape.1);
+        let (x, y) = (gap + (i / rows) as i32 * (tw + gap), gap + (i % rows) as i32 * (th + gap));
+        for (row, line) in pixels.chunks_exact(tw as usize * 4).enumerate() {
+            let start = (((y + row as i32) * w + x) * 4) as usize;
+            for (under, over) in out[start..start + line.len()].chunks_exact_mut(4).zip(line.chunks_exact(4)) {
+                for (u, o) in under.iter_mut().zip(over) {
+                    *u = (u32::from(*o) + u32::from(*u) * (255 - u32::from(over[3])) / 255).min(255) as u8;
                 }
             }
         }
-        Some((w, h, out))
     }
     /// The tile under a point inside the list.
     fn hit(&self, x: i32, y: i32) -> Option<usize> {
@@ -253,32 +292,41 @@ impl Bar {
         if self.open == open {
             return;
         }
-        (self.open, self.hover) = (open, None);
+        (self.open, self.hover, self.pressed, self.plain) = (open, None, None, None);
         unsafe {
+            // The shortcut also works while the handle is being dragged.
+            if self.from.take().is_some() {
+                ReleaseCapture();
+            }
             if open {
+                (self.held, self.before) = (mouse_down(), GetForegroundWindow());
+                self.draw();
+                // A game may have moved itself above the handle since.
+                SetWindowPos(self.window, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                 // With the focus the number keys work, and a game lets the mouse go.
                 SetForegroundWindow(self.window);
                 SetTimer(self.window, 1, 40, None);
             } else {
                 KillTimer(self.window, 1);
+                // The game or program from before goes on, and a recording of the active window finds it.
+                if !self.before.is_null() && GetForegroundWindow() == self.window {
+                    SetForegroundWindow(self.before);
+                }
+                self.draw();
             }
         }
-        self.draw();
     }
     fn choose(&mut self, i: usize) {
         let Some(id) = self.ids().nth(i).map(str::to_owned) else { return };
+        if !matches!(id.as_str(), "capture" | "clipping" | "screenshot") {
+            // QUANT itself comes to the front.
+            self.before = null_mut();
+        }
         self.show(false);
         if id == MORE {
             self.app.visible(true);
         } else {
             desktop::act(&self.app, &id);
-        }
-    }
-    fn menu(&mut self, i: usize) {
-        let Some(id) = self.settings.tools.get(i).cloned() else { return };
-        let label = wide(tr(self.en, "Odebrat z lišty", "Remove from side bar"));
-        if desktop::popup_menu(self.window, &[&label]) == 1 {
-            self.save(|s| s.tools.retain(|t| *t != id));
         }
     }
     fn save(&self, work: impl FnOnce(&mut Settings)) {
@@ -308,17 +356,28 @@ unsafe extern "system" fn bar_proc(h: HWND, msg: u32, w: usize, l: isize) -> isi
                 }
                 return 0;
             }
+            // A quick click elsewhere or Alt+Tab. The other window keeps the focus.
+            WM_ACTIVATE if w & 0xffff == WA_INACTIVE as usize && bar.open => {
+                bar.before = null_mut();
+                bar.show(false);
+            }
             WM_TIMER => {
                 let mut r = RECT::default();
                 GetWindowRect(h, &mut r);
                 let inside = at.x >= r.left && at.x < r.right && at.y >= r.top && at.y < r.bottom;
-                let pressed = [VK_LBUTTON, VK_RBUTTON].iter().any(|k| GetAsyncKeyState(i32::from(*k)) < 0);
-                if bar.open && !inside && pressed {
+                if bar.from.is_some() {
+                    return 0;
+                }
+                let down = mouse_down();
+                let click = down && !std::mem::replace(&mut bar.held, down);
+                // Windows may refuse the focus to a background app. Escape still works.
+                let escape = GetForegroundWindow() != h && GetAsyncKeyState(i32::from(VK_ESCAPE)) < 0;
+                if bar.open && (!inside && click || escape) {
                     bar.show(false);
                 } else if !inside && bar.hover.take().is_some() {
                     bar.draw();
                 }
-                if !bar.open && bar.hover.is_none() && bar.from.is_none() {
+                if !bar.open && bar.hover.is_none() {
                     KillTimer(h, 1);
                 }
                 return 0;
@@ -339,7 +398,11 @@ unsafe extern "system" fn bar_proc(h: HWND, msg: u32, w: usize, l: isize) -> isi
                 }
                 return 0;
             }
-            WM_LBUTTONDOWN if !bar.open => {
+            WM_LBUTTONDOWN if bar.open => {
+                bar.pressed = bar.hit(x, y);
+                return 0;
+            }
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if !bar.open => {
                 let mut r = RECT::default();
                 GetWindowRect(h, &mut r);
                 bar.from = Some((at, POINT { x: r.left, y: r.top }));
@@ -348,7 +411,8 @@ unsafe extern "system" fn bar_proc(h: HWND, msg: u32, w: usize, l: isize) -> isi
                 return 0;
             }
             WM_LBUTTONUP if bar.open => {
-                if let Some(i) = bar.hit(x, y) {
+                let pressed = bar.pressed.take();
+                if let Some(i) = bar.hit(x, y).filter(|i| pressed == Some(*i)) {
                     bar.choose(i);
                 }
                 return 0;
@@ -364,14 +428,41 @@ unsafe extern "system" fn bar_proc(h: HWND, msg: u32, w: usize, l: isize) -> isi
                 }
                 return 0;
             }
-            WM_CAPTURECHANGED => bar.from = None,
+            // Another window took the mouse during a drag: back to the edge.
+            WM_CAPTURECHANGED => {
+                if bar.from.take().is_some() && bar.moved {
+                    bar.draw();
+                }
+            }
             WM_RBUTTONUP => {
-                if let Some(i) = bar.open.then(|| bar.hit(x, y)).flatten() {
-                    bar.menu(i);
+                let chosen = bar.open.then(|| bar.hit(x, y)).flatten().and_then(|i| bar.settings.tools.get(i).cloned());
+                let Some(id) = chosen else { return 0 };
+                let label = wide(tr(bar.en, "Odebrat z lišty", "Remove from side bar"));
+                // The menu reaches over the edge of the list. A click there is not one elsewhere.
+                KillTimer(h, 1);
+                // It also handles other messages of this window, so nothing is borrowed meanwhile.
+                let remove = desktop::popup_menu(h, &[&label]) == 1;
+                let bar = &mut *data;
+                if remove {
+                    bar.save(|s| s.tools.retain(|t| *t != id));
+                }
+                if bar.open {
+                    bar.held = mouse_down();
+                    SetTimer(h, 1, 40, None);
                 }
                 return 0;
             }
-            WM_DISPLAYCHANGE => bar.draw(),
+            WM_DISPLAYCHANGE => {
+                bar.plain = None;
+                bar.draw();
+            }
+            // `draw` already knows the new scale when it moves the bar itself.
+            WM_DPICHANGED => {
+                if (w & 0xffff) as f32 / 96. != bar.scale {
+                    bar.draw();
+                }
+                return 0;
+            }
             _ => {}
         }
         DefWindowProcW(h, msg, w, l)
@@ -388,7 +479,12 @@ fn run(app: AppHandle, open: bool) {
             shared.thread = GetCurrentThreadId();
             (shared.settings().clone(), shared.en)
         };
-        let Some(mut bar) = Bar::create(&app, settings, en) else { return };
+        let Some(mut bar) = Bar::create(&app, settings, en) else {
+            // The next shortcut tries again.
+            let mut shared = SHARED.lock().unwrap();
+            (shared.thread, shared.started) = (0, false);
+            return;
+        };
         bar.draw();
         bar.show(open);
         while !app.quit.load(SeqCst) && GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
@@ -397,12 +493,16 @@ fn run(app: AppHandle, open: bool) {
                 bar.show(open);
             }
             DispatchMessageW(&msg);
+            // Changes arrive as messages without a window. Mouse moves need no look.
+            if !msg.hwnd.is_null() {
+                continue;
+            }
             let (settings, en) = {
                 let mut shared = SHARED.lock().unwrap();
                 (shared.settings().clone(), shared.en)
             };
             if bar.settings != settings || bar.en != en {
-                (bar.settings, bar.en) = (settings, en);
+                (bar.settings, bar.en, bar.plain) = (settings, en, None);
                 bar.draw();
             }
         }
@@ -436,6 +536,7 @@ fn many_tools_use_more_columns() {
 #[test]
 #[ignore = "Shows the side bar on the screen for a moment"]
 fn side_bar_on_screen() {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetCapture;
     let (tx, rx) = mpsc::channel();
     let app = AppHandle { tx, ..headless::mock().a };
     let settings = Settings { on: true, tools: ["ocr", "watch", "mixer"].map(str::to_owned).to_vec(), at: None };
@@ -457,7 +558,14 @@ fn side_bar_on_screen() {
     bar.show(true);
     wait(1100);
     let (x, y) = (bar.px(GAP + 40), bar.px(GAP * 2 + TILE.1 + 40));
-    unsafe { SendMessageW(bar.window, WM_LBUTTONUP, 0, ((y << 16) | x) as isize) };
+    let place = ((y << 16) | x) as isize;
+    let send = |bar: &Bar, msg, w| unsafe { SendMessageW(bar.window, msg, w, place) };
+    // The second half of a double click on the handle picks nothing.
+    send(&bar, WM_LBUTTONDBLCLK, 0);
+    send(&bar, WM_LBUTTONUP, 0);
+    assert!(bar.open && opened().is_empty());
+    send(&bar, WM_LBUTTONDOWN, 0);
+    send(&bar, WM_LBUTTONUP, 0);
     assert!(!bar.open);
     assert_eq!(opened(), [json!("watch")]);
     bar.show(true);
@@ -466,6 +574,67 @@ fn side_bar_on_screen() {
     bar.show(true);
     unsafe { SendMessageW(bar.window, WM_KEYDOWN, VK_ESCAPE as usize, 0) };
     assert!(!bar.open && opened().is_empty());
+    // Escape gives the focus back.
+    let own = unsafe { CreateWindowExW(0, windows_sys::w!("STATIC"), null(), WS_POPUP | WS_VISIBLE, 0, 0, 9, 9, null_mut(), null_mut(), null_mut(), null()) };
+    unsafe { SetForegroundWindow(own) };
+    if unsafe { GetForegroundWindow() } == own {
+        bar.show(true);
+        assert_eq!(unsafe { GetForegroundWindow() }, bar.window);
+        send(&bar, WM_KEYDOWN, VK_ESCAPE as usize);
+        assert_eq!(unsafe { GetForegroundWindow() }, own);
+        // Another window coming to the front closes the list and stays there.
+        bar.show(true);
+        unsafe { SetForegroundWindow(own) };
+        assert!(!bar.open);
+        assert_eq!(unsafe { GetForegroundWindow() }, own);
+    } else {
+        println!("Windows refused the focus, that part was skipped");
+    }
+    unsafe { DestroyWindow(own) };
+    // The shortcut during a drag opens the list at the edge and lets the mouse go.
+    unsafe { SetCapture(bar.window) };
+    (bar.from, bar.moved) = (Some(Default::default()), true);
+    bar.show(true);
+    assert!(bar.from.is_none() && unsafe { GetCapture() }.is_null());
+    bar.show(false);
+    // A drag that is cut short leaves no handle in the middle of the screen.
+    let place = |bar: &Bar| {
+        let mut r = RECT::default();
+        unsafe { GetWindowRect(bar.window, &mut r) };
+        (r.left, r.top)
+    };
+    let home = place(&bar);
+    unsafe { SetCapture(bar.window) };
+    (bar.from, bar.moved) = (Some(Default::default()), true);
+    unsafe { SetWindowPos(bar.window, null_mut(), 400, 400, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
+    bar.draw();
+    assert_eq!(place(&bar), (400, 400));
+    unsafe { ReleaseCapture() };
+    assert_eq!(place(&bar), home);
     unsafe { SetWindowLongPtrW(bar.window, GWLP_USERDATA, 0) };
     unsafe { DestroyWindow(bar.window) };
+}
+/// Prints the time to redraw the open list and checks that this keeps no GDI
+/// objects: `cargo test -- --ignored --nocapture side_bar_cost`.
+#[test]
+#[ignore = "Shows the side bar on the screen for a moment"]
+fn side_bar_cost() {
+    use windows_sys::Win32::System::Threading::{GR_GDIOBJECTS, GetCurrentProcess, GetGuiResources};
+    let app = headless::mock().a;
+    let objects = || unsafe { GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS) };
+    for count in [5, 40] {
+        let tools = catalog(true).iter().take(count).map(|v| v["id"].as_str().unwrap().to_owned()).collect();
+        let mut bar = Bar::create(&app, Settings { on: true, tools, at: None }, true).unwrap();
+        bar.open = true;
+        bar.draw();
+        let (before, start) = (objects(), Instant::now());
+        for i in 0..40 {
+            bar.hover = Some(i % count);
+            bar.draw();
+        }
+        println!("{count} tools: {:.2} ms per hover", start.elapsed().as_secs_f64() * 1000. / 40.);
+        assert_eq!(objects(), before);
+        unsafe { SetWindowLongPtrW(bar.window, GWLP_USERDATA, 0) };
+        unsafe { DestroyWindow(bar.window) };
+    }
 }
