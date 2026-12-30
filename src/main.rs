@@ -31,6 +31,7 @@ mod suite;
 mod tabs;
 mod stopwatch;
 mod desktop;
+mod sidebar;
 mod symbols;
 mod tools;
 mod updates;
@@ -746,8 +747,9 @@ impl App {
             self.p.look.badge_alpha(),
         );
         stopwatch::configure(self.p.watch, self.p.en);
-        shot::configure(&self.p.shot, self.p.record.sounds, self.p.en);
         desktop::configure(&self.a, self.p.en);
+        sidebar::configure(&self.a, self.p.en);
+        shot::configure(&self.p.shot, self.p.record.sounds, self.p.en);
     }
     fn persist(&mut self) {
         // The size changes with every step of a drag. Save it once, at the end.

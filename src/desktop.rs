@@ -25,7 +25,7 @@ use windows_sys::Win32::{
 /// Tells our own message from messages of other programs.
 const OPEN: usize = 0x5155_414e;
 /// Size of a widget and its icon at 100 % scale.
-const TILE: (i32, i32) = (96, 94);
+pub const TILE: (i32, i32) = (96, 94);
 
 /// A tool that a second launch asked for.
 static ASKED: Mutex<Option<String>> = Mutex::new(None);
@@ -112,7 +112,7 @@ fn drawing(id: &str) -> Option<String> {
         .cloned()
 }
 /// The dark rounded tile with the drawing of a tool. `inner` is the space for the drawing.
-fn picture(id: &str, (w, h): (u32, u32), scale: f32, inner: (f32, f32, f32), opacity: f32) -> Option<resvg::tiny_skia::Pixmap> {
+pub fn picture(id: &str, (w, h): (u32, u32), scale: f32, inner: (f32, f32, f32), opacity: f32) -> Option<resvg::tiny_skia::Pixmap> {
     let (width, height) = (w as f32 / scale, h as f32 / scale);
     let (x, y, size) = inner;
     let radius = width * 0.2;
@@ -192,7 +192,7 @@ fn shortcut(folder: &Path, icons: &Path, id: &str, title: &str) -> Result<PathBu
 }
 
 /// Draws a widget: the tile, the icon and the name. Colours are premultiplied BGRA.
-fn tile(id: &str, title: &str, scale: f32, opacity: f32) -> Option<(i32, i32, Vec<u8>)> {
+pub fn tile(id: &str, title: &str, scale: f32, opacity: f32) -> Option<(i32, i32, Vec<u8>)> {
     let (w, h) = ((TILE.0 as f32 * scale) as i32, (TILE.1 as f32 * scale) as i32);
     let map = picture(id, (w as u32, h as u32), scale, (33., 12., 30.), opacity)?;
     let mut out: Vec<u8> = map.data().chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
@@ -238,7 +238,7 @@ fn tile(id: &str, title: &str, scale: f32, opacity: f32) -> Option<(i32, i32, Ve
     }
     Some((w, h, out))
 }
-fn wide(s: &str) -> Vec<u16> {
+pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
 /// The last window behind everything. Its children survive "Show desktop".
@@ -246,6 +246,72 @@ fn program_manager() -> HWND {
     unsafe { FindWindowW(windows_sys::w!("Progman"), null()) }
 }
 
+/// Shows an image with transparency as the whole window.
+pub fn paint(window: HWND, w: i32, h: i32, pixels: &[u8], at: Option<POINT>) {
+    unsafe {
+        let dc = CreateCompatibleDC(null_mut());
+        let mut bits = null_mut();
+        let bitmap = shot::dib(dc, w, h, &mut bits);
+        if !bitmap.is_null() {
+            std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits.cast(), pixels.len());
+            let old = SelectObject(dc, bitmap);
+            let blend = BLENDFUNCTION {
+                BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8,
+            };
+            let (size, start) = (SIZE { cx: w, cy: h }, POINT { x: 0, y: 0 });
+            let at = at.as_ref().map_or(null(), |p| p as *const POINT);
+            UpdateLayeredWindow(window, null_mut(), at, &size, dc, &start, 0, &blend, ULW_ALPHA);
+            SelectObject(dc, old);
+            DeleteObject(bitmap);
+        }
+        DeleteDC(dc);
+    }
+}
+/// Keeps a window out of recordings and screenshots, then makes it transparent for
+/// `paint`. Windows refuses the first step once a window is layered.
+pub fn hide_and_layer(window: HWND) -> bool {
+    unsafe {
+        let hidden = SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE) != 0;
+        SetWindowLongPtrW(window, GWL_EXSTYLE, GetWindowLongPtrW(window, GWL_EXSTYLE) | WS_EX_LAYERED as isize);
+        hidden
+    }
+}
+/// Recording, clips and screenshots act at once. Other tools open.
+pub fn act(app: &AppHandle, id: &str) {
+    let action = match id {
+        "capture" => "record",
+        "clipping" => "clip",
+        "screenshot" => return shot::start(app, shot::Mode::Pick, false),
+        _ => return open(app, id),
+    };
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = capture::dispatch(&app, action) {
+            let _ = app.emit("capture-warning", e);
+            app.visible(true);
+        }
+    });
+}
+fn open(app: &AppHandle, id: &str) {
+    let _ = app.emit("open-tool", id);
+    app.visible(true);
+}
+/// Shows a menu at the mouse. Returns the number of the chosen line, from 1.
+pub fn popup_menu(window: HWND, labels: &[&[u16]]) -> i32 {
+    unsafe {
+        let menu = CreatePopupMenu();
+        for (i, label) in labels.iter().enumerate() {
+            AppendMenuW(menu, MF_STRING, i + 1, label.as_ptr());
+        }
+        let mut at = POINT::default();
+        GetCursorPos(&mut at);
+        // Without this the menu stays open after a click elsewhere.
+        SetForegroundWindow(window);
+        let key = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, 0, window, null());
+        DestroyMenu(menu);
+        key
+    }
+}
 /// Scale of the display at this point. Displays may differ, and it may change at any time.
 pub fn scale_at(at: POINT) -> f32 {
     let (mut x, mut y) = (96, 96);
@@ -302,48 +368,12 @@ impl Widget {
         let Some((w, h, pixels)) = tile(&self.id, title.unwrap_or_default(), scale, if self.hover { 0.97 } else { 0.78 }) else {
             return;
         };
-        unsafe {
-            let dc = CreateCompatibleDC(null_mut());
-            let mut bits = null_mut();
-            let bitmap = shot::dib(dc, w, h, &mut bits);
-            if !bitmap.is_null() {
-                std::ptr::copy_nonoverlapping(pixels.as_ptr(), bits.cast(), pixels.len());
-                let old = SelectObject(dc, bitmap);
-                let blend = BLENDFUNCTION {
-                    BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8,
-                };
-                let (size, start) = (SIZE { cx: w, cy: h }, POINT { x: 0, y: 0 });
-                UpdateLayeredWindow(self.window, null_mut(), null(), &size, dc, &start, 0, &blend, ULW_ALPHA);
-                SelectObject(dc, old);
-                DeleteObject(bitmap);
-            }
-            DeleteDC(dc);
-        }
+        paint(self.window, w, h, &pixels, None);
     }
     fn place(&self) -> POINT {
         let mut r = RECT::default();
         unsafe { GetWindowRect(self.window, &mut r) };
         POINT { x: r.left, y: r.top }
-    }
-    /// Recording, clips and screenshots act at once. Other tools open.
-    fn act(&self) {
-        let action = match self.id.as_str() {
-            "capture" => "record",
-            "clipping" => "clip",
-            "screenshot" => return shot::start(&self.app, shot::Mode::Pick, false),
-            _ => return self.open(),
-        };
-        let app = self.app.clone();
-        std::thread::spawn(move || {
-            if let Err(e) = capture::dispatch(&app, action) {
-                let _ = app.emit("capture-warning", e);
-                app.visible(true);
-            }
-        });
-    }
-    fn open(&self) {
-        let _ = self.app.emit("open-tool", &self.id);
-        self.app.visible(true);
     }
     fn put(&self, at: Option<[i32; 2]>) {
         if let Err(e) = put(&self.app, &self.id, at) {
@@ -358,22 +388,6 @@ impl Widget {
             unsafe { SetWindowPos(self.window, null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) };
         }
         self.draw();
-    }
-}
-/// Shows a menu at the mouse. Returns the number of the chosen line, from 1.
-fn popup_menu(window: HWND, labels: &[&[u16]]) -> i32 {
-    unsafe {
-        let menu = CreatePopupMenu();
-        for (i, label) in labels.iter().enumerate() {
-            AppendMenuW(menu, MF_STRING, i + 1, label.as_ptr());
-        }
-        let mut at = POINT::default();
-        GetCursorPos(&mut at);
-        // Without this the menu stays open after a click elsewhere.
-        SetForegroundWindow(window);
-        let key = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, 0, window, null());
-        DestroyMenu(menu);
-        key
     }
 }
 unsafe extern "system" fn widget_proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
@@ -435,7 +449,7 @@ unsafe extern "system" fn widget_proc(h: HWND, msg: u32, w: usize, l: isize) -> 
                     let at = widget.place();
                     widget.put(Some([at.x, at.y]));
                 } else {
-                    widget.act();
+                    act(&widget.app, &widget.id);
                 }
                 return 0;
             }
@@ -452,7 +466,7 @@ unsafe extern "system" fn widget_proc(h: HWND, msg: u32, w: usize, l: isize) -> 
                 let chosen = popup_menu(h, &[&labels[0], &labels[1]]);
                 let widget = &*data;
                 match chosen {
-                    1 => widget.open(),
+                    1 => open(&widget.app, &widget.id),
                     2 => widget.put(None),
                     _ => {}
                 }
@@ -607,6 +621,19 @@ impl App {
         let id = self.items[i]["id"].as_str().unwrap_or_default().to_owned();
         if ui.button(tr(en, "Ikona na plochu", "Add desktop icon")).clicked() {
             self.add_icon(i);
+            ui.close_menu();
+        }
+        // from sidebar.rs: the bar on the edge of the screen
+        let listed = sidebar::has(&id);
+        let label = if listed {
+            tr(en, "Odebrat z postranní lišty", "Remove from side bar")
+        } else {
+            tr(en, "Přidat do postranní lišty", "Add to side bar")
+        };
+        if ui.button(label).clicked() {
+            if let Err(e) = sidebar::set(&self.a, &id, !listed) {
+                self.notice = record::message(en, &e);
+            }
             ui.close_menu();
         }
         let shown = WANTED.lock().unwrap().places().contains_key(&id);
