@@ -18,7 +18,7 @@ fn ff(src: &Path, dir: &Path) -> Command {
         .arg(src);
     c
 }
-fn probe(src: &Path, dir: &Path, cancel: &AtomicBool) -> Result<(f64, bool)> {
+pub(crate) fn probe(src: &Path, dir: &Path, cancel: &AtomicBool) -> Result<(f64, bool)> {
     crate::engine::check(cancel)?;
     let out = crate::engine::hidden(Command::new(tool("ffprobe.exe")))
     .args([

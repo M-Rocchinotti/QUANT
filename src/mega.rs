@@ -54,8 +54,200 @@ fn has_avif() -> bool {
         .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).contains("Muxer avif"))
 }
 
+/// Video formats offered by the cutter.
+pub const VIDEO_FORMATS: &[&str] = VIDEO;
+/// Resolutions offered by the cutter. They count the shorter side, so 1080p
+/// also fits a portrait video.
+pub const HEIGHTS: [u32; 6] = [2160, 1440, 1080, 720, 480, 360];
+/// Each part is one more input for FFmpeg.
+pub const MOST_PARTS: usize = 40;
+struct Cut {
+    parts: Vec<[f64; 2]>,
+    height: u32,
+    sound: bool,
+    /// Set when a part holds a still picture, see `still_rate`.
+    rate: Option<String>,
+}
+/// What ffprobe prints about a file, one value set per line.
+fn probe_lines(file: &Path, what: &[&str]) -> Vec<String> {
+    let out = crate::engine::hidden(Command::new(tool("ffprobe.exe")))
+        .args(["-v", "error", "-protocol_whitelist", "file,pipe", "-of", "csv"])
+        .args(what)
+        .arg(file)
+        .output();
+    out.map(|o| String::from_utf8_lossy(&o.stdout).lines().map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+/// How long the picture and sound of a copied part last. A subtitle can reach
+/// far past the cut, and joining by the file length would freeze the picture.
+fn picture_and_sound_length(file: &Path) -> Option<f64> {
+    // Seeking past the end reads only the last packets.
+    let lines = probe_lines(file, &["-read_intervals", "999999", "-show_entries",
+        "packet=codec_type,pts_time,duration_time:format=start_time,duration"]);
+    let (mut end, mut start, mut whole) = (None::<f64>, 0., f64::MAX);
+    for line in &lines {
+        let field: Vec<_> = line.split(',').collect();
+        let number = |i: usize| field.get(i).and_then(|v| v.parse::<f64>().ok());
+        match field[..] {
+            ["packet", "video" | "audio", ..] => {
+                if let Some(at) = number(2) {
+                    end = Some(end.unwrap_or(0.).max(at + number(3).unwrap_or(0.)));
+                }
+            }
+            ["format", ..] => (start, whole) = (number(1).unwrap_or(0.), number(2).unwrap_or(f64::MAX)),
+            _ => {}
+        }
+    }
+    // Packets past the cut can be in the file without being shown.
+    end.map(|end| (end - start).min(whole))
+}
+/// The frame rate to rebuild a still picture with, when a part has one. Screen
+/// recordings can keep it as one long frame, which a cut inside it would miss.
+/// The file's header does not tell reliably, so the frame times are read.
+fn still_rate(src: &Path, parts: &[[f64; 2]]) -> Option<String> {
+    let head = probe_lines(src, &["-select_streams", "V:0", "-show_entries", "stream=r_frame_rate:format=start_time"]);
+    let field = |section: &str| head.iter().find_map(|line| line.strip_prefix(section)?.split(',').nth(1));
+    let first: f64 = field("format").and_then(|v| v.parse().ok()).unwrap_or(0.);
+    let still = parts.iter().any(|&[start, end]| {
+        let interval = format!("{:.3}%{:.3}", first + start, first + end);
+        let mut times: Vec<f64> = probe_lines(src, &["-select_streams", "V:0", "-read_intervals", &interval, "-show_entries", "packet=pts_time"])
+            .iter()
+            .filter_map(|line| line.split(',').nth(1)?.parse::<f64>().ok())
+            .map(|at| at - first)
+            .filter(|at| *at > start && *at < end)
+            .collect();
+        times.sort_by(f64::total_cmp);
+        times.push(end);
+        let long = ((end - start) / 2.).min(0.5);
+        times.iter().scan(start, |last, &at| Some(at - std::mem::replace(last, at))).any(|gap| gap > long)
+    });
+    still.then(|| {
+        let rate = field("stream").and_then(|v| v.split_once('/'));
+        let rate = rate.and_then(|(n, d)| Some(n.parse::<f64>().ok()? / d.parse::<f64>().ok()?));
+        format!("{:.3}", rate.filter(|r| r.is_finite()).unwrap_or(30.).clamp(30., 60.))
+    })
+}
+/// Saves parts of a video as one clip. The option is
+/// format:quality:start-end,start-end:height, with times in seconds and height 0
+/// for the original size.
+pub fn cut(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> Result<PathBuf> {
+    let [ext, preset, parts, height] = job.option.split(':').collect::<Vec<_>>()[..] else {
+        return Err("Neplatná volba.".into());
+    };
+    let time = |s: &str| s.parse::<f64>().ok().filter(|n| (0.0..=86400.0).contains(n));
+    let parts: Option<Vec<_>> = parts
+        .split(',')
+        .map(|part| {
+            let (start, end) = part.split_once('-')?;
+            let part = [time(start)?, time(end)?];
+            (part[1] - part[0] >= 0.01).then_some(part)
+        })
+        .collect();
+    let Some(parts) = parts.filter(|p| p.len() <= MOST_PARTS) else {
+        return Err("Neplatná volba.".into());
+    };
+    let height = height.parse().unwrap_or(1);
+    if height != 0 && !HEIGHTS.contains(&height) {
+        return Err("Neplatná volba.".into());
+    }
+    let src = Path::new(&job.source);
+    // Copying past the end would leave an empty file without an error.
+    let (length, sound) = crate::workshop::probe(src, dir, cancel)?;
+    if parts.iter().any(|part| part[0] >= length) {
+        return Err("Čas je za koncem videa. Zvol dřívější snímek.".into());
+    }
+    if ext == "copy" {
+        let kind = src.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+        let dest = dir.join(format!("{stem} - cut.{kind}"));
+        // Embedded subtitle fonts need their name and type, or the file cannot
+        // be written. FFmpeg rejects the option when there are none.
+        let fonts = !probe_lines(src, &["-select_streams", "t", "-show_entries", "stream=index"]).is_empty();
+        let save = |[start, end]: [f64; 2], file: &Path| {
+            let mut c = crate::engine::copy_interval(src, start, end);
+            // Timed data and chapters would keep the length of the original.
+            c.args(["-map", "-0:d?", "-abort_on", "empty_output"])
+                .args(crate::engine::OMIT_SOURCE_TAGS);
+            if fonts {
+                c.args(["-map_metadata:s:t", "0:s:t"]);
+            }
+            c.arg(file);
+            run(c, dir, cancel)
+        };
+        if let [part] = parts[..] {
+            save(part, &dest)?;
+            return Ok(dest);
+        }
+        let folder = tempfile::tempdir_in(dir).map_err(err)?;
+        let mut list = String::new();
+        for (i, part) in parts.into_iter().enumerate() {
+            let name = format!("{i}.{kind}");
+            let file = folder.path().join(&name);
+            save(part, &file)?;
+            list += &format!("file '{name}'\n");
+            if let Some(length) = picture_and_sound_length(&file) {
+                list += &format!("duration {length:.3}\n");
+            }
+        }
+        let list_file = folder.path().join("list.txt");
+        fs::write(&list_file, list).map_err(err)?;
+        let mut c = Command::new(tool("ffmpeg.exe"));
+        c.args(["-nostdin", "-hide_banner", "-v", "error", "-n", "-protocol_whitelist", "file,pipe"])
+            .args(["-f", "concat", "-i"])
+            .arg(&list_file)
+            .args(["-map", "0", "-c", "copy", "-abort_on", "empty_output"])
+            .arg(&dest);
+        run(c, dir, cancel)?;
+        return Ok(dest);
+    }
+    if !VIDEO.contains(&ext) {
+        return Err("Neplatný formát.".into());
+    }
+    let rate = still_rate(src, &parts);
+    render(job, ext, preset, Some(Cut { parts, height, sound, rate }), dir, stem, cancel)
+}
+
 pub fn convert(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> Result<PathBuf> {
     let (ext, preset) = job.option.split_once(':').ok_or("Neplatná volba.")?;
+    render(job, ext, preset, None, dir, stem, cancel)
+}
+
+/// Filter that plays the inputs one after another as [v] and, with sound, [a].
+fn join(parts: &[[f64; 2]], sound: bool, rate: Option<&str>) -> String {
+    let mut chains = String::new();
+    let mut order = String::new();
+    for (i, [start, end]) in parts.iter().enumerate() {
+        // With a still picture the input starts before the part. Take the picture
+        // shown at the start, repeat the last one to the end and cut both there.
+        let (picture, audio) = match rate {
+            Some(rate) => {
+                let length = end - start;
+                (
+                    format!("fps={rate}:start_time=0,tpad=stop_mode=clone:stop_duration={length:.3},trim=end={length:.3}"),
+                    format!("atrim=start=0:end={length:.3},"),
+                )
+            }
+            // A part can start inside a held frame, see the note on `filter` below.
+            None => ("setpts='if(eq(N,0),0,PTS)'".into(), String::new()),
+        };
+        chains += &format!("[{i}:V:0]{picture},setsar=1[v{i}];");
+        order += &format!("[v{i}]");
+        if sound {
+            chains += &format!("[{i}:a:0]{audio}aresample=48000,aformat=channel_layouts=stereo[a{i}];");
+            order += &format!("[a{i}]");
+        }
+    }
+    let tail = if sound { "a=1[v][a]" } else { "a=0[v]" };
+    format!("{chains}{order}concat=n={}:v=1:{tail}", parts.len())
+}
+fn render(
+    job: &Job,
+    ext: &str,
+    preset: &str,
+    cut: Option<Cut>,
+    dir: &Path,
+    stem: &str,
+    cancel: &AtomicBool,
+) -> Result<PathBuf> {
     let q = match preset {
         "small" => 0,
         "normal" => 1,
@@ -79,7 +271,8 @@ pub fn convert(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> Result
         .transpose()?;
     #[cfg(target_os = "macos")]
     let src = decoded.as_deref().unwrap_or(src);
-    let dest = dir.join(format!("{stem} - QUANT.{ext}"));
+    let tag = if cut.is_some() { "cut" } else { "QUANT" };
+    let dest = dir.join(format!("{stem} - {tag}.{ext}"));
     let mut c = Command::new(tool("ffmpeg.exe"));
     #[cfg(target_os = "macos")]
     c.args(["-abort_on", "empty_output"]);
@@ -93,10 +286,26 @@ pub fn convert(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> Result
         "file,pipe",
         "-threads",
         "4",
-    ])
-    .args(crate::engine::media_input_options(src))
-    .arg("-i")
-    .arg(src);
+    ]);
+    let parts = cut.as_ref().map_or(&[][..], |cut| &cut.parts);
+    if cut.is_some() {
+        c.args(["-abort_on", "empty_output"]);
+    }
+    let rate = cut.as_ref().and_then(|cut| cut.rate.as_deref());
+    for i in 0..parts.len().max(1) {
+        if let Some([start, end]) = parts.get(i) {
+            // FFmpeg's own end would count from the earlier first frame.
+            if rate.is_some() {
+                c.args(["-noaccurate_seek", "-ss", &format!("{start:.3}")]);
+            } else {
+                c.args(["-ss", &format!("{start:.3}"), "-to", &format!("{end:.3}")]);
+            }
+        }
+        c.args(crate::engine::media_input_options(src)).arg("-i").arg(src);
+    }
+    // Several parts are joined first, then they go the way of a single video.
+    let sound = cut.as_ref().is_some_and(|cut| cut.sound && ext != "gif");
+    let joined = (parts.len() > 1 || rate.is_some()).then(|| join(parts, sound, rate));
     c.args(crate::engine::OMIT_SOURCE_TAGS).args(["-threads", "4"]);
     let rate = ["96k", "192k", "256k"][q];
     if SUBS.contains(&ext) {
@@ -202,7 +411,11 @@ pub fn convert(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> Result
         let (fps, width) = [(10, 480), (15, 720), (20, 960)][q];
         let scale = crate::engine::gif_scale(width);
         let vf = format!("fps={fps},{scale},split[a][b];[a]palettegen=stats_mode=single[p];[b][p]paletteuse=new=1");
-        c.args(["-map", "0:V:0", "-an", "-vf", &vf, "-loop", "0"]);
+        match joined {
+            Some(join) => c.args(["-filter_complex", &format!("{join};[v]{vf}[out]"), "-map", "[out]"]),
+            None => c.args(["-map", "0:V:0", "-an", "-vf", &vf]),
+        };
+        c.args(["-loop", "0"]);
     } else {
         let pad = if ext == "mpg" {
             // MPEG-2 also refuses a side that is a multiple of 4096, such as 4K cinema.
@@ -221,16 +434,24 @@ pub fn convert(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> Result
         } else {
             pad
         };
-        c.args([
-            "-map",
-            "0:V:0",
-            "-map",
-            "0:a:0?",
-            "-vf",
-            pad,
-            "-pix_fmt",
-            "yuv420p",
-        ]);
+        // A cut can start inside a frame that stays on screen for long. Show
+        // the first picture from the start, or the clip would open with a gap.
+        let filter = match &cut {
+            Some(Cut { height: 0, .. }) => format!("setpts='if(eq(N,0),0,PTS)',{pad}"),
+            Some(Cut { height: h, .. }) => format!(
+                "setpts='if(eq(N,0),0,PTS)',scale='if(gt(iw,ih),-2,{h})':'if(gt(iw,ih),{h},-2)',{pad}"
+            ),
+            None => pad.into(),
+        };
+        if let Some(join) = joined {
+            c.args(["-filter_complex", &format!("{join};[v]{filter}[out]"), "-map", "[out]"]);
+            if join.contains("[a]") {
+                c.args(["-map", "[a]"]);
+            }
+        } else {
+            c.args(["-map", "0:V:0", "-map", "0:a:0?", "-vf", &filter]);
+        }
+        c.args(["-pix_fmt", "yuv420p"]);
         match ext {
             "webm" => {
                 c.args([
@@ -526,6 +747,131 @@ mod tests {
         assert!(img.get_pixel(56, 32).0.iter().all(|v| *v > 250));
         let red = img.get_pixel(8, 32).0;
         assert!(red[0] > 240 && red[1] < 15, "{red:?}");
+    }
+    /// Cuts a video with a red, a green and a blue second and checks what is left.
+    #[test]
+    fn cut_keeps_the_chosen_part() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path();
+        let src = dir.join("Dovolená & 100%.mp4");
+        let made = hidden(Command::new(tool("ffmpeg.exe")))
+            .args(["-v", "error", "-f", "lavfi", "-i", "color=red:s=320x180:r=25:d=1,format=yuv420p[a];color=lime:s=320x180:r=25:d=1,format=yuv420p[b];color=blue:s=320x180:r=25:d=1,format=yuv420p[c];[a][b][c]concat=n=3"])
+            .args(["-f", "lavfi", "-i", "sine=frequency=650:duration=3", "-c:v", "libx264", "-g", "25", "-c:a", "aac"])
+            .arg(&src)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        let probe = |file: &Path| {
+            let out = hidden(Command::new(tool("ffprobe.exe")))
+                .args(["-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration", "-of", "json"])
+                .arg(file)
+                .output()
+                .unwrap();
+            serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap()
+        };
+        let run = |option: &str| {
+            let out = tempfile::tempdir_in(dir).unwrap().keep();
+            let job = Job { kind: "cut".into(), source: src.to_string_lossy().into(), option: option.into() };
+            crate::engine::process(job, &out, &AtomicBool::new(false))
+        };
+        let mut options: Vec<_> = VIDEO
+            .iter()
+            // The local FFmpeg cannot always decode Theora.
+            .filter(|f| **f != "ogv")
+            .map(|f| (format!("{f}:normal:1.00-2.00:0"), 320, 180))
+            .collect();
+        options.extend(HEIGHTS.iter().skip(2).map(|h| (format!("mp4:small:1.00-2.00:{h}"), h * 16 / 9 / 2 * 2, *h)));
+        options.push(("copy:normal:1.00-2.00:0".into(), 320, 180));
+        for (option, w, h) in options {
+            let file = run(&option).unwrap_or_else(|e| panic!("{option}: {e}"));
+            let info = probe(&file);
+            let video = info["streams"].as_array().unwrap().iter().find(|s| s["codec_type"] == "video").unwrap();
+            assert!((video["width"].as_i64().unwrap() - w as i64).abs() <= 2, "{option} {info}");
+            assert_eq!(video["height"], h, "{option}");
+            let length = info["format"]["duration"].as_str().unwrap().parse::<f64>().unwrap();
+            // Copied packets keep a few pictures around the cut.
+            let slack = if option.starts_with("copy") { 0.3 } else { 0.13 };
+            assert!((length - 1.).abs() < slack, "{option} {length}");
+            if !option.starts_with("gif") {
+                assert!(info["streams"].as_array().unwrap().iter().any(|s| s["codec_type"] == "audio"), "{option}");
+            }
+            // The whole clip is green, from the first picture on.
+            let png = dir.join("first.png");
+            let _ = fs::remove_file(&png);
+            let shot = hidden(Command::new(tool("ffmpeg.exe")))
+                .args(["-v", "error", "-i"]).arg(&file)
+                .args(["-frames:v", "1"]).arg(&png).output().unwrap();
+            assert!(shot.status.success(), "{option}");
+            let [r, g, b] = image::open(&png).unwrap().to_rgb8()[(20, 20)].0;
+            assert!(g > 200 && r < 60 && b < 60, "{option} {r} {g} {b}");
+        }
+        for wrong in ["mp4:normal:2-1:0", "mp4:normal:0-1", "mp4:normal:0-1:77", "mp4:normal:-1-1:0", "mp4:normal:NaN-1:0", "exe:normal:0-1:0", "mp4:best:0-1:0", "mp4:normal::0", "mp4:normal:0-1,:0"] {
+            assert!(run(wrong).is_err(), "{wrong}");
+        }
+        // Without the green second in the middle, red is followed by blue.
+        for option in ["mp4", "webm", "avi", "mpg", "gif", "copy"].map(|f| format!("{f}:normal:0.00-1.00,2.00-3.00:0")) {
+            let file = run(&option).unwrap_or_else(|e| panic!("{option}: {e}"));
+            let info = probe(&file);
+            let length = info["format"]["duration"].as_str().unwrap().parse::<f64>().unwrap();
+            assert!((length - 2.).abs() < 0.35, "{option} {length}");
+            let has_sound = info["streams"].as_array().unwrap().iter().any(|s| s["codec_type"] == "audio");
+            assert_eq!(has_sound, !option.starts_with("gif"), "{option}");
+            for (at, blue) in [("0.4", false), ("1.6", true)] {
+                let png = dir.join("joined.png");
+                let _ = fs::remove_file(&png);
+                let shot = hidden(Command::new(tool("ffmpeg.exe")))
+                    .args(["-v", "error", "-i"]).arg(&file)
+                    .args(["-ss", at, "-frames:v", "1"]).arg(&png).output().unwrap();
+                assert!(shot.status.success(), "{option}");
+                let [r, g, b] = image::open(&png).unwrap().to_rgb8()[(20, 20)].0;
+                assert!(g < 60 && (b > 150) == blue && (r > 150) != blue, "{option} {at} {r} {g} {b}");
+            }
+        }
+        // A subtitle over the cut and an embedded font must not break a copy.
+        let srt = dir.join("line.srt");
+        fs::write(&srt, "1\n00:00:00,500 --> 00:00:09,000\nlong line\n").unwrap();
+        fs::write(dir.join("font.ttf"), [1u8; 500]).unwrap();
+        let subtitled = dir.join("subtitled.mkv");
+        let made = hidden(Command::new(tool("ffmpeg.exe")))
+            .args(["-v", "error", "-i"]).arg(&src).arg("-i").arg(&srt)
+            .args(["-map", "0", "-map", "1", "-c", "copy", "-c:s", "srt", "-attach"]).arg(dir.join("font.ttf"))
+            .args(["-metadata:s:t", "mimetype=application/x-truetype-font"])
+            .arg(&subtitled).output().unwrap();
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        let out = tempfile::tempdir_in(dir).unwrap().keep();
+        let job = Job { kind: "cut".into(), source: subtitled.to_string_lossy().into(), option: "copy:normal:0.00-1.00,2.00-3.00:0".into() };
+        let joined = crate::engine::process(job, &out, &AtomicBool::new(false)).unwrap();
+        let info = probe(&joined);
+        assert!(info["streams"].as_array().unwrap().iter().any(|s| s["codec_type"] == "attachment"), "{info}");
+        let pictures = probe_lines(&joined, &["-select_streams", "V:0", "-show_entries", "packet=pts_time"]);
+        let mut times: Vec<f64> = pictures.iter().filter_map(|l| l.split(',').nth(1)?.parse().ok()).collect();
+        times.sort_by(f64::total_cmp);
+        assert!(times.len() > 40 && times.windows(2).all(|t| t[1] - t[0] < 0.2), "{times:?}");
+        // A still screen is one long frame. A cut inside it keeps the picture
+        // and has the chosen length.
+        let still = dir.join("still.mp4");
+        let made = hidden(Command::new(tool("ffmpeg.exe")))
+            .args(["-v", "error", "-f", "lavfi", "-i", "color=lime:s=320x180:r=30:d=12", "-f", "lavfi", "-i", "sine=duration=12"])
+            .args(["-vf", "select='lt(n,30)+gte(n,300)'", "-fps_mode", "vfr", "-c:v", "libx264", "-c:a", "aac"])
+            .arg(&still).output().unwrap();
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        // MKV does not say in its header that the rate changes.
+        let mkv = dir.join("still.mkv");
+        let copied = hidden(Command::new(tool("ffmpeg.exe")))
+            .args(["-v", "error", "-i"]).arg(&still).args(["-c", "copy"]).arg(&mkv).output().unwrap();
+        assert!(copied.status.success());
+        for still in [&still, &mkv] {
+        for (option, seconds) in [("mp4:normal:3.00-5.00:0", 2.), ("mp4:normal:0.00-0.50,3.00-5.00:0", 2.5), ("webm:normal:0.50-1.50:0", 1.), ("gif:normal:3.00-5.00:0", 2.)] {
+            let out = tempfile::tempdir_in(dir).unwrap().keep();
+            let job = Job { kind: "cut".into(), source: still.to_string_lossy().into(), option: option.into() };
+            let file = crate::engine::process(job, &out, &AtomicBool::new(false)).unwrap_or_else(|e| panic!("{option}: {e}"));
+            let length = probe(&file)["format"]["duration"].as_str().unwrap().parse::<f64>().unwrap();
+            assert!((length - seconds).abs() < 0.15, "{option} {length}");
+        }
+        }
+        // Past the end there is nothing to save.
+        assert!(run("mp4:normal:8-9:0").is_err());
+        assert!(run("copy:normal:8-9:0").is_err());
     }
     #[test]
     fn webp_keeps_a_percent_in_the_name() {

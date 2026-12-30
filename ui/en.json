@@ -1471,5 +1471,18 @@
     "tags": "privacy screenshot screen share recording block black antiscreenshare obrazovka sdílení záznam černá krytí",
     "group": "utils",
     "category": "other"
+  },
+  {
+    "id": "cut",
+    "title": "Video cutter",
+    "sub": "Keep the parts you want",
+    "type": "cut",
+    "opt": "mp4",
+    "action": "Save clip",
+    "hint": "Split the video and remove what you do not need. The original stays untouched.",
+    "formats": "MP4, MOV, MKV, WebM…",
+    "tags": "cut cutter trim shorten split clip part resolution 1080p 720p export střih stříhat zkrátit video mp4 mkv",
+    "group": "video",
+    "category": "media"
   }
 ]

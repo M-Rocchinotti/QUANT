@@ -83,7 +83,7 @@ struct ToolCatalog {
     let byID: [String: MacTool]
 
     init(data: Data) throws {
-        tools = try JSONDecoder().decode([MacTool].self, from: data).filter { $0.disabled != true }
+        tools = try JSONDecoder().decode([MacTool].self, from: data).filter { $0.disabled != true && $0.type != "cut" } // The Mac app trims in Library.
         guard !tools.isEmpty else { throw QError("The QUANT tool catalog is empty.") }
         var entries = [String: MacTool]()
         for tool in tools {
