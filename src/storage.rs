@@ -6,7 +6,7 @@ use windows_sys::Win32::System::Registry::*;
 
 // Query allocation only when requested. A file may disappear or deny
 // metadata access during a scan, so retain its known length as a fallback.
-fn allocated(path: &Path, meta: &fs::Metadata) -> Option<u64> {
+fn allocated(path: &Path, attributes: u32) -> Option<u64> {
     use std::os::windows::{ffi::OsStrExt, fs::OpenOptionsExt, io::AsRawHandle};
     use windows_sys::Win32::{
         Foundation::{GetLastError, SetLastError},
@@ -16,7 +16,7 @@ fn allocated(path: &Path, meta: &fs::Metadata) -> Option<u64> {
             GetFileInformationByHandleEx,
         },
     };
-    if meta.file_attributes() & (FILE_ATTRIBUTE_SPARSE_FILE | FILE_ATTRIBUTE_COMPRESSED) != 0 {
+    if attributes & (FILE_ATTRIBUTE_SPARSE_FILE | FILE_ATTRIBUTE_COMPRESSED) != 0 {
         let name: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
         let mut high = 0;
         unsafe {
@@ -56,7 +56,7 @@ fn allocated_scan_matches_file_allocation() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("allocated.bin");
     fs::write(&path, vec![1u8; 8193]).unwrap();
-    let expected = allocated(&path, &path.metadata().unwrap()).unwrap();
+    let expected = allocated(&path, path.metadata().unwrap().file_attributes()).unwrap();
     let tree = Tree::scan_with_status(dir.path().into(), &AtomicBool::new(false),
         &AtomicUsize::new(0), &Mutex::default(), true).unwrap();
     assert_eq!(tree.nodes[0].size, expected);
@@ -195,6 +195,10 @@ impl Tree {
         }
         let mut tree = Self::new(root);
         let mut bytes = 0u64;
+        // A file with several names (hard links) takes its space only once.
+        // Links are never followed, so the scan stays on one volume.
+        let ids_count = ntfs(&tree.root);
+        let mut seen = std::collections::HashSet::new();
         let walk = Walk::default();
         let (tx, rx) = mpsc::channel();
         // Reading a folder mostly waits for the system, so use a few more
@@ -204,8 +208,9 @@ impl Tree {
             for _ in 0..threads {
                 let (tx, walk) = (tx.clone(), &walk);
                 scope.spawn(move || {
+                    let mut buffer = vec![0u64; 8192];
                     while let Some((id, path)) = walk.next() {
-                        let _ = tx.send((id, Folder::read(&path, on_disk, stop), path));
+                        let _ = tx.send((id, Folder::read(&path, on_disk, stop, &mut buffer), path));
                     }
                 });
             }
@@ -239,11 +244,13 @@ impl Tree {
                 }
                 let mut next = Vec::new();
                 for item in folder.items {
-                    let id = tree.add(parent, &item.name, item.dir, item.size);
+                    let again = ids_count && item.id != 0 && !seen.insert(item.id);
+                    let size = if again { 0 } else { item.size };
+                    let id = tree.add(parent, &item.name, item.dir, size);
                     if item.dir {
                         next.push((id, path.join(&item.name)));
                     }
-                    bytes = bytes.saturating_add(item.size);
+                    bytes = bytes.saturating_add(size);
                 }
                 open += next.len();
                 walk.push(next);
@@ -339,6 +346,102 @@ struct Item {
     name: String,
     dir: bool,
     size: u64,
+    /// The file's number on its volume, or 0 when it is unknown or a folder.
+    id: u64,
+}
+/// Whether the folder is on NTFS, where a file ID names one file.
+fn ntfs(folder: &Path) -> bool {
+    use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, GetVolumeInformationByHandleW};
+    let Ok(file) = fs::OpenOptions::new().access_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(folder) else { return false };
+    let mut name = [0u16; 32];
+    let none = std::ptr::null_mut::<u32>();
+    let ok = unsafe {
+        GetVolumeInformationByHandleW(file.as_raw_handle(), none.cast(), 0, none, none, none,
+            name.as_mut_ptr(), name.len() as u32)
+    };
+    ok != 0 && name[..5] == [78, 84, 70, 83, 0]
+}
+/// One row of a folder listing.
+struct Listed {
+    name: std::ffi::OsString,
+    attributes: u32,
+    size: u64,
+    id: u64,
+}
+/// The rows of a folder and the paths that could not be read.
+type Listing = (Vec<Listed>, Vec<PathBuf>);
+/// Lists a folder with each file's ID, without opening any file. None where
+/// Windows or the file system cannot, such as on some network drives.
+fn list_with_ids(path: &Path, buffer: &mut [u64], stop: &AtomicBool) -> Option<Listing> {
+    use std::os::windows::{ffi::OsStringExt, fs::OpenOptionsExt, io::AsRawHandle};
+    use windows_sys::Win32::{
+        Foundation::{ERROR_NO_MORE_FILES, GetLastError},
+        Storage::FileSystem::{
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY,
+            FileIdBothDirectoryInfo, GetFileInformationByHandleEx,
+        },
+    };
+    let folder = fs::OpenOptions::new().access_mode(FILE_LIST_DIRECTORY)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(path).ok()?;
+    let mut rows = Vec::new();
+    let mut first = true;
+    while !stop.load(SeqCst) {
+        let ok = unsafe {
+            GetFileInformationByHandleEx(folder.as_raw_handle(), FileIdBothDirectoryInfo,
+                buffer.as_mut_ptr().cast(), size_of_val(buffer) as u32)
+        };
+        if ok == 0 {
+            if unsafe { GetLastError() } == ERROR_NO_MORE_FILES {
+                break;
+            }
+            return (!first).then(|| (rows, vec![path.to_owned()]));
+        }
+        first = false;
+        let mut at = buffer.as_ptr().cast::<u8>();
+        loop {
+            // Windows fills the buffer with aligned entries, each one followed
+            // by the rest of its name.
+            let entry = at.cast::<FILE_ID_BOTH_DIR_INFO>();
+            let next = unsafe {
+                let name = std::slice::from_raw_parts(
+                    (&raw const (*entry).FileName).cast::<u16>(),
+                    (*entry).FileNameLength as usize / 2,
+                );
+                if name != [46] && name != [46, 46] {
+                    rows.push(Listed {
+                        name: std::ffi::OsString::from_wide(name),
+                        attributes: (*entry).FileAttributes,
+                        size: (*entry).EndOfFile as u64,
+                        id: (*entry).FileId as u64,
+                    });
+                }
+                (*entry).NextEntryOffset as usize
+            };
+            if next == 0 {
+                break;
+            }
+            at = unsafe { at.add(next) };
+        }
+    }
+    Some((rows, vec![]))
+}
+/// The plain listing, for where IDs are not offered.
+fn list_by_name(path: &Path) -> Option<Listing> {
+    let (mut rows, mut denied) = (Vec::new(), Vec::new());
+    for item in fs::read_dir(path).ok()? {
+        let Ok(e) = item else {
+            denied.push(path.to_owned());
+            continue;
+        };
+        let Ok(meta) = e.metadata() else {
+            denied.push(e.path());
+            continue;
+        };
+        rows.push(Listed { name: e.file_name(), attributes: meta.file_attributes(), size: meta.len(), id: 0 });
+    }
+    Some((rows, denied))
 }
 /// What one thread found in one folder.
 #[derive(Default)]
@@ -349,37 +452,34 @@ struct Folder {
 }
 impl Folder {
     /// None when Windows does not let us list the folder.
-    fn read(path: &Path, on_disk: bool, stop: &AtomicBool) -> Option<Self> {
-        let mut folder = Self::default();
-        for item in fs::read_dir(path).ok()? {
+    fn read(path: &Path, on_disk: bool, stop: &AtomicBool, buffer: &mut [u64]) -> Option<Self> {
+        let (rows, denied) = list_with_ids(path, buffer, stop).or_else(|| list_by_name(path))?;
+        let mut folder = Self { denied, ..Default::default() };
+        for row in rows {
             if stop.load(SeqCst) {
                 break;
             }
-            let Ok(e) = item else {
-                folder.denied.push(path.to_owned());
-                continue;
-            };
-            let Ok(meta) = e.metadata() else {
-                folder.denied.push(e.path());
-                continue;
-            };
             // Never follow junctions into another volume or back into a parent.
-            if meta.file_attributes() & 0x400 != 0 {
+            if row.attributes & 0x400 != 0 {
                 folder.links += 1;
                 continue;
             }
-            let Ok(name) = e.file_name().into_string() else {
-                folder.denied.push(e.path());
-                continue;
+            let name = match row.name.into_string() {
+                Ok(name) => name,
+                Err(name) => {
+                    folder.denied.push(path.join(name));
+                    continue;
+                }
             };
-            let size = if !meta.is_file() {
+            let dir = row.attributes & 0x10 != 0;
+            let size = if dir {
                 0
             } else if on_disk {
-                allocated(&e.path(), &meta).unwrap_or(meta.len())
+                allocated(&path.join(&name), row.attributes).unwrap_or(row.size)
             } else {
-                meta.len()
+                row.size
             };
-            folder.items.push(Item { name, dir: meta.is_dir(), size });
+            folder.items.push(Item { name, dir, size, id: if dir { 0 } else { row.id } });
         }
         Some(folder)
     }
@@ -2165,6 +2265,23 @@ fn tiny_entries_share_tiles() {
     });
     assert!(count < 15_000, "{count}");
     assert!((area - r.area()).abs() < 100., "{area}");
+}
+#[test]
+fn hard_links_count_once_and_long_paths_are_read() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("first"), [1u8; 5000]).unwrap();
+    fs::hard_link(dir.path().join("first"), dir.path().join("second")).unwrap();
+    let mut deep = dir.path().to_owned();
+    for _ in 0..6 {
+        deep.push("a folder with a rather long name, fifty characters long");
+    }
+    fs::create_dir_all(&deep).unwrap();
+    fs::write(deep.join("far"), [1u8; 300]).unwrap();
+    let tree = Tree::scan(dir.path().into(), &AtomicBool::new(false), &AtomicUsize::new(0)).unwrap();
+    assert_eq!(tree.inaccessible, 0);
+    assert_eq!(tree.nodes[0].size, 5300);
+    // Both names stay in the list.
+    assert_eq!(tree.children(0).len(), 3);
 }
 #[test]
 fn layout_ratios() {
