@@ -192,7 +192,6 @@ pub fn convert(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> Result
                 c.args(["-c:v", "libwebp", "-quality", ["55", "82", "95"][q]]);
                 // A percent pattern in the destination can select a numbered
                 // image sequence. This job always writes one literal file.
-                #[cfg(target_os = "macos")]
                 c.args(["-f", "image2", "-update", "1"]);
             }
             _ => {
@@ -508,6 +507,15 @@ mod tests {
         assert!(img.get_pixel(56, 32).0.iter().all(|v| *v > 250));
         let red = img.get_pixel(8, 32).0;
         assert!(red[0] > 240 && red[1] < 15, "{red:?}");
+    }
+    #[test]
+    fn webp_keeps_a_percent_in_the_name() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("sale %d off.png");
+        image::RgbImage::new(8, 8).save(&src).unwrap();
+        let job = Job { kind: "mega".into(), source: src.to_string_lossy().into(), option: "webp:normal".into() };
+        let file = crate::engine::process(job, d.path(), &AtomicBool::new(false)).unwrap();
+        assert!(file.to_string_lossy().contains("sale %d off"), "{}", file.display());
     }
     #[test]
     fn format_matrix() {
