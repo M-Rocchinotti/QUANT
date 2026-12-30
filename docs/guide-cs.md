@@ -187,13 +187,15 @@ Kliknutím na procenta zobrazíš celý obrázek a ponecháš výběr. Tlačítk
 
 ## Živý překladač
 
-Otevři **Nástroje → Živý překladač** (Tools → Live Translator). Vyber jazyk originálu nebo automatickou detekci a jazyk výsledku. Šipky mezi jazyky otočí směr překladu.
+Otevři **Nástroje → Živý překladač** (Tools → Live Translator). Vyber jazyk originálu nebo automatickou detekci a jazyk výsledku. Šipky mezi jazyky otočí směr překladu. Na začátku není vybraný žádný jazyk. Pro živý překlad celé obrazovky musíš jazyk originálu vybrat, automatická detekce tu nefunguje.
+
+**Překládat celou obrazovku živě** překládá veškerý text na zvoleném monitoru, dokud překlad nevypneš. Překlad leží přímo na místě původního textu a kliknutí propouští. Znovu se čtou jen části obrazu, které se změnily. Zkratku nastavíš v **Nastavení → Zkratky → Živý překlad obrazovky**. V celoobrazovkových hrách použij režim okna bez okrajů. Zobrazený text včetně soukromých zpráv se odesílá službě Google. Adresy, e-maily, cesty k souborům a texty podobné kódům se vynechávají, spolehnout se na to ale nedá.
 
 - **Obrazovka** umožňuje vybrat monitor a vyfotit jej ihned nebo s třísekundovým odpočtem. Tažením ohranič řádky chatu. Tlačítko **Přeložit** přečte výřez jednou. **Živě** překládá změny a může je zobrazit v titulcích nad hrou. Pro titulky používej okno nebo bezrámečkový režim hry. Minimalizace zachová živý režim. Stop, křížek nebo odchod z nástroje jej ukončí.
 - **Odpověď** nabídne obrácený směr překladu podle zvoleného nebo rozpoznaného jazyka. U krátkých zpráv je spolehlivější nastavit jazyk ručně. Můžeš sem přepnout i při živém překladu. Napiš zprávu, přelož ji a klikni na **Kopírovat překlad**. Do hry ji vlož ručně. Překladač zprávy sám neodesílá.
 - **Snímek** přijímá obrázek ze souboru, přetažením nebo tlačítkem pro vložení ze schránky po Win + Shift + S. Výřez můžeš před překladem změnit.
 
-Obraz a jeho rozpoznávání zůstávají na PC. Pro překlad musíš v každé relaci povolit odesílání textu službě Google. Při živém překladu se odesílají změny automaticky. Běžné přezdívky na začátku řádku, například [Team] Alex, se aplikace snaží před překladem oddělit a potom je vrátit. Nejde o anonymizaci. Vybírej pouze chat, bez hesel, kódů a soukromých údajů. QUANT používá neoficiální rozhraní bez API klíče, jeho dostupnost není zaručena. Limit je 1 200 znaků, u delšího rozpoznaného textu se překládá konec. Výsledek závisí na jazycích OCR nainstalovaných ve Windows, velikosti a kontrastu písma. Pro živý překlad nech sledovanou oblast odkrytou.
+Obraz a jeho rozpoznávání zůstávají na PC. Pro překlad musíš povolit odesílání textu službě Google. Volba se uloží a můžeš ji kdykoli zrušit. Při živém překladu se odesílají změny automaticky. Běžné přezdívky na začátku řádku, například [Team] Alex, se aplikace snaží před překladem oddělit a potom je vrátit. Nejde o anonymizaci. Vybírej pouze chat, bez hesel, kódů a soukromých údajů. QUANT používá neoficiální rozhraní bez API klíče, jeho dostupnost není zaručena. Limit je 1 200 znaků, u delšího rozpoznaného textu se překládá konec. Výsledek závisí na jazycích OCR nainstalovaných ve Windows, velikosti a kontrastu písma. Pro živý překlad nech sledovanou oblast odkrytou.
 
 ## Živé OCR (Live OCR)
 

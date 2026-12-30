@@ -1329,6 +1329,7 @@ impl App {
                     t("Stopky: reset", "Stopwatch: reset"),
                     t("Stopky: stop a skrýt", "Stopwatch: stop and hide"),
                     t("Postranní lišta", "Side bar"),
+                    t("Živý překlad obrazovky", "Live screen translation"),
                 ]
                 .iter()
                 .enumerate()

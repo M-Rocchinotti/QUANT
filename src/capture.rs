@@ -73,11 +73,11 @@ pub struct Options {
     pub hide: bool,
     pub sounds: bool,
     // Recording, replay, save clip, open QUANT, screenshot, text from the screen, stopwatch
-    // start, lap, reset and stop, side bar. Older settings have fewer.
+    // start, lap, reset and stop, side bar, live translation. Older settings have fewer.
     #[serde(deserialize_with = "saved_keys")]
     pub keys: [String; KEYS],
 }
-pub const KEYS: usize = 11;
+pub const KEYS: usize = 12;
 fn saved_keys<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<[String; KEYS], D::Error> {
@@ -130,6 +130,7 @@ impl Default for Options {
                 "Ctrl+Alt+F9".into(),
                 "Ctrl+Alt+F8".into(),
                 "Ctrl+Alt+F10".into(),
+                String::new(),
                 String::new(),
                 String::new(),
                 String::new(),
@@ -974,6 +975,11 @@ fn fire(app: &AppHandle, i: usize) {
     }
     if i == 10 {
         super::sidebar::toggle(app);
+        return;
+    }
+    if i == 11 {
+        // from live.rs: translates the whole display in place
+        super::vision::live::toggle(app);
         return;
     }
     if i > 5 {
