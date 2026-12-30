@@ -57,7 +57,7 @@ impl Account {
     }
 }
 type Store = HashMap<String, Account>;
-static STORE: Mutex<Option<Store>> = Mutex::new(None);
+static BOOK: Mutex<Option<Book>> = Mutex::new(None);
 
 /// Encrypts or decrypts for the Windows user who is signed in.
 fn protect(data: &[u8], seal: bool) -> Option<Vec<u8>> {
@@ -79,33 +79,97 @@ fn protect(data: &[u8], seal: bool) -> Option<Vec<u8>> {
         Some(result)
     }
 }
-fn load() -> Store {
-    let read = || {
-        let text: String = serde_json::from_slice(&fs::read(dir().join(format!("{FILE}.json"))).ok()?).ok()?;
-        serde_json::from_slice(&protect(&B64.decode(text).ok()?, false)?).ok()
-    };
-    if cfg!(test) { Store::new() } else { read().unwrap_or_default() }
+/// Why the saved accounts are not there.
+enum Unread {
+    /// The file is locked or the disk fails. It may work later.
+    Blocked,
+    /// The content makes no sense, or belongs to another Windows user.
+    Damaged,
 }
-fn with<T>(work: impl FnOnce(&mut Store) -> T) -> T {
-    work(STORE.lock().unwrap().get_or_insert_with(load))
+/// The accounts and the folder with their file. Nothing is saved over a file
+/// that could not be read.
+#[derive(Default)]
+struct Book {
+    store: Store,
+    /// None keeps everything in memory, as in tests.
+    folder: Option<PathBuf>,
+    /// The file still waits to be read, not before this moment.
+    unread: Option<Instant>,
+}
+impl Book {
+    fn open(folder: PathBuf) -> Self {
+        Self { folder: Some(folder), unread: Some(Instant::now()), ..Default::default() }
+    }
+    fn load(folder: &Path) -> std::result::Result<Store, Unread> {
+        let data = match fs::read(folder.join(format!("{FILE}.json"))) {
+            Ok(data) => data,
+            // Only a missing file means that there are no accounts yet.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Store::new()),
+            Err(_) => return Err(Unread::Blocked),
+        };
+        let open = || {
+            let text: String = serde_json::from_slice(&data).ok()?;
+            serde_json::from_slice(&protect(&B64.decode(text).ok()?, false)?).ok()
+        };
+        open().ok_or(Unread::Damaged)
+    }
+    /// Reads the file if that is still to be done. Newer accounts stay.
+    fn catch_up(&mut self) -> std::result::Result<(), Unread> {
+        if let (Some(folder), Some(_)) = (&self.folder, self.unread) {
+            match Self::load(folder) {
+                Ok(saved) => {
+                    for (id, account) in saved {
+                        self.store.entry(id).or_insert(account);
+                    }
+                    self.unread = None;
+                }
+                Err(e) => {
+                    self.unread = Some(Instant::now() + Duration::from_secs(5));
+                    return Err(e);
+                }
+            }
+        }
+        Ok(())
+    }
+    fn save(&mut self) {
+        let Some(folder) = self.folder.clone() else { return };
+        match self.catch_up() {
+            Ok(()) => {}
+            Err(Unread::Blocked) => return,
+            Err(Unread::Damaged) => {
+                // Kept under another name, in case it can be repaired.
+                if fs::rename(folder.join(format!("{FILE}.json")), folder.join(format!("{FILE}.damaged.json"))).is_err() {
+                    return;
+                }
+                self.unread = None;
+            }
+        }
+        if let Some(sealed) = serde_json::to_vec(&self.store).ok().and_then(|data| protect(&data, true)) {
+            let _ = write_to(&folder, FILE, &B64.encode(sealed));
+        }
+    }
+}
+fn with<T>(work: impl FnOnce(&mut Book) -> T) -> T {
+    let mut book = BOOK.lock().unwrap();
+    let book = book.get_or_insert_with(|| if cfg!(test) { Book::default() } else { Book::open(dir()) });
+    if book.unread.is_some_and(|at| Instant::now() >= at) {
+        let _ = book.catch_up();
+    }
+    work(book)
 }
 pub fn get(id: &str) -> Option<Account> {
-    with(|s| s.get(id).filter(|a| !a.key.is_empty()).cloned())
+    with(|b| b.store.get(id).filter(|a| !a.key.is_empty()).cloned())
 }
 /// A failed save keeps the account until QUANT is closed.
 fn put(id: &str, account: Account) {
-    with(|s| {
-        s.insert(id.into(), account);
-        if !cfg!(test)
-            && let Some(sealed) = serde_json::to_vec(s).ok().and_then(|data| protect(&data, true))
-        {
-            let _ = write(FILE, &B64.encode(sealed));
-        }
+    with(|b| {
+        b.store.insert(id.into(), account);
+        b.save();
     })
 }
 /// Signs out here. The registered client stays for the next sign-in.
 pub fn forget(id: &str) {
-    if let Some(a) = with(|s| s.get(id).cloned()) {
+    if let Some(a) = with(|b| b.store.get(id).cloned()) {
         put(id, Account { client: a.client, host: a.host, subject: a.subject, ..Default::default() });
     }
 }
@@ -231,7 +295,7 @@ impl Form {
     /// `other` signs in with a different account instead of the one used before.
     fn start(&mut self, service: &'static Service, other: bool, ctx: &Context) {
         let key = std::mem::take(&mut self.key).trim().to_owned();
-        let mut saved = with(|s| s.get(service.id).cloned()).unwrap_or_default();
+        let mut saved = with(|b| b.store.get(service.id).cloned()).unwrap_or_default();
         if other {
             // The registration belongs to one account. Only the name of this PC stays.
             saved = Account { host: saved.host, ..Default::default() };
@@ -322,7 +386,7 @@ impl Form {
             if action_cell(ui, &format!("{} {}", t("Pokračovat přes", "Continue with"), service.name), true) {
                 self.start(service, false, ui.ctx());
             }
-            let known = with(|s| s.get(service.id).is_some_and(|a| !a.client.is_empty()));
+            let known = with(|b| b.store.get(service.id).is_some_and(|a| !a.client.is_empty()));
             if known && action_cell(ui, t("Použít jiný účet", "Use another account"), false) {
                 self.start(service, true, ui.ctx());
             }
@@ -396,7 +460,7 @@ pub fn reason(error: &str, en: bool) -> String {
 #[cfg(test)]
 pub fn demo(id: &str) {
     let account = Account { key: "test".into(), name: "you@example.com".into(), models: vec!["model-large".into(), "model-small".into()], ..Default::default() };
-    with(|s| s.insert(id.into(), account));
+    with(|b| b.store.insert(id.into(), account));
 }
 
 #[test]
@@ -412,7 +476,7 @@ fn signing_out_keeps_only_the_registration() {
     put("signout-test", account);
     forget("signout-test");
     assert!(get("signout-test").is_none());
-    let kept = with(|s| s["signout-test"].clone());
+    let kept = with(|b| b.store["signout-test"].clone());
     assert!(kept == Account { client: "c".into(), host: "h".into(), ..Default::default() });
 }
 #[test]
@@ -458,4 +522,36 @@ fn a_token_is_renewed_once_and_never_after_signing_out() {
         Ok(Line { account: Some(new()), ..Default::default() })
     });
     assert!(late.is_err() && get("renew-test").is_none());
+}
+#[test]
+fn unreadable_accounts_are_never_overwritten() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(format!("{FILE}.json"));
+    let account = |key: &str| Account { key: key.into(), ..Default::default() };
+    let add = |id: &str| {
+        let mut book = Book::open(dir.path().into());
+        book.store.insert(id.into(), account(id));
+        book.save();
+        book
+    };
+    let saved = || Book::load(dir.path()).ok().map(|s| s.len());
+    // A missing file is an empty one.
+    add("first");
+    assert_eq!(saved(), Some(1));
+    // Another program holds the file for a moment.
+    let before = fs::read(&file).unwrap();
+    let lock = fs::OpenOptions::new().read(true).share_mode(0).open(&file).unwrap();
+    let mut book = add("second");
+    assert!(book.unread.is_some() && book.store.contains_key("second"));
+    drop(lock);
+    assert_eq!(fs::read(&file).unwrap(), before);
+    // The next save has both accounts.
+    book.save();
+    assert_eq!(saved(), Some(2));
+    // Damaged content is put aside.
+    fs::write(&file, "broken").unwrap();
+    add("third");
+    assert_eq!(saved(), Some(1));
+    assert_eq!(fs::read(dir.path().join(format!("{FILE}.damaged.json"))).unwrap(), b"broken");
 }
