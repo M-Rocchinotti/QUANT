@@ -807,7 +807,9 @@ fn tiles(
     if ids.is_empty() || !rect.intersects(visible) || rect.width() < 1. || rect.height() < 1. {
         return;
     }
-    if ids.len() == 1 {
+    // Entries too small to tell apart share one tile, shown as the largest of
+    // them. Without this a folder with 100,000 files drew as many tiles.
+    if ids.len() == 1 || rect.width().max(rect.height()) < 6. {
         draw(ids[0], rect);
         return;
     }
@@ -927,7 +929,8 @@ impl Map {
             if !block.is_positive() {
                 continue;
             }
-            p.rect_filled(block, 4, bg);
+            // Round corners are invisible on a tiny tile and cost many vertices.
+            p.rect_filled(block, if block.width().min(block.height()) < 8. { 0 } else { 4 }, bg);
             if hit {
                 p.rect_stroke(block, 4, Stroke::new(1.3_f32, green()), StrokeKind::Inside);
             }
@@ -1054,6 +1057,31 @@ impl Map {
         None
     }
 }
+/// The list rows that match the search. A big folder is checked a few
+/// milliseconds per frame, so typing and scrolling never wait for it.
+#[derive(Default)]
+struct Search {
+    /// What the rows were found for: the query, the folder and "largest files".
+    of: (String, usize, bool),
+    ids: Vec<usize>,
+    checked: usize,
+}
+impl Search {
+    /// Checks more of `source` and returns true once all of it is done.
+    fn update(&mut self, tree: &Tree, source: &[usize], query: &str, here: usize, big: bool) -> bool {
+        if self.of.0 != query || self.of.1 != here || self.of.2 != big {
+            *self = Self { of: (query.to_owned(), here, big), ..Default::default() };
+        }
+        let since = Instant::now();
+        while self.checked < source.len() && since.elapsed() < Duration::from_millis(8) {
+            let end = source.len().min(self.checked + 1000);
+            let found = source[self.checked..end].iter().copied();
+            self.ids.extend(found.filter(|&i| tree.name(i).to_lowercase().contains(query)));
+            self.checked = end;
+        }
+        self.checked == source.len()
+    }
+}
 #[derive(Default)]
 pub struct Panel {
     on_disk: bool,
@@ -1074,6 +1102,7 @@ pub struct Panel {
     recycle: Option<(usize, u64)>,
     recycling: Option<(usize, mpsc::Receiver<bool>)>,
     query: String,
+    search: Search,
     sort: bool,
     big: bool,
     notice: String,
@@ -1179,6 +1208,7 @@ impl Panel {
         self.confirm = false;
         self.trash = None;
         self.query.clear();
+        self.search = Search::default();
         self.notice.clear();
         self.choose = false;
         self.big = false;
@@ -1520,16 +1550,15 @@ impl Panel {
             } else {
                 tree.children(self.here)
             };
-            let filtered;
+            let mut done = true;
             let ids = if q.is_empty() {
                 ids
             } else {
-                filtered = ids
-                    .iter()
-                    .copied()
-                    .filter(|&i| tree.name(i).to_lowercase().contains(&q))
-                    .collect::<Vec<_>>();
-                &filtered
+                done = self.search.update(tree, ids, &q, self.here, self.big);
+                if !done {
+                    ui.ctx().request_repaint();
+                }
+                &self.search.ids
             };
             let h = (ui.ctx().screen_rect().height() - 255.).max(130.);
             ScrollArea::vertical()
@@ -1549,7 +1578,11 @@ impl Panel {
                     }
                 });
             if ids.is_empty() {
-                ui.label(t("Žádné položky", "No entries"));
+                ui.label(if done {
+                    t("Žádné položky", "No entries")
+                } else {
+                    t("Hledám…", "Searching…")
+                });
             }
         }
         ui.label(
@@ -2106,6 +2139,32 @@ fn scan_survives_switching_tools() {
     assert!(!panel.recycling());
     assert_eq!(panel.tree.as_ref().unwrap().nodes[0].size, 0);
     assert!(dir.path().join("test").exists());
+}
+#[test]
+fn search_finds_every_match_over_several_frames() {
+    let mut tree = Tree::new(PathBuf::from("C:/"));
+    for i in 0..30_000 {
+        tree.add(0, if i % 3 == 0 { "Photo.jpg" } else { "note.txt" }, false, 1);
+    }
+    let mut search = Search::default();
+    while !search.update(&tree, tree.children(0), "photo", 0, false) {}
+    assert_eq!(search.ids.len(), 10_000);
+    // Another query starts over.
+    while !search.update(&tree, tree.children(0), "note", 0, false) {}
+    assert_eq!(search.ids.len(), 20_000);
+}
+#[test]
+fn tiny_entries_share_tiles() {
+    let r = Rect::from_min_size(Pos2::ZERO, vec2(300., 400.));
+    let ids: Vec<_> = (0..100_000).collect();
+    let sums: Vec<_> = (0..=100_000).map(f64::from).collect();
+    let (mut count, mut area) = (0, 0.);
+    tiles(&ids, &sums, r, r, &mut |_, t| {
+        count += 1;
+        area += t.area();
+    });
+    assert!(count < 15_000, "{count}");
+    assert!((area - r.area()).abs() < 100., "{area}");
 }
 #[test]
 fn layout_ratios() {
