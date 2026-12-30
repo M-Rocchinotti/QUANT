@@ -45,7 +45,7 @@ Select a screenshot for a closer look. These previews use demo data.
   </tr>
   <tr>
     <td width="50%" valign="top"><a href="docs/tools/mixer.png"><img width="100%" src="docs/tools/mixer.png" alt="QUANT App mixer window"></a><br><b>App mixer</b><br>Balance voice chat, music and game audio separately.</td>
-    <td width="50%" valign="top"><a href="docs/tools/translate.png"><img width="100%" src="docs/tools/translate.png" alt="QUANT Live Translator window"></a><br><b>Live Translator</b><br>Translate chat on screen or write a reply in another language.</td>
+    <td width="50%" valign="top"><a href="docs/tools/translate.png"><img width="100%" src="docs/tools/translate.png" alt="QUANT Live Translator window"></a><br><b>Live Translator</b><br>Translate the whole running screen in place, only the chat, or write a reply in another language.</td>
   </tr>
   <tr>
     <td width="50%" valign="top"><a href="docs/tools/disk.png"><img width="100%" src="docs/tools/disk.png" alt="QUANT Disk map window"></a><br><b>Disk map</b><br>Find large folders and see what takes up space.</td>

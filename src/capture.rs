@@ -72,11 +72,12 @@ pub struct Options {
     pub audio_rate: u16,
     pub hide: bool,
     pub sounds: bool,
-    // Recording, replay, save clip, open QUANT, screenshot. Older settings have fewer.
+    // Recording, replay, save clip, open QUANT, screenshot, live translation. Older settings
+    // have fewer.
     #[serde(deserialize_with = "saved_keys")]
     pub keys: [String; KEYS],
 }
-pub const KEYS: usize = 5;
+pub const KEYS: usize = 6;
 fn saved_keys<'de, D: serde::Deserializer<'de>>(
     d: D,
 ) -> std::result::Result<[String; KEYS], D::Error> {
@@ -129,6 +130,7 @@ impl Default for Options {
                 "Ctrl+Alt+F9".into(),
                 "Ctrl+Alt+F8".into(),
                 "Ctrl+Alt+F10".into(),
+                String::new(),
                 String::new(),
                 String::new(),
             ],
@@ -959,6 +961,11 @@ fn fire(app: &AppHandle, i: usize) {
     }
     if i == 4 {
         super::shot::start(app, super::shot::Mode::Pick, false);
+        return;
+    }
+    if i == 5 {
+        // from live.rs: translates the whole display in place
+        super::vision::live::toggle(app);
         return;
     }
     let a = app.clone();

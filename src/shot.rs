@@ -91,7 +91,7 @@ fn freeze() -> Result<Frozen> {
         })
     }
 }
-unsafe fn dib(dc: HDC, w: i32, h: i32, bits: &mut *mut std::ffi::c_void) -> HBITMAP {
+pub unsafe fn dib(dc: HDC, w: i32, h: i32, bits: &mut *mut std::ffi::c_void) -> HBITMAP {
     let mut info = BITMAPINFO::default();
     info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as _;
     info.bmiHeader.biWidth = w;
