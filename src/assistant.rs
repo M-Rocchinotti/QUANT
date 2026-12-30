@@ -13,6 +13,8 @@ const FREE: &str = "https://ai-gateway.kilo.ai/api/v1";
 const MODELS: [&str; 2] = ["kilo-auto/free", "nvidia/nemotron-3.5-super-vl:free"];
 /// How many earlier messages go along with a question.
 const MEMORY: usize = 8;
+/// Longest question in characters.
+const LIMIT: usize = 1000;
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(default)]
@@ -96,6 +98,10 @@ pub struct Panel {
     form: accounts::Form,
     // from dictation.rs: listens to a spoken question
     speech: Option<dictation::Job>,
+    /// The text that was in the field before the user started to talk.
+    before: String,
+    /// The user pressed Send while talking. The question goes out with its last words.
+    send: bool,
     /// The offer to download the speech model is open.
     offer: bool,
     shown: bool,
@@ -302,9 +308,23 @@ impl Panel {
             && !matches!(job.phase(), Phase::Download(_))
         {
             self.speech = None;
+            self.send = false;
         }
     }
-    /// Shows the state of the microphone. Returns true once the question is written down.
+    /// Starts to listen. The words appear after the text that is already in the field.
+    fn listen(&mut self, ctx: &Context, hwnd: isize) {
+        self.before = self.question.trim_end().to_owned();
+        self.send = false;
+        self.speech = Some(dictation::Job::listen(ctx, hwnd));
+    }
+    /// Writes the words so far into the field. Runs before the field is drawn.
+    fn hear(&mut self) {
+        let words = self.speech.as_ref().map(|job| job.text()).unwrap_or_default();
+        if !words.is_empty() {
+            self.question = dictation::join(&self.before, &words).chars().take(LIMIT).collect();
+        }
+    }
+    /// Shows the state of the microphone. Returns true if the question should go out.
     fn speech_ui(&mut self, ui: &mut Ui, hwnd: isize, en: bool) -> bool {
         let t = |a, b| tr(en, a, b);
         if self.offer {
@@ -323,31 +343,39 @@ impl Panel {
                 self.offer = false;
             }
         }
+        let small = ui.available_width() < 400.;
         let Some(job) = &self.speech else { return false };
         let text = match job.phase() {
             Phase::Download(percent) => format!("{} {percent} %", t("Stahuji model řeči:", "Downloading the speech model:")),
-            Phase::Listen(_) => t("Poslouchám… Skončím, až se odmlčíš.", "Listening… I stop when you pause.").into(),
-            Phase::Write => t("Přepisuji… Poprvé to trvá déle.", "Writing it down… The first time takes longer.").into(),
+            Phase::Listen if job.text().is_empty() => if small { t("Mluv…", "Talk now…") } else { t("Mluv, slova se objeví nahoře. Poprvé to chvíli trvá.", "Talk now, your words appear above. The first time takes a moment.") }.into(),
+            Phase::Listen => if small { t("Poslouchám…", "Listening…") } else { t("Poslouchám… Skončím, až se odmlčíš.", "Listening… I stop when you pause.") }.into(),
+            Phase::Write => t("Dopisuji poslední slova…", "Writing the last words…").into(),
             Phase::Done(result) => {
+                let downloaded = matches!(&result, Ok(())) && job.text().is_empty();
                 self.speech = None;
-                return match result {
+                let send = std::mem::take(&mut self.send);
+                match result {
                     // The model has arrived, so the question can start.
-                    Ok(text) if text.is_empty() => {
-                        self.speech = Some(dictation::Job::listen(ui.ctx(), hwnd));
-                        false
-                    }
-                    Ok(text) => {
-                        self.question = text;
-                        true
-                    }
-                    Err(e) => {
-                        self.failed = dictation::reason(&e, en);
-                        false
-                    }
-                };
+                    Ok(()) if downloaded => self.listen(ui.ctx(), hwnd),
+                    Ok(()) => return send,
+                    Err(e) => self.failed = dictation::reason(&e, en),
+                }
+                return false;
             }
         };
-        ui.label(text);
+        let levels = job.levels();
+        let row = ui.allocate_space(vec2(ui.available_width(), 20.)).1;
+        let mut left = row.left();
+        if !levels.is_empty() {
+            // The loudness of the last two seconds shows that the microphone works.
+            for (i, level) in levels.iter().enumerate() {
+                let middle = pos2(left + 1.5 + i as f32 * 3., row.center().y);
+                let bar = Rect::from_center_size(middle, vec2(2., 2. + level * 16.));
+                ui.painter().rect_filled(bar, 1., layout::green());
+            }
+            left += 128.;
+        }
+        ui.painter().with_clip_rect(row).text(pos2(left, row.center().y), Align2::LEFT_CENTER, text, controls::font(13., false), MUTED);
         ui.ctx().request_repaint_after(Duration::from_millis(200));
         false
     }
@@ -541,27 +569,36 @@ impl App {
             Self::assistant_service(ui, panel, settings, en);
             return;
         }
+        panel.hear();
+        let talking = matches!(panel.speech.as_ref().map(|job| job.phase()), Some(Phase::Listen | Phase::Write));
         let height = if small { 34. } else { 42. };
-        let row = ui.allocate_space(vec2(ui.available_width(), height)).1;
-        let button = row.with_min_x(row.right() - if small { 64. } else { 92. });
+        let send_width = if small { 64. } else { 92. };
+        // The field grows with the text, so the newest words are always in view.
+        let font = controls::font(if small { 13. } else { 14. }, false);
+        let field_width = ui.available_width() - send_width - height - 12.;
+        let text_height = ui.fonts(|f| f.layout(panel.question.clone(), font.clone(), TEXT, field_width - 20.).size().y);
+        let line = ui.fonts(|f| f.row_height(&font));
+        let edge = (height - line) / 2.;
+        let area = ui.allocate_space(vec2(ui.available_width(), text_height.max(line) + edge * 2.)).1;
+        let row = Rect::from_min_size(area.min, vec2(area.width(), height));
+        let button = row.with_min_x(row.right() - send_width);
         let mic = button.translate(vec2(-height - 6., 0.)).with_max_x(button.left() - 6.);
         let edit = controls::place(
             ui,
-            row.with_max_x(mic.left() - 6.),
-            TextEdit::singleline(&mut panel.question)
-                .char_limit(1000)
-                .vertical_align(Align::Center)
-                .margin(Margin::symmetric(10, 6))
+            Rect::from_min_size(area.min, vec2(field_width, area.height())),
+            TextEdit::multiline(&mut panel.question)
+                .font(font)
+                .desired_rows(1)
+                .char_limit(LIMIT)
+                .return_key(eframe::egui::KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter))
+                .margin(Margin::symmetric(10, edge as i8))
                 .hint_text(t("Otázka nebo úkol", "Question or task")),
         );
-        let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+        let enter = edit.has_focus() && ui.input(|i| i.key_pressed(Key::Enter) && !i.modifiers.shift);
         let listening = panel.speech.as_ref().map(|job| job.phase());
         let hint = if listening.is_some() { t("Hotovo", "Finish") } else { t("Mluvit", "Speak") };
         let pressed = controls::choice(ui, mic, "", listening.is_some()).on_hover_text(hint).clicked();
         let tint = if listening.is_some() { layout::BG } else { TEXT };
-        if let Some(Phase::Listen(level)) = listening {
-            ui.painter().circle_stroke(mic.center(), 9. + level * mic.height() / 3., Stroke::new(1.5, tint));
-        }
         if let Some(icon) = self.icons.get("microphone") {
             let area = Rect::from_center_size(mic.center(), Vec2::splat(if small { 15. } else { 18. }));
             ui.painter().image(icon.id(), area, Rect::from_min_max(pos2(0., 0.), pos2(1., 1.)), tint);
@@ -569,9 +606,9 @@ impl App {
         if pressed {
             panel.failed.clear();
             match (&panel.speech, listening) {
-                (Some(job), Some(Phase::Listen(_))) => job.finish(),
+                (Some(job), Some(Phase::Listen)) => job.finish(),
                 (Some(_), _) => panel.speech = None,
-                (None, _) if dictation::ready() => panel.speech = Some(dictation::Job::listen(ui.ctx(), self.a.hwnd)),
+                (None, _) if dictation::ready() => panel.listen(ui.ctx(), self.a.hwnd),
                 (None, _) => panel.offer = !panel.offer,
             }
         }
@@ -579,11 +616,16 @@ impl App {
         let spoken = panel.speech_ui(ui, self.a.hwnd, en);
         let busy = panel.waiting.is_some();
         let label = if busy { "…" } else { t("Poslat", "Send") };
-        if controls::button(ui, button, label, !busy, !busy).clicked() || enter || spoken {
+        let send = controls::button(ui, button, label, !busy, !busy).clicked() || enter;
+        if let (true, true, Some(job)) = (send, talking, &panel.speech) {
+            panel.send = true;
+            job.finish();
+        } else if send || spoken {
             panel.ask(settings, &self.items, &self.p.lines, &known, en, ui.ctx());
-            if !spoken {
-                edit.request_focus();
-            }
+            edit.request_focus();
+        } else if talking && panel.speech.is_none() {
+            // Enter sends the finished text.
+            edit.request_focus();
         }
         if settings.service == "chatgpt" {
             ui.horizontal(|ui| {
@@ -710,6 +752,12 @@ pub fn demo() -> (Panel, Settings) {
 #[cfg(test)]
 pub fn speech_demo() -> Panel {
     Panel { offer: true, ..Default::default() }
+}
+/// The page while somebody talks.
+#[cfg(test)]
+pub fn talking_demo() -> Panel {
+    let words = "Please open the stopwatch and set the volume to 20%. I also want to know how much space is left on my first drive.";
+    Panel { speech: Some(dictation::Job::demo(words)), ..Default::default() }
 }
 /// A service without an account, or a connected one.
 #[cfg(test)]

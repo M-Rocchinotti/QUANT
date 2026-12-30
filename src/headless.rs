@@ -230,6 +230,7 @@ fn preview() {
             ("library", 0),
             ("assistant", 0),
             ("speech", 0),
+            ("talking", 0),
             ("account", 0),
             ("accounts", 0),
             ("agree", 0),
@@ -558,6 +559,7 @@ fn preview() {
             }
             if name == "assistant" { a.page = name.into(); (a.assistant, a.p.assistant) = assistant::demo(); }
             if name == "speech" { a.page = "assistant".into(); a.assistant = assistant::speech_demo(); a.p.assistant = assistant::demo().1; }
+            if name == "talking" { a.page = "assistant".into(); a.assistant = assistant::talking_demo(); a.p.assistant = assistant::demo().1; }
             if name == "agree" { a.page = "assistant".into(); a.p.assistant = Default::default(); }
             if name.starts_with("account") { a.page = "assistant".into(); (a.assistant, a.p.assistant) = assistant::account_demo(name == "accounts"); }
             if name == "paper" { a.tool.files = vec!["Scan 2026.pdf".into()]; }
