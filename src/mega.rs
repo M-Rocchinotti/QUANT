@@ -65,7 +65,7 @@ struct Cut {
     parts: Vec<[f64; 2]>,
     height: u32,
     sound: bool,
-    /// The steady rate for a video with a changing frame rate.
+    /// Set when a part holds a still picture, see `still_rate`.
     rate: Option<String>,
 }
 /// What ffprobe prints about a file, one value set per line.
@@ -101,20 +101,31 @@ fn picture_and_sound_length(file: &Path) -> Option<f64> {
     // Packets past the cut can be in the file without being shown.
     end.map(|end| (end - start).min(whole))
 }
-/// The frame rate to save a variable rate video with, at most 60. None when the
-/// rate is steady. Screen recordings keep a still picture as one long frame, and
-/// cutting inside it needs that picture again.
-fn changing_rate(src: &Path) -> Option<String> {
-    let lines = probe_lines(src, &["-select_streams", "V:0", "-show_entries", "stream=r_frame_rate,avg_frame_rate"]);
-    let line = lines.first()?;
-    let mut field = line.split(',').skip(1);
-    let value = |text: &str| {
-        let (n, d) = text.split_once('/')?;
-        Some(n.parse::<f64>().ok()? / d.parse::<f64>().ok()?).filter(|v| v.is_finite() && *v > 0.)
-    };
-    let (top, average) = (field.next()?, field.next()?);
-    let (rate, mean) = (value(top)?, value(average)?);
-    ((rate - mean).abs() > rate * 0.01).then(|| if rate > 60. { "60".into() } else { top.into() })
+/// The frame rate to rebuild a still picture with, when a part has one. Screen
+/// recordings can keep it as one long frame, which a cut inside it would miss.
+/// The file's header does not tell reliably, so the frame times are read.
+fn still_rate(src: &Path, parts: &[[f64; 2]]) -> Option<String> {
+    let head = probe_lines(src, &["-select_streams", "V:0", "-show_entries", "stream=r_frame_rate:format=start_time"]);
+    let field = |section: &str| head.iter().find_map(|line| line.strip_prefix(section)?.split(',').nth(1));
+    let first: f64 = field("format").and_then(|v| v.parse().ok()).unwrap_or(0.);
+    let still = parts.iter().any(|&[start, end]| {
+        let interval = format!("{:.3}%{:.3}", first + start, first + end);
+        let mut times: Vec<f64> = probe_lines(src, &["-select_streams", "V:0", "-read_intervals", &interval, "-show_entries", "packet=pts_time"])
+            .iter()
+            .filter_map(|line| line.split(',').nth(1)?.parse::<f64>().ok())
+            .map(|at| at - first)
+            .filter(|at| *at > start && *at < end)
+            .collect();
+        times.sort_by(f64::total_cmp);
+        times.push(end);
+        let long = ((end - start) / 2.).min(0.5);
+        times.iter().scan(start, |last, &at| Some(at - std::mem::replace(last, at))).any(|gap| gap > long)
+    });
+    still.then(|| {
+        let rate = field("stream").and_then(|v| v.split_once('/'));
+        let rate = rate.and_then(|(n, d)| Some(n.parse::<f64>().ok()? / d.parse::<f64>().ok()?));
+        format!("{:.3}", rate.filter(|r| r.is_finite()).unwrap_or(30.).clamp(30., 60.))
+    })
 }
 /// Saves parts of a video as one clip. The option is
 /// format:quality:start-end,start-end:height, with times in seconds and height 0
@@ -191,7 +202,7 @@ pub fn cut(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> Result<Pat
     if !VIDEO.contains(&ext) {
         return Err("Neplatný formát.".into());
     }
-    let rate = changing_rate(src);
+    let rate = still_rate(src, &parts);
     render(job, ext, preset, Some(Cut { parts, height, sound, rate }), dir, stem, cancel)
 }
 
@@ -205,7 +216,7 @@ fn join(parts: &[[f64; 2]], sound: bool, rate: Option<&str>) -> String {
     let mut chains = String::new();
     let mut order = String::new();
     for (i, [start, end]) in parts.iter().enumerate() {
-        // With a changing rate the input starts before the part. Take the picture
+        // With a still picture the input starts before the part. Take the picture
         // shown at the start, repeat the last one to the end and cut both there.
         let (picture, audio) = match rate {
             Some(rate) => {
@@ -845,12 +856,19 @@ mod tests {
             .args(["-vf", "select='lt(n,30)+gte(n,300)'", "-fps_mode", "vfr", "-c:v", "libx264", "-c:a", "aac"])
             .arg(&still).output().unwrap();
         assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        // MKV does not say in its header that the rate changes.
+        let mkv = dir.join("still.mkv");
+        let copied = hidden(Command::new(tool("ffmpeg.exe")))
+            .args(["-v", "error", "-i"]).arg(&still).args(["-c", "copy"]).arg(&mkv).output().unwrap();
+        assert!(copied.status.success());
+        for still in [&still, &mkv] {
         for (option, seconds) in [("mp4:normal:3.00-5.00:0", 2.), ("mp4:normal:0.00-0.50,3.00-5.00:0", 2.5), ("webm:normal:0.50-1.50:0", 1.), ("gif:normal:3.00-5.00:0", 2.)] {
             let out = tempfile::tempdir_in(dir).unwrap().keep();
             let job = Job { kind: "cut".into(), source: still.to_string_lossy().into(), option: option.into() };
             let file = crate::engine::process(job, &out, &AtomicBool::new(false)).unwrap_or_else(|e| panic!("{option}: {e}"));
             let length = probe(&file)["format"]["duration"].as_str().unwrap().parse::<f64>().unwrap();
             assert!((length - seconds).abs() < 0.15, "{option} {length}");
+        }
         }
         // Past the end there is nothing to save.
         assert!(run("mp4:normal:8-9:0").is_err());
