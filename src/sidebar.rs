@@ -77,10 +77,6 @@ pub fn configure(app: &AppHandle, en: bool) {
     shared.en = en;
     wake(app, &mut shared, false);
 }
-/// Whether the app speaks English. The shortcuts have no window to ask.
-pub fn english() -> bool {
-    SHARED.lock().unwrap().en
-}
 /// The shortcut. It also works while the handle is switched off.
 pub fn toggle(app: &AppHandle) {
     wake(app, &mut SHARED.lock().unwrap(), true);
