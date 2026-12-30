@@ -521,6 +521,19 @@ impl App {
             small,
             r.width() < 150.,
         );
+        // Quick questions from anywhere, next to the name.
+        let side = if small { 20. } else { 30. };
+        let spot = Rect::from_center_size(pos2(r.right() - if small { 3. } else { ox } - side * 0.5, mid), Vec2::splat(side));
+        let ask = ui
+            .interact(spot, ui.id().with("assistant"), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand);
+        fade(ui, spot, Color32::TRANSPARENT, &ask, if small { 6 } else { 9 });
+        let tint = if self.page == "assistant" { green() } else { MUTED };
+        self.icon(ui.painter(), "assistant", spot.center(), if small { 15. } else { 18. }, tint);
+        controls::tooltip(&ask, tr(en, "Asistent", "Assistant"));
+        if ask.clicked() {
+            self.go("assistant");
+        }
         let recording = state.recording;
         let mut pill = None;
         let mut labels = vec![];
@@ -692,6 +705,7 @@ impl App {
             "library" => tr(en, "Knihovna", "Library"),
             "capture" => tr(en, "Nahrávání", "Recording"),
             "clipping" => tr(en, "Klipování", "Clipping"),
+            "assistant" => tr(en, "Asistent", "Assistant"),
             _ => self.items[self.selected]["title"].as_str().unwrap(),
         }
         .to_owned();
@@ -1885,6 +1899,7 @@ impl App {
                     "report" => self.report(ui),
                     "capture" | "clipping" => self.record_ui(ui),
                     "library" => self.library_ui(ui),
+                    "assistant" => self.assistant_ui(ui),
                     _ => self.tool_ui(ui),
                 }
                 #[cfg(test)]

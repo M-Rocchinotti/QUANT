@@ -19,6 +19,11 @@ impl Default for Line {
         Self { from: String::new(), to: String::new(), level: 100, on: true }
     }
 }
+impl Line {
+    pub fn complete(&self) -> bool {
+        !self.from.is_empty() && !self.to.is_empty()
+    }
+}
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Status {
     Playing,
@@ -53,7 +58,7 @@ fn usable(lines: &[Line]) -> Vec<Line> {
     let mut out: Vec<Line> = Vec::new();
     for line in lines {
         let twice = out.iter().any(|l| l.from == line.from && l.to == line.to);
-        if line.on && !line.from.is_empty() && !line.to.is_empty() && !twice {
+        if line.on && line.complete() && !twice {
             out.push(line.clone());
         }
     }
@@ -306,22 +311,23 @@ fn run(quit: &AtomicBool) -> Res<()> {
     Ok(())
 }
 
+/// What is available now. Keeps the lists fresh while a page asks for them.
+pub fn look(app: &AppHandle, lines: &[Line]) -> Choices {
+    let choices = shared(|s| {
+        s.seen = Some(Instant::now());
+        s.choices.clone()
+    });
+    configure(app, lines);
+    choices
+}
 pub fn ui(ui: &mut Ui, en: bool, app: &AppHandle, lines: &mut Vec<Line>) {
     let t = |a, b| tr(en, a, b);
     let small = controls::compact(ui);
-    let (choices, status) = shared(|s| {
-        s.seen = Some(Instant::now());
-        (s.choices.clone(), s.status.clone())
-    });
-    configure(app, lines);
+    let choices = look(app, lines);
+    let status = shared(|s| s.status.clone());
     if app.hwnd != 0 {
         ui.ctx().request_repaint_after(Duration::from_millis(500));
     }
-    // A saved app or device stays readable while it is away.
-    let name = |known: &[(String, String)], value: &str| {
-        let found = known.iter().find(|(id, _)| id == value).map(|(_, name)| name.clone());
-        found.unwrap_or_else(|| value.strip_prefix("app:").unwrap_or(t("Odpojené zařízení", "Disconnected device")).into())
-    };
     controls::hint(
         ui,
         t(
@@ -333,36 +339,12 @@ pub fn ui(ui: &mut Ui, en: bool, app: &AppHandle, lines: &mut Vec<Line>) {
     let mut remove = None;
     for (i, line) in lines.iter_mut().enumerate() {
         ui.push_id(i, |ui| {
-            let height = if small { 32. } else { 40. };
-            let r = ui.allocate_space(vec2(ui.available_width(), height + 18.)).1;
-            let cross = Rect::from_min_max(pos2(r.right() - 28., r.top() + 18.), r.max);
-            let half = (cross.left() - r.left() - 34.) / 2.;
-            let from = Rect::from_min_size(pos2(r.left(), cross.top()), vec2(half, height));
-            let to = from.translate(vec2(half + 26., 0.));
-            for (area, title) in [
-                (from, t("VSTUP: zvuk z", "INPUT: sound from")),
-                (to, t("VÝSTUP: hraje i na", "OUTPUT: also plays on")),
-            ] {
-                ui.painter().text(area.left_top() - vec2(0., 4.), Align2::LEFT_BOTTOM, title, font(11., true), MUTED);
-            }
-            let mut sources: Vec<_> = choices.sources.iter().map(|(id, name)| (id.clone(), described(id, name, en))).collect();
-            let mut outputs = choices.outputs.clone();
-            for (list, known, value) in [(&mut sources, &choices.sources, &line.from), (&mut outputs, &choices.outputs, &line.to)] {
-                if value.is_empty() {
-                    list.insert(0, (String::new(), t("Vybrat…", "Choose…").into()));
-                } else if !list.iter().any(|(id, _)| id == value) {
-                    list.push((value.clone(), described(value, &name(known, value), en)));
-                }
-            }
-            controls::combo(ui, from, "from", t("Odkud", "From"), &mut line.from, &sources);
-            controls::combo(ui, to, "to", t("Kam", "To"), &mut line.to, &outputs);
-            ui.painter().text(pos2(from.right() + 13., from.center().y), Align2::CENTER_CENTER, "→", font(15., false), MUTED);
-            if controls::choice(ui, cross, "×", false).on_hover_text(t("Odebrat linku", "Remove line")).clicked() {
+            if ends(ui, line, &choices, en) {
                 remove = Some(i);
             }
             controls::number(ui, t("Hlasitost (%)", "Volume (%)"), &mut line.level, 0, 100);
             let now = status.iter().find(|(key, _)| key.0 == line.from && key.1 == line.to).map(|s| s.1);
-            let text = sentence(line, now, &name(&choices.sources, &line.from), &name(&choices.outputs, &line.to), en);
+            let text = sentence(line, now, &name(&choices.sources, &line.from, en), &name(&choices.outputs, &line.to, en), en);
             controls::setting(ui, &mut line.on, t("Zapnuto", "On"), &text, false);
             ui.add_space(if small { 4. } else { 10. });
         });
@@ -411,6 +393,40 @@ pub fn ui(ui: &mut Ui, en: bool, app: &AppHandle, lines: &mut Vec<Line>) {
             ui.ctx().open_url(OpenUrl::new_tab("https://vb-audio.com/Cable/"));
         }
     }
+}
+/// A saved app or device stays readable while it is away.
+fn name(known: &[(String, String)], value: &str, en: bool) -> String {
+    let found = known.iter().find(|(id, _)| id == value).map(|(_, name)| name.clone());
+    found.unwrap_or_else(|| value.strip_prefix("app:").unwrap_or(tr(en, "Odpojené zařízení", "Disconnected device")).into())
+}
+/// Lets the user choose where a line starts and ends. Returns true to remove it.
+pub fn ends(ui: &mut Ui, line: &mut Line, choices: &Choices, en: bool) -> bool {
+    let t = |a, b| tr(en, a, b);
+    let height = if controls::compact(ui) { 32. } else { 40. };
+    let r = ui.allocate_space(vec2(ui.available_width(), height + 18.)).1;
+    let cross = Rect::from_min_max(pos2(r.right() - 28., r.top() + 18.), r.max);
+    let half = (cross.left() - r.left() - 34.) / 2.;
+    let from = Rect::from_min_size(pos2(r.left(), cross.top()), vec2(half, height));
+    let to = from.translate(vec2(half + 26., 0.));
+    for (area, title) in [
+        (from, t("VSTUP: zvuk z", "INPUT: sound from")),
+        (to, t("VÝSTUP: hraje i na", "OUTPUT: also plays on")),
+    ] {
+        ui.painter().text(area.left_top() - vec2(0., 4.), Align2::LEFT_BOTTOM, title, font(11., true), MUTED);
+    }
+    let mut sources: Vec<_> = choices.sources.iter().map(|(id, name)| (id.clone(), described(id, name, en))).collect();
+    let mut outputs = choices.outputs.clone();
+    for (list, known, value) in [(&mut sources, &choices.sources, &line.from), (&mut outputs, &choices.outputs, &line.to)] {
+        if value.is_empty() {
+            list.insert(0, (String::new(), t("Vybrat…", "Choose…").into()));
+        } else if !list.iter().any(|(id, _)| id == value) {
+            list.push((value.clone(), described(value, &name(known, value, en), en)));
+        }
+    }
+    controls::combo(ui, from, "from", t("Odkud", "From"), &mut line.from, &sources);
+    controls::combo(ui, to, "to", t("Kam", "To"), &mut line.to, &outputs);
+    ui.painter().text(pos2(from.right() + 13., from.center().y), Align2::CENTER_CENTER, "→", font(15., false), MUTED);
+    controls::choice(ui, cross, "×", false).on_hover_text(t("Odebrat linku", "Remove line")).clicked()
 }
 fn is_cable(name: &str) -> bool {
     ["cable", "voicemeeter", "virtual"].iter().any(|v| name.to_lowercase().contains(v))

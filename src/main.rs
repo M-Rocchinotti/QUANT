@@ -1,3 +1,6 @@
+mod accounts;
+mod assistant;
+mod dictation;
 mod capture;
 mod clicker;
 mod connect;
@@ -368,6 +371,7 @@ struct Prefs {
     shot: shot::Settings,
     /// Sound lines from apps and microphones to outputs.
     lines: Vec<mixer::router::Line>,
+    assistant: assistant::Settings,
     /// The version that last ran, to say once that QUANT was updated.
     seen: String,
 }
@@ -428,6 +432,7 @@ impl Default for Prefs {
             look: Default::default(),
             shot: Default::default(),
             lines: Default::default(),
+            assistant: Default::default(),
             seen: String::new(),
         }
     }
@@ -497,6 +502,7 @@ struct App {
     /// Switch between the two layouts after this frame.
     flip: bool,
     symbols: symbols::Panel,
+    assistant: assistant::Panel,
     cover: cover::Panel,
     /// Mode and scale of the size limits that Windows currently enforces.
     limits: Option<(bool, bool, f32)>,
@@ -608,6 +614,7 @@ impl App {
             shot: Default::default(),
             flip: false,
             symbols: Default::default(),
+            assistant: Default::default(),
             cover: Default::default(),
             limits: None,
             drag: Default::default(),
@@ -839,6 +846,7 @@ impl eframe::App for App {
             }
             capture::typing(false);
             self.narration.idle();
+            self.assistant.idle();
             self.persist();
             return;
         }
@@ -877,6 +885,7 @@ impl eframe::App for App {
         }
         capture::typing(ctx.wants_keyboard_input() && ctx.input(|i| i.focused));
         self.narration.idle();
+        self.assistant.idle();
         self.persist();
         self.first = false;
     }
