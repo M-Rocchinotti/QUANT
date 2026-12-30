@@ -855,7 +855,7 @@ impl FramePreview {
         if self.at != Some(at) {
             self.at = Some(at);
             self.updated = Some(Instant::now());
-            self.texture = None;
+            // The last picture stays until the new one is there.
         }
         if let Some(changed) = self.updated
             && self.pending.is_none()
