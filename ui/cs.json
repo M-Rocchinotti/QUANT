@@ -1484,5 +1484,14 @@
     "tags": "střih stříhat zkrátit oříznout klip část rozlišení 1080p 720p export cut cutter trim video mp4 mkv",
     "group": "video",
     "category": "media"
+  },
+  {
+    "id": "isolate",
+    "title": "Isolate",
+    "sub": "Program podruhé s jiným účtem",
+    "type": "isolate",
+    "tags": "profil ucet druhy vice uctu account second multi instance sandbox profile login discord spravce administrator launcher spustit",
+    "group": "utils",
+    "category": "other"
   }
 ]

@@ -1,6 +1,6 @@
 # QUANT 1.26.0
 
-QUANT je sada 104 nástrojů pro Windows x64. Spusť **QUANT.exe** vedle složky **tools**.
+QUANT je sada 105 nástrojů pro Windows x64. Spusť **QUANT.exe** vedle složky **tools**.
 
 ## Stažení
 
@@ -88,6 +88,14 @@ Po dokončení průvodce zvol **Zkontrolovat znovu**. Po zmizení aplikace ze se
 4. Filtry přípon, názvů, minimální velikosti a stáří platí současně. Čárky oddělují alternativy. Výjimky můžeš definovat pomocí pravidla **Nechat shody na místě** před ostatními pravidly. Podle data poslední úpravy nebo přípony lze vytvářet vnořené složky.
 5. Zobraz náhled. Hry se poznávají podle názvu a údajů spouštěče v zástupci. Rozdělení vždy zkontroluj. U jednotlivého souboru můžeš změnit cíl nebo zrušit zaškrtnutí. **Zkontrolovat** shrne všechny vybrané soubory i mimo aktuální filtr. Přesuny začnou až po potvrzení. Existující soubor se nepřepíše. U zástupců se přesouvá samotný zástupce.
 6. Karta **Vrátit** obnovuje poslední dávku. Obsazené původní názvy nebo pozměněné soubory přeskočí. Po vyřešení konfliktu můžeš vrácení zopakovat. Historie zůstává na tomto PC. Při přesunu v synchronizované složce může změny synchronizovat i poskytovatel úložiště.
+
+## Isolate (program s druhým účtem)
+
+1. Klikni na **Nový** a pojmenuj profil, například prace. Vyber program a klikni na **Spustit**. Při prvním spuštění se v něm přihlas druhým účtem. První účet může zůstat otevřený.
+2. Profil má vlastní složku AppData, tedy přihlášení, nastavení a mezipaměť. Dokumenty, plocha a stažené soubory zůstávají společné. Isolate není ochrana před škodlivým programem.
+3. **Zástupce na plochu** spustí program ve zvoleném profilu dvojklikem. **Spustit jako správce** si vyžádá potvrzení Windows.
+4. **Smazat** odstraní přihlášení a nastavení profilu, tvoje soubory zůstanou. Nejdřív zavři programy, které v něm běží.
+5. U aplikací s poznámkou „bez profilu“ řídí spuštění samotný Windows. Programy, které ukládají přihlášení do registru nebo Správce přihlašovacích údajů, mají účet společný. Profily jsou v `%USERPROFILE%\.isolate\profiles`.
 
 ## Sdílení odkazem
 

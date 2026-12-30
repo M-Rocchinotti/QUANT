@@ -1484,5 +1484,14 @@
     "tags": "cut cutter trim shorten split clip part resolution 1080p 720p export střih stříhat zkrátit video mp4 mkv",
     "group": "video",
     "category": "media"
+  },
+  {
+    "id": "isolate",
+    "title": "Isolate",
+    "sub": "Open a program with a second account",
+    "type": "isolate",
+    "tags": "profil ucet druhy vice uctu account second multi instance sandbox profile login discord spravce administrator launcher spustit",
+    "group": "utils",
+    "category": "other"
   }
 ]

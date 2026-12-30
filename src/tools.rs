@@ -1520,6 +1520,10 @@ impl App {
             self.storage.ui(ui, en, ty, self.a.hwnd != 0);
             return;
         }
+        if ty == "isolate" {
+            self.isolate.ui(ui, en);
+            return;
+        }
         if ty == "sorter" {
             self.sorter_ui(ui);
             return;

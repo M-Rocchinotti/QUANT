@@ -56,6 +56,7 @@ pub(super) fn mock() -> App {
         suite: Default::default(),
         phone: Default::default(),
         vision: Default::default(),
+        isolate: Default::default(),
         storage: Default::default(),
         indicators: Default::default(),
         voice: Default::default(),
@@ -316,6 +317,7 @@ fn preview() {
             ("updated", 0),
             ("link", 0),
             ("sorter", 0),
+            ("isolate", 0),
             ("rules", 0),
             ("editrule", 0),
             ("review", 0),
@@ -401,6 +403,7 @@ fn preview() {
                     | "pairing"
                     | "link"
                     | "sorter"
+                    | "isolate"
                     | "rules"
                     | "editrule"
                     | "review"
@@ -467,6 +470,7 @@ fn preview() {
                 "paper" => 100,
                 "symbols" => 101,
                 "cover" => 102,
+                "isolate" => 103,
                 "wifimic" => 73,
                 "wificam" => 74,
                 "touchpad" => 75,
@@ -503,6 +507,7 @@ fn preview() {
             a.connect.demo = name == "pairing";
             a.vision.demo(&ctx, name);
             a.storage.demo(name);
+            if name == "isolate" { a.isolate.demo(); }
             a.sorter.demo(name, a.p.en);
             a.tool = Default::default();
             a.display.tab = match name {
