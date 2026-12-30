@@ -88,11 +88,14 @@ function reason(status,code) {
   if(status===429||code==='subscription_sharing_usage_limit_exceeded')return 'limit';
   return 'HTTP '+status;
 }
+// The answer for QUANT. Its JSON reader refuses half an emoji, which a cut leaves behind.
+const print=data=>JSON.stringify(data,(_,v)=>typeof v==='string'?v.toWellFormed():v);
 module.exports=ask;
+module.exports.print=print;
 module.exports.account=account;
 if(!module.parent) {
   const input=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
-  (input.kind?account:ask)(input).then(data=>process.stdout.write(JSON.stringify(data))).catch(e=>{
+  (input.kind?account:ask)(input).then(data=>process.stdout.write(print(data))).catch(e=>{
     process.stdout.write(JSON.stringify({error:/^(HTTP \d+|busy|address|empty|timeout|plan|signin|credit|limit)$/.test(e.message)?e.message:'network'}));
   });
 }

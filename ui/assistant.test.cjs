@@ -59,3 +59,9 @@ test('Account errors say what to do and never contain the key',async()=>{
     await assert.rejects(account(input,async()=>raw({error:{code}},status)),{message:want});
   await assert.rejects(account(input,async()=>{throw Error('secret');}),{message:'network'});
 });
+test('A cut through an emoji leaves an answer that QUANT can read',async()=>{
+  const out=await ask(input,async()=>reply({content:'a'.repeat(7999)+'\u{1f600} end',tool_calls:[{function:{name:'open_app',arguments:'{"name":"\\ud83d"}'}}]}));
+  const text=ask.print(out);
+  assert.doesNotMatch(text,/\\ud[89a-f]/);
+  assert.equal(JSON.parse(text).text,'a'.repeat(7999)+'\ufffd');
+});

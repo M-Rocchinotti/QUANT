@@ -111,8 +111,12 @@ fn schema(name: &str, about: &str, fields: V, required: &[&str]) -> V {
 fn tools(items: &[V], known: &Choices) -> V {
     let ids: Vec<_> = items.iter().filter_map(|i| i["id"].as_str()).collect();
     let names = |list: &[(String, String)]| list.iter().map(|(_, name)| name.clone()).collect::<Vec<_>>();
+    // Services refuse a list that is empty or names something twice.
+    let mut outputs = names(&known.outputs);
+    outputs.sort();
+    outputs.dedup();
+    let to = if outputs.is_empty() { json!({"type":"string"}) } else { json!({"type":"string","enum":outputs}) };
     let from = json!({"type":"string","description":format!("App or microphone. Playing or connected now: {}", names(&known.sources).join(", "))});
-    let to = json!({"type":"string","enum":names(&known.outputs)});
     json!([
         schema("open_tool", "Open a tool inside QUANT", json!({"id":{"type":"string","enum":ids}}), &["id"]),
         schema(
@@ -244,6 +248,15 @@ fn launch(path: &Path) -> bool {
         }
         started
     }
+}
+/// Whether the address that the user typed is on this PC.
+fn on_this_pc(url: &str) -> bool {
+    let rest = url.trim().split_once("://").map_or("", |(_, rest)| rest);
+    let host = rest.split(['/', '\\', '?', '#']).next().unwrap_or_default();
+    let host = host.rsplit('@').next().unwrap_or_default().to_ascii_lowercase();
+    ["localhost", "127.0.0.1", "[::1]"].iter().any(|own| {
+        host.strip_prefix(own).is_some_and(|port| port.is_empty() || port.starts_with(':'))
+    })
 }
 fn send(payload: V) -> Reply {
     let work = || -> Result<Reply> {
@@ -647,7 +660,17 @@ impl App {
         if settings.service == "local" {
             layout::field(ui, t("Adresa", "Address"), &mut settings.url);
             layout::field(ui, "Model", &mut settings.model);
-            controls::hint(ui, t("Nic neopustí počítač.", "Nothing leaves the PC."));
+            controls::hint(
+                ui,
+                if on_this_pc(&settings.url) {
+                    t("Nic neopustí počítač.", "Nothing leaves the PC.")
+                } else {
+                    t(
+                        "Zprávy, názvy aplikací se zvukem a názvy zvukových zařízení jdou na tuto adresu.",
+                        "Messages, names of apps with sound and names of sound devices go to this address.",
+                    )
+                },
+            );
         } else if let Some(service) = accounts::find(&settings.service) {
             let model = settings.models.entry(service.id.into()).or_default();
             if panel.form.ui(ui, service, model, en) && service.id == "chatgpt" {
@@ -736,6 +759,22 @@ fn only_known_actions_pass() {
     ] {
         assert_eq!(run(name, args.clone()), None, "{name} {args}");
     }
+}
+#[test]
+fn only_an_own_address_stays_on_this_pc() {
+    for url in ["http://localhost:11434/v1", " https://LOCALHOST/v1", "http://127.0.0.1", "http://[::1]:80/"] {
+        assert!(on_this_pc(url), "{url}");
+    }
+    for url in ["https://api.example.com/v1", "https://localhost.example.com", "https://localhost@example.com", "https://example.com\\@localhost", "https://example.com/localhost", "localhost", ""] {
+        assert!(!on_this_pc(url), "{url}");
+    }
+}
+#[test]
+fn the_list_of_outputs_is_never_empty_or_double() {
+    let to = |known: &Choices| tools(&[], known)[1]["function"]["parameters"]["properties"]["to"].clone();
+    assert_eq!(to(&Choices::default()), json!({"type":"string"}));
+    let two = ["a", "b"].map(|id| (id.to_owned(), "Monitor".to_owned())).to_vec();
+    assert_eq!(to(&Choices { outputs: two, ..Default::default() })["enum"], json!(["Monitor"]));
 }
 #[test]
 fn a_failed_question_can_be_sent_again() {
