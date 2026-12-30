@@ -267,6 +267,15 @@ pub fn paint(window: HWND, w: i32, h: i32, pixels: &[u8], at: Option<POINT>) {
         DeleteDC(dc);
     }
 }
+/// Keeps a window out of recordings and screenshots, then makes it transparent for
+/// `paint`. Windows refuses the first step once a window is layered.
+pub fn hide_and_layer(window: HWND) -> bool {
+    unsafe {
+        let hidden = SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE) != 0;
+        SetWindowLongPtrW(window, GWL_EXSTYLE, GetWindowLongPtrW(window, GWL_EXSTYLE) | WS_EX_LAYERED as isize);
+        hidden
+    }
+}
 /// Recording, clips and screenshots act at once. Other tools open.
 pub fn act(app: &AppHandle, id: &str) {
     let action = match id {

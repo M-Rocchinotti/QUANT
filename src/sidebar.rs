@@ -77,6 +77,10 @@ pub fn configure(app: &AppHandle, en: bool) {
     shared.en = en;
     wake(app, &mut shared, false);
 }
+/// Whether the app speaks English. The shortcuts have no window to ask.
+pub fn english() -> bool {
+    SHARED.lock().unwrap().en
+}
 /// The shortcut. It also works while the handle is switched off.
 pub fn toggle(app: &AppHandle) {
     wake(app, &mut SHARED.lock().unwrap(), true);
@@ -175,16 +179,14 @@ impl Bar {
             };
             RegisterClassW(&class);
             let window = CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_NOACTIVATE,
+                WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE,
                 class.lpszClassName, null(), WS_POPUP, 0, 0, 0, 0,
                 null_mut(), null_mut(), class.hInstance, null(),
             );
             if window.is_null() {
                 return None;
             }
-            if !cfg!(test) {
-                SetWindowDisplayAffinity(window, WDA_EXCLUDEFROMCAPTURE);
-            }
+            desktop::hide_and_layer(window);
             let mut bar = Box::new(Self {
                 window, app: app.clone(), en, settings, scale: 1.,
                 open: false, hover: None, from: None, moved: false, shape: (1, 1),
