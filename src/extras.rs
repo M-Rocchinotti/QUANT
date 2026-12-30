@@ -117,7 +117,9 @@ pub fn filters(job: &Job, cmd: &mut Command) -> Result<()> {
                 &[
                     ("mix", "aformat=channel_layouts=mono"),
                     ("left", "pan=mono|c0=c0"),
-                    ("right", "pan=mono|c0=c1"),
+                    // A mono file has no second channel. A doubled copy gives it
+                    // one at full level and leaves other layouts' second channel.
+                    ("right", "asplit[a][b];[a][b]amerge=inputs=2,pan=mono|c0=c1"),
                 ],
             )?
             .into(),
@@ -277,4 +279,30 @@ pub fn picture(job: &Job, path: &Path) -> Result<()> {
         _ => return Err("Neplatná volba.".into()),
     };
     pictures::save(out, path, "png")
+}
+
+#[test]
+fn right_channel_of_any_layout() {
+    use std::{process::Command, sync::atomic::AtomicBool};
+    let dir = tempfile::tempdir().unwrap();
+    let ffmpeg = |args: &[&str]| {
+        let out = crate::engine::hidden(Command::new(crate::engine::tool("ffmpeg.exe")))
+            .args(["-hide_banner", "-nostdin", "-y"]).args(args).current_dir(dir.path()).output().unwrap();
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    };
+    // The source level of each right side: a mono tone, and stereo and 5.1
+    // with a quieter right channel.
+    for (name, source, expected) in [
+        ("mono", "aevalsrc=0.5*sin(2*PI*440*t):d=1", -6.0),
+        ("stereo", "aevalsrc=0.5*sin(2*PI*440*t)|0.25*sin(2*PI*440*t):d=1", -12.0),
+        ("six", "aevalsrc=0.5*sin(2*PI*440*t)|0.25*sin(2*PI*440*t)|0.5*sin(2*PI*440*t)|0|0|0:c=5.1:d=1", -12.0),
+    ] {
+        let file = dir.path().join(format!("{name}.wav"));
+        ffmpeg(&["-f", "lavfi", "-i", source, &format!("{name}.wav")]);
+        let job = crate::engine::Job { kind: "mono".into(), source: file.to_string_lossy().into(), option: "right".into() };
+        let out = crate::engine::process(job, &dir.path().join(name), &AtomicBool::new(false)).unwrap();
+        let log = ffmpeg(&["-i", out.to_str().unwrap(), "-af", "volumedetect", "-f", "null", "-"]);
+        let level: f64 = log.split("max_volume:").nth(1).and_then(|v| v.split_whitespace().next()?.parse().ok()).unwrap();
+        assert!((level - expected).abs() < 1.0, "{name} {level}");
+    }
 }
