@@ -65,6 +65,8 @@ struct Cut {
     parts: Vec<[f64; 2]>,
     height: u32,
     sound: bool,
+    /// The steady rate for a video with a changing frame rate.
+    rate: Option<String>,
 }
 /// What ffprobe prints about a file, one value set per line.
 fn probe_lines(file: &Path, what: &[&str]) -> Vec<String> {
@@ -98,6 +100,21 @@ fn picture_and_sound_length(file: &Path) -> Option<f64> {
     }
     // Packets past the cut can be in the file without being shown.
     end.map(|end| (end - start).min(whole))
+}
+/// The frame rate to save a variable rate video with, at most 60. None when the
+/// rate is steady. Screen recordings keep a still picture as one long frame, and
+/// cutting inside it needs that picture again.
+fn changing_rate(src: &Path) -> Option<String> {
+    let lines = probe_lines(src, &["-select_streams", "V:0", "-show_entries", "stream=r_frame_rate,avg_frame_rate"]);
+    let line = lines.first()?;
+    let mut field = line.split(',').skip(1);
+    let value = |text: &str| {
+        let (n, d) = text.split_once('/')?;
+        Some(n.parse::<f64>().ok()? / d.parse::<f64>().ok()?).filter(|v| v.is_finite() && *v > 0.)
+    };
+    let (top, average) = (field.next()?, field.next()?);
+    let (rate, mean) = (value(top)?, value(average)?);
+    ((rate - mean).abs() > rate * 0.01).then(|| if rate > 60. { "60".into() } else { top.into() })
 }
 /// Saves parts of a video as one clip. The option is
 /// format:quality:start-end,start-end:height, with times in seconds and height 0
@@ -174,7 +191,8 @@ pub fn cut(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> Result<Pat
     if !VIDEO.contains(&ext) {
         return Err("Neplatný formát.".into());
     }
-    render(job, ext, preset, Some(Cut { parts, height, sound }), dir, stem, cancel)
+    let rate = changing_rate(src);
+    render(job, ext, preset, Some(Cut { parts, height, sound, rate }), dir, stem, cancel)
 }
 
 pub fn convert(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> Result<PathBuf> {
@@ -183,20 +201,32 @@ pub fn convert(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> Result
 }
 
 /// Filter that plays the inputs one after another as [v] and, with sound, [a].
-fn join(count: usize, sound: bool) -> String {
+fn join(parts: &[[f64; 2]], sound: bool, rate: Option<&str>) -> String {
     let mut chains = String::new();
     let mut order = String::new();
-    for i in 0..count {
-        // A part can start inside a held frame, see the note on `filter` below.
-        chains += &format!("[{i}:V:0]setpts='if(eq(N,0),0,PTS)',setsar=1[v{i}];");
+    for (i, [start, end]) in parts.iter().enumerate() {
+        // With a changing rate the input starts before the part. Take the picture
+        // shown at the start, repeat the last one to the end and cut both there.
+        let (picture, audio) = match rate {
+            Some(rate) => {
+                let length = end - start;
+                (
+                    format!("fps={rate}:start_time=0,tpad=stop_mode=clone:stop_duration={length:.3},trim=end={length:.3}"),
+                    format!("atrim=start=0:end={length:.3},"),
+                )
+            }
+            // A part can start inside a held frame, see the note on `filter` below.
+            None => ("setpts='if(eq(N,0),0,PTS)'".into(), String::new()),
+        };
+        chains += &format!("[{i}:V:0]{picture},setsar=1[v{i}];");
         order += &format!("[v{i}]");
         if sound {
-            chains += &format!("[{i}:a:0]aresample=48000,aformat=channel_layouts=stereo[a{i}];");
+            chains += &format!("[{i}:a:0]{audio}aresample=48000,aformat=channel_layouts=stereo[a{i}];");
             order += &format!("[a{i}]");
         }
     }
     let tail = if sound { "a=1[v][a]" } else { "a=0[v]" };
-    format!("{chains}{order}concat=n={count}:v=1:{tail}")
+    format!("{chains}{order}concat=n={}:v=1:{tail}", parts.len())
 }
 fn render(
     job: &Job,
@@ -250,14 +280,21 @@ fn render(
     if cut.is_some() {
         c.args(["-abort_on", "empty_output"]);
     }
+    let rate = cut.as_ref().and_then(|cut| cut.rate.as_deref());
     for i in 0..parts.len().max(1) {
         if let Some([start, end]) = parts.get(i) {
-            c.args(["-ss", &format!("{start:.3}"), "-to", &format!("{end:.3}")]);
+            // FFmpeg's own end would count from the earlier first frame.
+            if rate.is_some() {
+                c.args(["-noaccurate_seek", "-ss", &format!("{start:.3}")]);
+            } else {
+                c.args(["-ss", &format!("{start:.3}"), "-to", &format!("{end:.3}")]);
+            }
         }
         c.args(crate::engine::media_input_options(src)).arg("-i").arg(src);
     }
     // Several parts are joined first, then they go the way of a single video.
-    let joined = (parts.len() > 1).then(|| join(parts.len(), cut.as_ref().is_some_and(|cut| cut.sound && ext != "gif")));
+    let sound = cut.as_ref().is_some_and(|cut| cut.sound && ext != "gif");
+    let joined = (parts.len() > 1 || rate.is_some()).then(|| join(parts, sound, rate));
     c.args(crate::engine::OMIT_SOURCE_TAGS).args(["-threads", "4"]);
     let rate = ["96k", "192k", "256k"][q];
     if SUBS.contains(&ext) {
@@ -800,6 +837,21 @@ mod tests {
         let mut times: Vec<f64> = pictures.iter().filter_map(|l| l.split(',').nth(1)?.parse().ok()).collect();
         times.sort_by(f64::total_cmp);
         assert!(times.len() > 40 && times.windows(2).all(|t| t[1] - t[0] < 0.2), "{times:?}");
+        // A still screen is one long frame. A cut inside it keeps the picture
+        // and has the chosen length.
+        let still = dir.join("still.mp4");
+        let made = hidden(Command::new(tool("ffmpeg.exe")))
+            .args(["-v", "error", "-f", "lavfi", "-i", "color=lime:s=320x180:r=30:d=12", "-f", "lavfi", "-i", "sine=duration=12"])
+            .args(["-vf", "select='lt(n,30)+gte(n,300)'", "-fps_mode", "vfr", "-c:v", "libx264", "-c:a", "aac"])
+            .arg(&still).output().unwrap();
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        for (option, seconds) in [("mp4:normal:3.00-5.00:0", 2.), ("mp4:normal:0.00-0.50,3.00-5.00:0", 2.5), ("webm:normal:0.50-1.50:0", 1.), ("gif:normal:3.00-5.00:0", 2.)] {
+            let out = tempfile::tempdir_in(dir).unwrap().keep();
+            let job = Job { kind: "cut".into(), source: still.to_string_lossy().into(), option: option.into() };
+            let file = crate::engine::process(job, &out, &AtomicBool::new(false)).unwrap_or_else(|e| panic!("{option}: {e}"));
+            let length = probe(&file)["format"]["duration"].as_str().unwrap().parse::<f64>().unwrap();
+            assert!((length - seconds).abs() < 0.15, "{option} {length}");
+        }
         // Past the end there is nothing to save.
         assert!(run("mp4:normal:8-9:0").is_err());
         assert!(run("copy:normal:8-9:0").is_err());
