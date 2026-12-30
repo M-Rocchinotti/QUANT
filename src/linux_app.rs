@@ -252,7 +252,8 @@ fn catalog(en: bool) -> Vec<Tool> {
     serde_json::from_str::<Vec<Tool>>(raw)
         .unwrap()
         .into_iter()
-        .filter(|t| !t.disabled)
+        // Isolate has no Linux page.
+        .filter(|t| !t.disabled && t.kind != "isolate")
         .map(|mut t| {
             // Windows only limits downloads.
             if t.id == "limiter" {

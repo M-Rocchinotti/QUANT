@@ -26,6 +26,7 @@ mod share;
 mod shot;
 mod sorter;
 mod sound;
+mod isolate;
 mod storage;
 mod suite;
 mod tabs;
@@ -474,6 +475,7 @@ struct App {
     phone: phone::Panel,
     suite: suite::Panel,
     vision: vision::Panel,
+    isolate: isolate::Panel,
     storage: storage::Panel,
     indicators: Arc<Mutex<overlay::Badge>>,
     voice: voice::Panel,
@@ -585,6 +587,7 @@ impl App {
             phone: Default::default(),
             suite: Default::default(),
             vision: Default::default(),
+            isolate: Default::default(),
             storage: Default::default(),
             indicators: Default::default(),
             voice: Default::default(),
@@ -946,6 +949,9 @@ fn main() -> eframe::Result {
     }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(firewall::ARGUMENT)) {
         std::process::exit(firewall::allow());
+    }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(isolate::ARGUMENT)) {
+        std::process::exit(isolate::command());
     }
     if std::env::args_os().any(|a| a == "--check-package") {
         std::process::exit(if check_bundle() { 0 } else { 2 });

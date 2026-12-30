@@ -1471,5 +1471,14 @@
     "tags": "privacy screenshot screen share recording block black antiscreenshare obrazovka sdílení záznam černá krytí",
     "group": "utils",
     "category": "other"
+  },
+  {
+    "id": "isolate",
+    "title": "Isolate",
+    "sub": "Open a program with a second account",
+    "type": "isolate",
+    "tags": "profil ucet druhy vice uctu account second multi instance sandbox profile login discord spravce administrator launcher spustit",
+    "group": "utils",
+    "category": "other"
   }
 ]
