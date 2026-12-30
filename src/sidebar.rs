@@ -135,6 +135,10 @@ fn render(shapes: String, (w, h): (i32, i32), scale: f32) -> Option<Vec<u8>> {
 fn mouse_down() -> bool {
     [VK_LBUTTON, VK_RBUTTON].iter().any(|k| unsafe { GetAsyncKeyState(i32::from(*k)) } < 0)
 }
+/// Whether a button went down since the last look. Also notes when it is up again.
+fn new_click(held: &mut bool, down: bool) -> bool {
+    !std::mem::replace(held, down) && down
+}
 struct Bar {
     window: HWND,
     app: AppHandle,
@@ -368,8 +372,7 @@ unsafe extern "system" fn bar_proc(h: HWND, msg: u32, w: usize, l: isize) -> isi
                 if bar.from.is_some() {
                     return 0;
                 }
-                let down = mouse_down();
-                let click = down && !std::mem::replace(&mut bar.held, down);
+                let click = new_click(&mut bar.held, mouse_down());
                 // Windows may refuse the focus to a background app. Escape still works.
                 let escape = GetForegroundWindow() != h && GetAsyncKeyState(i32::from(VK_ESCAPE)) < 0;
                 if bar.open && (!inside && click || escape) {
@@ -524,6 +527,13 @@ fn the_nearer_edge_is_used() {
     assert_eq!(at(Some([2900, 90])), (1000, false, 90));
     // The display with the handle is gone.
     assert_eq!(at(Some([9000, 90])), (0, false, 90));
+}
+#[test]
+fn every_press_is_a_new_click() {
+    let mut held = true;
+    // The press that opened the list, its release, then two more clicks.
+    let seen = [true, false, true, true, false, true].map(|down| new_click(&mut held, down));
+    assert_eq!(seen, [false, false, true, false, false, true]);
 }
 #[test]
 fn many_tools_use_more_columns() {
