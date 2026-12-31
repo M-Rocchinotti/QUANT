@@ -1,11 +1,12 @@
 //! The side bar: a small handle on the edge of the screen. A click or a shortcut
-//! opens a list of chosen tools above all windows, also while QUANT is in the tray.
+//! opens a small grid of chosen tools above all windows, also while QUANT is in the tray.
 use super::*;
-use desktop::{TILE, main_display, paint, scale_at, tile, wide};
+use desktop::{drawing, main_display, paint, scale_at, wide, write_on};
 use layout::tr;
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::{
     Foundation::HWND,
+    Graphics::Gdi::DT_SINGLELINE,
     System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
     UI::{
         Input::KeyboardAndMouse::{GetAsyncKeyState, ReleaseCapture, SetCapture, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON},
@@ -17,9 +18,15 @@ const TOGGLE: u32 = WM_APP + 1;
 const SETTINGS: &str = "sidebar";
 /// The last tile. It opens QUANT to pick more tools.
 const MORE: &str = "tools";
-/// Handle size, and the space around and between tiles, at 100 % scale.
-const HANDLE: (i32, i32) = (18, 76);
+/// Handle size at 100 % scale.
+const HANDLE: (i32, i32) = (14, 84);
+/// Side of a square, the space between them and around them, and the line with the name.
+const SQUARE: i32 = 52;
 const GAP: i32 = 6;
+const PAD: i32 = 12;
+const NAME: i32 = 30;
+/// Squares next to each other. A very long list gets more.
+const COLUMNS: usize = 3;
 
 /// The bar keeps its own file, as the main window does nothing while it is hidden.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -32,7 +39,10 @@ struct Settings {
 }
 impl Default for Settings {
     fn default() -> Self {
-        let tools = ["screenshot", "capture", "clipping", "watch", "mixer"];
+        let tools = [
+            "screenshot", "capture", "clipping", "ocr", "translate", "finder", "mixer", "microphone", "watch",
+            "clicker", "clipboard",
+        ];
         Self { on: false, tools: tools.map(str::to_owned).to_vec(), at: None }
     }
 }
@@ -115,11 +125,13 @@ fn edge(at: Option<[i32; 2]>, screens: &[RECT]) -> (RECT, bool, i32) {
     let r = on.copied().unwrap_or(main);
     (r, x < (r.left + r.right) / 2, y)
 }
-/// Rows that fit on the display and the columns needed for all tiles.
+/// Columns and rows for all squares, so that they fit on the display.
 fn grid(count: usize, height: i32, scale: f32) -> (usize, usize) {
-    let step = ((TILE.1 + GAP) as f32 * scale) as i32;
-    let rows = ((height * 9 / 10) / step.max(1)).max(1) as usize;
-    (count.div_ceil(rows), rows.min(count))
+    let step = ((SQUARE + GAP) as f32 * scale) as i32;
+    let space = height * 9 / 10 - ((PAD + NAME) as f32 * scale) as i32;
+    let most = (space / step.max(1)).max(1) as usize;
+    let columns = count.div_ceil(most).max(COLUMNS.min(count));
+    (columns, count.div_ceil(columns))
 }
 
 /// Draws SVG shapes as premultiplied BGRA pixels.
@@ -218,12 +230,15 @@ impl Bar {
     }
     fn handle(&self, left: bool) -> Option<(i32, i32, Vec<u8>)> {
         let (w, h) = (self.px(HANDLE.0), self.px(HANDLE.1));
-        let (from, tip) = if left { (7., 11.) } else { (11., 7.) };
+        // A slim pill on the edge. It grows a little under the mouse.
+        let wide = if self.hover.is_some() { 14. } else { 9. };
+        let opacity = if self.hover.is_some() { 0.98 } else { 0.8 };
         // The outer half of the pill lies outside the window.
-        let start = if left { -9.5 } else { 0.5 };
-        let opacity = if self.hover.is_some() { 0.97 } else { 0.7 };
+        let start = if left { -12.5 } else { 14.5 - wide };
+        let line = if left { wide / 2. - 1.5 } else { 14. - wide / 2. - 1.5 };
         let shape = format!(
-            r##"<rect x="{start}" y=".5" width="27" height="75" rx="9" fill="#151518" fill-opacity="{opacity}" stroke="#fff" stroke-opacity=".2"/><path d="M{from} 32 {tip} 38 {from} 44" fill="none" stroke="#62ebac" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>"##
+            r##"<rect x="{start}" y=".5" width="{}" height="83" rx="8" fill="#151518" fill-opacity="{opacity}" stroke="#fff" stroke-opacity=".18"/><rect x="{line}" y="26" width="3" height="32" rx="1.5" fill="#62ebac"/>"##,
+            wide + 12.,
         );
         Some((w, h, render(shape, (w, h), self.scale)?))
     }
@@ -236,42 +251,56 @@ impl Bar {
             }
         };
         if let Some(i) = self.hover {
-            self.add_tile(&mut out, w, i, &catalog(self.en), 1.);
+            self.add_square(&mut out, w, i, true);
         }
+        let name = self.name(self.hover);
+        let side = self.px(PAD);
+        let area = RECT { left: side, top: h - self.px(NAME), right: w - side, bottom: h };
+        write_on(&mut out, (w, h), area, &name, 12. * self.scale, DT_SINGLELINE)?;
         Some((w, h, out))
+    }
+    /// The line below the squares. The first nine tools also have a number key.
+    fn name(&self, i: Option<usize>) -> String {
+        let Some((i, id)) = i.and_then(|i| Some((i, self.ids().nth(i)?))) else { return "QUANT".into() };
+        let items = catalog(self.en);
+        let title = match items.iter().find(|v| v["id"] == id).and_then(|v| v["title"].as_str()) {
+            Some(title) => title,
+            None => tr(self.en, "Všechny nástroje", "All tools"),
+        };
+        if i < 9 { format!("{}  ·  {title}", i + 1) } else { title.into() }
     }
     fn plain_list(&mut self, height: i32) -> Option<(i32, i32, Vec<u8>)> {
         let count = self.ids().count();
         self.shape = grid(count, height, self.scale);
         let (columns, rows) = self.shape;
-        let (gap, tw, th) = (self.px(GAP), self.px(TILE.0), self.px(TILE.1));
-        let (w, h) = (gap + columns as i32 * (tw + gap), gap + rows as i32 * (th + gap));
+        let (pad, gap, square) = (self.px(PAD), self.px(GAP), self.px(SQUARE));
+        let w = 2 * pad + columns as i32 * (square + gap) - gap;
+        let h = pad + rows as i32 * (square + gap) - gap + self.px(NAME);
         // One backdrop, so the gaps catch the mouse as well.
         let mut out = render(
-            r##"<rect x=".5" y=".5" width="{w}" height="{h}" rx="24" fill="#0b0b0e" fill-opacity=".93" stroke="#fff" stroke-opacity=".14"/>"##
+            r##"<rect x=".5" y=".5" width="{w}" height="{h}" rx="18" fill="#0b0b0e" fill-opacity=".97" stroke="#fff" stroke-opacity=".12"/>"##
                 .replace("{w}", &(w as f32 / self.scale - 1.).to_string())
                 .replace("{h}", &(h as f32 / self.scale - 1.).to_string()),
             (w, h),
             self.scale,
         )?;
-        let items = catalog(self.en);
-        (0..count).for_each(|i| self.add_tile(&mut out, w, i, &items, 0.35));
+        (0..count).for_each(|i| self.add_square(&mut out, w, i, false));
         Some((w, h, out))
     }
-    /// Draws one tile over the picture of the list, which is `w` pixels wide.
-    fn add_tile(&self, out: &mut [u8], w: i32, i: usize, items: &[V], opacity: f32) {
-        let Some(id) = self.ids().nth(i) else { return };
-        let title = match items.iter().find(|v| v["id"] == id).and_then(|v| v["title"].as_str()) {
-            _ if id == MORE => tr(self.en, "Další…", "More…"),
-            Some(title) => title,
-            None => return,
-        };
-        // The first nine also have a number key.
-        let title = if i < 9 { format!("{} · {title}", i + 1) } else { title.into() };
-        let Some((tw, th, pixels)) = tile(id, &title, self.scale, opacity) else { return };
-        let (gap, rows) = (self.px(GAP), self.shape.1);
-        let (x, y) = (gap + (i / rows) as i32 * (tw + gap), gap + (i % rows) as i32 * (th + gap));
-        for (row, line) in pixels.chunks_exact(tw as usize * 4).enumerate() {
+    /// Draws one square over the picture of the list, which is `w` pixels wide.
+    fn add_square(&self, out: &mut [u8], w: i32, i: usize, lit: bool) {
+        let Some(shapes) = self.ids().nth(i).and_then(drawing) else { return };
+        // The same white mark as in the menu of the window.
+        let (fill, ink, accent) = if lit { ("#ecebf1", "#0b0b0e", "#0b0b0e") } else { ("#17171b", "#dcdce3", "#62ebac") };
+        let side = self.px(SQUARE);
+        let picture = format!(
+            r##"<rect x=".5" y=".5" width="{0}" height="{0}" rx="11" fill="{fill}" stroke="#fff" stroke-opacity=".08"/><g transform="translate(14 14)" color="{accent}" fill="none" stroke="{ink}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{shapes}</g>"##,
+            SQUARE - 1,
+        );
+        let Some(pixels) = render(picture, (side, side), self.scale) else { return };
+        let (pad, step) = (self.px(PAD), side + self.px(GAP));
+        let (x, y) = (pad + (i % self.shape.0) as i32 * step, pad + (i / self.shape.0) as i32 * step);
+        for (row, line) in pixels.chunks_exact(side as usize * 4).enumerate() {
             let start = (((y + row as i32) * w + x) * 4) as usize;
             for (under, over) in out[start..start + line.len()].chunks_exact_mut(4).zip(line.chunks_exact(4)) {
                 for (u, o) in under.iter_mut().zip(over) {
@@ -282,12 +311,12 @@ impl Bar {
     }
     /// The tile under a point inside the list.
     fn hit(&self, x: i32, y: i32) -> Option<usize> {
-        let (gap, tw, th) = (self.px(GAP), self.px(TILE.0), self.px(TILE.1));
-        let along = |n: i32, size: i32, most: usize| {
-            let i = usize::try_from((n - gap).div_euclid(size + gap)).ok()?;
-            (i < most && (n - gap).rem_euclid(size + gap) < size).then_some(i)
+        let (pad, gap, size) = (self.px(PAD), self.px(GAP), self.px(SQUARE));
+        let along = |n: i32, most: usize| {
+            let i = usize::try_from((n - pad).div_euclid(size + gap)).ok()?;
+            (i < most && (n - pad).rem_euclid(size + gap) < size).then_some(i)
         };
-        let i = along(x, tw, self.shape.0)? * self.shape.1 + along(y, th, self.shape.1)?;
+        let i = along(x, self.shape.0)? + along(y, self.shape.1)? * self.shape.0;
         (i <= self.settings.tools.len()).then_some(i)
     }
     fn show(&mut self, open: bool) {
@@ -535,9 +564,41 @@ fn every_press_is_a_new_click() {
 }
 #[test]
 fn many_tools_use_more_columns() {
-    assert_eq!(grid(6, 1080, 1.), (1, 6));
-    assert_eq!(grid(12, 1080, 1.), (2, 9));
-    assert_eq!(grid(3, 80, 2.), (3, 1));
+    assert_eq!(grid(1, 1080, 1.), (1, 1));
+    assert_eq!(grid(12, 1080, 1.), (3, 4));
+    assert_eq!(grid(100, 1080, 1.), (7, 15));
+    assert_eq!(grid(5, 80, 2.), (5, 1));
+}
+/// Every square is drawn and found again at its place. `QUANT_TILES` saves the picture.
+#[test]
+fn squares_are_where_the_mouse_finds_them() {
+    let app = headless::mock().a;
+    let mut bar = Bar::create(&app, Settings::default(), true).unwrap();
+    for scale in [1., 1.5] {
+        (bar.scale, bar.plain, bar.hover) = (scale, None, None);
+        let (w, h, plain) = bar.list(1080).unwrap();
+        let count = bar.ids().count();
+        assert_eq!((count, bar.shape), (12, (3, 4)));
+        for i in 0..count {
+            let at = |n: usize| bar.px(PAD) + n as i32 * (bar.px(SQUARE) + bar.px(GAP)) + 10;
+            let (x, y) = (at(i % 3), at(i / 3));
+            assert_eq!(bar.hit(x, y), Some(i));
+            bar.hover = Some(i);
+            let lit = bar.list(1080).unwrap().2;
+            let pixel = ((y * w + x) * 4) as usize;
+            assert!(plain[pixel] < 60 && lit[pixel] > 200, "{i}");
+        }
+        assert_eq!(bar.hit(1, 1), None);
+        assert_eq!(bar.hit(w / 2, h - 3), None);
+        if let Some(folder) = std::env::var_os("QUANT_TILES") {
+            bar.hover = Some(4);
+            let (w, h, mut pixels) = bar.list(1080).unwrap();
+            pixels.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+            image::RgbaImage::from_raw(w as u32, h as u32, pixels).unwrap().save(Path::new(&folder).join(format!("bar-{scale}.png"))).unwrap();
+        }
+    }
+    unsafe { SetWindowLongPtrW(bar.window, GWLP_USERDATA, 0) };
+    unsafe { DestroyWindow(bar.window) };
 }
 /// Opens the real bar with the shortcut path and picks with a click and a key:
 /// `cargo test -- --ignored side_bar_on_screen`.
@@ -565,7 +626,7 @@ fn side_bar_on_screen() {
     wait(900);
     bar.show(true);
     wait(1100);
-    let (x, y) = (bar.px(GAP + 40), bar.px(GAP * 2 + TILE.1 + 40));
+    let (x, y) = (bar.px(PAD + SQUARE + GAP + 20), bar.px(PAD + 20));
     let place = ((y << 16) | x) as isize;
     let send = |bar: &Bar, msg, w| unsafe { SendMessageW(bar.window, msg, w, place) };
     // The second half of a double click on the handle picks nothing.

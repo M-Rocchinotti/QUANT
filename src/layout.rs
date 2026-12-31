@@ -513,13 +513,13 @@ impl App {
         let active = state.recording || state.replay || state.saving > 0;
         // Reserve a separate activity row above Settings, even at minimum window height.
         let bottom = r.bottom() - if small { 6. } else { 10. };
-        let rows = if state.recording { 8. } else { 7. };
+        let rows = if state.recording { 9. } else { 8. };
         let badge_height = if small { 25. } else { 31. };
         let reserve = if active { badge_height + 10. } else { 0. };
         let pitch = if small {
             30.0_f32
         } else {
-            45.0_f32.min((r.height() - hh - 12.) / 8.)
+            45.0_f32.min((r.height() - hh - 12.) / 9.)
         };
         let h = pitch.min((bottom - r.top() - hh - reserve) / rows);
         let brand = Rect::from_min_size(r.min, vec2(r.width(), hh));
@@ -534,19 +534,6 @@ impl App {
             small,
             r.width() < 150.,
         );
-        // Quick questions from anywhere, next to the name.
-        let side = if small { 20. } else { 30. };
-        let spot = Rect::from_center_size(pos2(r.right() - if small { 3. } else { ox } - side * 0.5, mid), Vec2::splat(side));
-        let ask = ui
-            .interact(spot, ui.id().with("assistant"), Sense::click())
-            .on_hover_cursor(CursorIcon::PointingHand);
-        fade(ui, spot, Color32::TRANSPARENT, &ask, if small { 6 } else { 9 });
-        let tint = if self.page == "assistant" { green() } else { MUTED };
-        self.icon(ui.painter(), "assistant", spot.center(), if small { 15. } else { 18. }, tint);
-        controls::tooltip(&ask, tr(en, "Asistent", "Assistant"));
-        if ask.clicked() {
-            self.go("assistant");
-        }
         let recording = state.recording;
         let mut pill = None;
         let mut labels = vec![];
@@ -608,6 +595,7 @@ impl App {
             ("capture", "Záznam", "Record"),
             ("library", "Knihovna", "Library"),
             ("folder", "Výsledky", "Output"),
+            ("assistant", "Asistent", "Assistant"),
             ("settings", "Nastavení", "Settings"),
             ("report", "Nahlásit", "Report"),
             ("language", "Čeština", "English"),
@@ -618,10 +606,10 @@ impl App {
             if id == "capture" && !recording {
                 continue;
             }
-            let y = if i < 5 {
+            let y = if i < 6 {
                 brand.bottom() + h * (if !recording && i > 2 { i - 1 } else { i }) as f32
             } else {
-                bottom - h * (8 - i) as f32
+                bottom - h * (9 - i) as f32
             };
             let rect = Rect::from_min_size(
                 pos2(ox, y),
@@ -640,8 +628,8 @@ impl App {
                 // It slides within a group. Between the two groups it would cross
                 // half of the window and the activity badge, so it fades in.
                 let key = (small, recording, r.height() as i32);
-                let y = controls::glide(ui.ctx(), ui.id().with(("pill", key, i < 5)), rect.top());
-                let shown = controls::enter(ui.ctx(), ui.id().with("pill-group"), (i < 5) as u64);
+                let y = controls::glide(ui.ctx(), ui.id().with(("pill", key, i < 6)), rect.top());
+                let shown = controls::enter(ui.ctx(), ui.id().with("pill-group"), (i < 6) as u64);
                 // At rest it has exactly the place of its row.
                 let y = if y == rect.top() { y } else { controls::snap(ui.ctx(), y) };
                 pill = Some((Rect::from_min_size(pos2(rect.left(), y), rect.size()), shown));

@@ -1609,7 +1609,7 @@ pub struct Sources {
     pub monitors: Vec<String>,
 }
 /// Windows of other apps, the front one first.
-fn open_windows() -> Vec<(usize, String)> {
+pub(super) fn open_windows() -> Vec<(usize, String)> {
     let mut windows: Vec<(usize, String)> = Vec::new();
     unsafe extern "system" fn collect(hwnd: *mut std::ffi::c_void, ptr: isize) -> i32 {
         unsafe {

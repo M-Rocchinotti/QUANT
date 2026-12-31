@@ -104,7 +104,7 @@ pub unsafe fn received(l: LPARAM) -> bool {
     true
 }
 
-fn drawing(id: &str) -> Option<String> {
+pub fn drawing(id: &str) -> Option<String> {
     static ICONS: std::sync::OnceLock<HashMap<String, String>> = std::sync::OnceLock::new();
     ICONS
         .get_or_init(|| serde_json::from_str(include_str!("../ui/icons.json")).unwrap())
@@ -196,6 +196,13 @@ pub fn tile(id: &str, title: &str, scale: f32, opacity: f32) -> Option<(i32, i32
     let (w, h) = ((TILE.0 as f32 * scale) as i32, (TILE.1 as f32 * scale) as i32);
     let map = picture(id, (w as u32, h as u32), scale, (33., 12., 30.), opacity)?;
     let mut out: Vec<u8> = map.data().chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
+    let side = (5. * scale) as i32;
+    let area = RECT { left: side, top: (48. * scale) as i32, right: w - side, bottom: h - side };
+    write_on(&mut out, (w, h), area, title, 11. * scale, DT_WORDBREAK)?;
+    Some((w, h, out))
+}
+/// Writes white text in the middle of an area of a premultiplied BGRA picture.
+pub fn write_on(out: &mut [u8], (w, h): (i32, i32), mut area: RECT, text: &str, size: f32, flags: u32) -> Option<()> {
     unsafe {
         // GDI has no transparency. White text on black gives the coverage instead.
         let dc = CreateCompatibleDC(null_mut());
@@ -207,17 +214,15 @@ pub fn tile(id: &str, title: &str, scale: f32, opacity: f32) -> Option<(i32, i32
         }
         let old = SelectObject(dc, bitmap);
         let font = CreateFontW(
-            -(11. * scale) as i32, 0, 0, 0, FW_SEMIBOLD as _, 0, 0, 0,
+            -size as i32, 0, 0, 0, FW_SEMIBOLD as _, 0, 0, 0,
             DEFAULT_CHARSET as _, 0, 0, ANTIALIASED_QUALITY as _, 0, windows_sys::w!("Segoe UI"),
         );
         let plain = SelectObject(dc, font);
         SetBkMode(dc, TRANSPARENT as _);
         SetTextColor(dc, 0xffffff);
-        let side = (5. * scale) as i32;
-        let top = (48. * scale) as i32;
-        let mut area = RECT { left: side, top, right: w - side, bottom: h - side };
-        let mut text = wide(title);
-        let flags = DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_END_ELLIPSIS;
+        let top = area.top;
+        let mut text = wide(text);
+        let flags = flags | DT_CENTER | DT_NOPREFIX | DT_END_ELLIPSIS;
         let mut needed = area;
         let height = DrawTextW(dc, text.as_mut_ptr(), -1, &mut needed, flags | DT_CALCRECT);
         area.top += ((area.bottom - top - height) / 2).max(0);
@@ -236,7 +241,7 @@ pub fn tile(id: &str, title: &str, scale: f32, opacity: f32) -> Option<(i32, i32
         DeleteObject(bitmap);
         DeleteDC(dc);
     }
-    Some((w, h, out))
+    Some(())
 }
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()

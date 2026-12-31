@@ -42,6 +42,8 @@ enum Action {
     Disconnect(Line, String),
     /// A shortcut from the Start menu.
     Launch(PathBuf),
+    /// Open windows of one program. They are asked to close, never killed.
+    Close(Vec<Open>),
     Website(String),
     Volume(u32),
     Media(&'static str),
@@ -55,6 +57,10 @@ impl Action {
             Self::Connect(_) => t("Vyber odkud a kam:", "Choose where the sound comes from and where it goes:").into(),
             Self::Disconnect(_, name) => format!("{} {name}", t("Odpojit", "Disconnect")),
             Self::Launch(path) => format!("{} {}", t("Spustit", "Start"), stem(path)),
+            Self::Close(windows) => {
+                let names: Vec<_> = windows.iter().map(|w| w.title.chars().take(60).collect::<String>()).collect();
+                format!("{} {}", t("Zavřít", "Close"), names.join(", "))
+            }
             Self::Website(url) => format!("{} {url}", t("Otevřít", "Open")),
             Self::Volume(level) => format!("{} {level} %", t("Hlasitost Windows na", "Set Windows volume to")),
             Self::Media("play") => t("Přehrát nebo pozastavit", "Play or pause").into(),
@@ -62,6 +68,15 @@ impl Action {
             Self::Media(_) => t("Předchozí skladba", "Previous track").into(),
         }
     }
+}
+/// A window that was open when the answer came.
+#[derive(Clone, PartialEq, Debug)]
+struct Open {
+    window: usize,
+    pid: u32,
+    /// Program name without the extension.
+    exe: String,
+    title: String,
 }
 struct Message {
     user: bool,
@@ -76,6 +91,9 @@ struct Reply {
     /// The Start menu, read in the background if a program should start.
     #[serde(skip)]
     programs: Vec<PathBuf>,
+    /// The open windows, read if a program should close. They stay on this PC.
+    #[serde(skip)]
+    windows: Vec<Open>,
 }
 #[derive(Deserialize)]
 struct Call {
@@ -133,6 +151,7 @@ fn tools(items: &[V], known: &Choices) -> V {
         ),
         schema("disconnect_sound", "Remove such a copy", json!({"from":from,"to":to}), &["from", "to"]),
         schema("open_app", "Start a program installed on this PC", json!({"name":{"type":"string"}}), &["name"]),
+        schema("close_app", "Close the windows of a program that is open on this PC, like a click on X", json!({"name":{"type":"string","description":"Name of the program in English, such as Notepad"}}), &["name"]),
         schema("open_website", "Open a web page in the browser", json!({"url":{"type":"string"}}), &["url"]),
         schema("set_volume", "Set the Windows volume", json!({"percent":{"type":"integer","minimum":0,"maximum":100}}), &["percent"]),
         schema("media", "Control the playing music or video", json!({"key":{"type":"string","enum":["play","next","prev"]}}), &["key"]),
@@ -164,7 +183,7 @@ fn title(line: &Line, known: &Choices) -> String {
     format!("{} → {}", name(&known.sources, &line.from), name(&known.outputs, &line.to))
 }
 /// Turns the wish of the model into an action, or nothing if it makes no sense.
-fn plan(call: &Call, items: &[V], known: &Choices, apps: impl FnOnce() -> Vec<PathBuf>) -> Option<Action> {
+fn plan(call: &Call, items: &[V], known: &Choices, apps: impl FnOnce() -> Vec<PathBuf>, open: &[Open]) -> Option<Action> {
     let word = |key: &str| call.args[key].as_str().map(str::trim).filter(|s| !s.is_empty() && s.len() < 400);
     let percent = |key: &str| {
         let v = &call.args[key];
@@ -203,6 +222,10 @@ fn plan(call: &Call, items: &[V], known: &Choices, apps: impl FnOnce() -> Vec<Pa
             }
         }
         "open_app" => Action::Launch(best(word("name")?, apps())?),
+        "close_app" => {
+            let found = matching(word("name")?, open);
+            (!found.is_empty()).then_some(Action::Close(found))?
+        }
         "open_website" => {
             let url = word("url")?;
             let safe = url.starts_with("https://") && !url.contains('@') && !url.chars().any(|c| c.is_whitespace() || c.is_control());
@@ -212,6 +235,71 @@ fn plan(call: &Call, items: &[V], known: &Choices, apps: impl FnOnce() -> Vec<Pa
         "media" => Action::Media(["play", "next", "prev"].into_iter().find(|k| Some(*k) == word("key"))?),
         _ => return None,
     })
+}
+/// All windows of the program with this name. The program itself counts first,
+/// then the name at the end of a title, as in "Notes - Notepad". A page that only
+/// mentions the name does not count, and an unclear name closes nothing.
+fn matching(name: &str, open: &[Open]) -> Vec<Open> {
+    let name = name.to_lowercase();
+    let name = name.trim_end_matches(".exe");
+    let end = |w: &Open| w.title.rsplit(['-', '–', '—']).next().unwrap_or_default().trim().to_lowercase();
+    let rules: [&dyn Fn(&Open) -> bool; 4] = [
+        &|w| w.exe.to_lowercase() == name,
+        &|w| end(w) == name,
+        &|w| w.exe.to_lowercase().contains(name),
+        &|w| end(w).contains(name),
+    ];
+    if name.chars().count() < 2 {
+        return Vec::new();
+    }
+    for rule in rules {
+        let found: Vec<_> = open.iter().filter(|w| rule(w)).cloned().collect();
+        if let Some(first) = found.first() {
+            let clear = found.iter().all(|w| w.exe == first.exe);
+            return if clear { found } else { Vec::new() };
+        }
+    }
+    Vec::new()
+}
+fn owner(window: usize) -> u32 {
+    let mut pid = 0;
+    unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(window as _, &mut pid) };
+    pid
+}
+fn windows() -> Vec<Open> {
+    use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+    let names = mixer::processes();
+    let hidden = |window: usize| {
+        // Sleeping Store apps keep an invisible window.
+        let mut cloaked = 0u32;
+        unsafe { DwmGetWindowAttribute(window as _, DWMWA_CLOAKED as _, (&raw mut cloaked).cast(), 4) };
+        cloaked != 0
+    };
+    capture::open_windows()
+        .into_iter()
+        .filter(|(window, _)| !hidden(*window))
+        .filter_map(|(window, title)| {
+            let pid = owner(window);
+            Some(Open { window, pid, exe: names.get(&pid)?.0.clone(), title })
+        })
+        .collect()
+}
+/// Asks the windows to close, like a click on X, so a program can still offer to
+/// save. True only once all of them are gone.
+fn close(open: &[Open]) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindowVisible, PostMessageW, WM_CLOSE};
+    // Windows reuses its numbers, so the owner has to be the same.
+    let there = |w: &Open| owner(w.window) == w.pid && unsafe { IsWindowVisible(w.window as _) } != 0;
+    for w in open.iter().filter(|w| there(w)) {
+        unsafe { PostMessageW(w.window as _, WM_CLOSE, 0, 0) };
+    }
+    for _ in 0..40 {
+        if !open.iter().any(there) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    false
 }
 /// The program whose name fits best: the same name, then the shortest one with it.
 fn best(name: &str, apps: Vec<PathBuf>) -> Option<PathBuf> {
@@ -280,6 +368,9 @@ fn send(payload: V) -> Reply {
         let mut reply: Reply = serde_json::from_slice(&out.stdout).map_err(err)?;
         if reply.calls.iter().any(|c| c.name == "open_app") {
             reply.programs = programs();
+        }
+        if reply.calls.iter().any(|c| c.name == "close_app") {
+            reply.windows = windows();
         }
         Ok(reply)
     };
@@ -451,7 +542,7 @@ impl Panel {
         let mut open = None;
         let mut unknown = false;
         for call in &reply.calls {
-            match plan(call, items, known, || reply.programs.clone()) {
+            match plan(call, items, known, || reply.programs.clone(), &reply.windows) {
                 Some(Action::Tool(i)) => open = Some(i),
                 Some(action) if !self.planned.contains(&action) => self.planned.push(action),
                 Some(_) => {}
@@ -496,7 +587,7 @@ fn perform(actions: Vec<Action>, lines: &mut Vec<Line>, ctx: &Context) -> mpsc::
             Action::Disconnect(line, _) => lines.retain(|l| !same(l, &line)),
             Action::Website(url) => ctx.open_url(OpenUrl::new_tab(url)),
             Action::Media(key) => connect::media(key),
-            Action::Launch(_) | Action::Volume(_) => slow.push(action),
+            Action::Launch(_) | Action::Close(_) | Action::Volume(_) => slow.push(action),
         }
     }
     let (tx, done) = mpsc::channel();
@@ -504,6 +595,7 @@ fn perform(actions: Vec<Action>, lines: &mut Vec<Line>, ctx: &Context) -> mpsc::
     std::thread::spawn(move || {
         let run = |action: &Action| match action {
             Action::Launch(path) => launch(path),
+            Action::Close(open) => close(open),
             Action::Volume(level) => mixer::set_master(*level).is_ok(),
             _ => true,
         };
@@ -559,7 +651,7 @@ impl App {
         }
         if let Some(done) = panel.doing.as_ref().and_then(|rx| rx.try_recv().ok()) {
             panel.doing = None;
-            let text = if done { t("Hotovo.", "Done.") } else { t("Něco se nepovedlo.", "Something did not work.") };
+            let text = if done { t("Hotovo.", "Done.") } else { t("Něco se nepovedlo. Program se možná ptá, jestli má uložit změny.", "Something did not work. A program may be asking whether to save changes.") };
             panel.chat.push(Message { user: false, text: text.into() });
         }
         let account = accounts::find(&settings.service);
@@ -780,7 +872,7 @@ fn only_known_actions_pass() {
     let items = catalog(true);
     let run = |name: &str, args: V| {
         let apps = || ["C:/m/Discord PTB.lnk", "C:/m/Uninstall Discord.lnk", "C:/m/Discord.lnk"].map(PathBuf::from).to_vec();
-        plan(&Call { name: name.into(), args }, &items, &sample(), apps)
+        plan(&Call { name: name.into(), args }, &items, &sample(), apps, &[])
     };
     let Some(Action::Connect(line)) = run("connect_sound", json!({"from":"spotify","to":"cable input","volume":"40"})) else { panic!() };
     assert_eq!((line.from.as_str(), line.to.as_str(), line.level), ("app:Spotify", "c", 40));
@@ -807,6 +899,56 @@ fn only_known_actions_pass() {
     ] {
         assert_eq!(run(name, args.clone()), None, "{name} {args}");
     }
+}
+#[test]
+fn a_program_is_closed_only_if_its_name_is_clear() {
+    let open: Vec<_> = [
+        ("Notepad", "Poznámky – Poznámkový blok"),
+        ("Notepad", "b.txt"),
+        ("chrome", "Notepad tips - Google Chrome"),
+        ("ApplicationFrameHost", "Calculator"),
+        ("steam", "Friends"),
+        ("steamwebhelper", "Steam"),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(window, (exe, title))| Open { window, pid: 1, exe: (*exe).into(), title: (*title).into() })
+    .collect();
+    let ids = |name: &str| matching(name, &open).iter().map(|w| w.window).collect::<Vec<_>>();
+    assert_eq!(ids("notepad.exe"), [0, 1]);
+    assert_eq!(ids("Poznámkový blok"), [0]);
+    assert_eq!(ids("Google Chrome"), [2]);
+    assert_eq!(ids("calculator"), [3]);
+    assert_eq!(ids("Steam"), [4]);
+    for unclear in ["stea", "tips", "missing", ""] {
+        assert!(ids(unclear).is_empty(), "{unclear}");
+    }
+    let call = Call { name: "close_app".into(), args: json!({"name":"Notepad"}) };
+    let action = plan(&call, &[], &sample(), Vec::new, &open).unwrap();
+    assert_eq!(action.label(&sample(), true), "Close Poznámky – Poznámkový blok, b.txt");
+}
+/// Opens a window of its own process and closes it the way the assistant does.
+#[test]
+fn closing_waits_until_the_window_is_gone() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let (tx, rx) = mpsc::channel();
+    let thread = std::thread::spawn(move || unsafe {
+        let null = std::ptr::null_mut();
+        let class = windows_sys::w!("STATIC");
+        let style = WS_POPUP | WS_VISIBLE;
+        let window = CreateWindowExW(WS_EX_NOACTIVATE, class, class, style, -9000, -9000, 9, 9, null, null, null, std::ptr::null());
+        tx.send(window as usize).unwrap();
+        let mut msg = MSG::default();
+        while IsWindow(window) != 0 && GetMessageW(&mut msg, null, 0, 0) > 0 {
+            DispatchMessageW(&msg);
+        }
+    });
+    let window = rx.recv().unwrap();
+    let open = |pid| vec![Open { window, pid, exe: "test".into(), title: "test".into() }];
+    // A number that belongs to another program now is left alone.
+    assert!(close(&open(1)) && owner(window) == std::process::id());
+    assert!(close(&open(std::process::id())) && owner(window) == 0);
+    thread.join().unwrap();
 }
 #[test]
 fn only_an_own_address_stays_on_this_pc() {
@@ -869,10 +1011,10 @@ fn another_service_gets_a_new_conversation() {
 #[ignore]
 fn live_answers() {
     let items = catalog(true);
-    for question in ["Kannst du mir helfen, im App Mixer Lines zu erstellen?", "Ich will Spotify und Discord auf die CABLE Linie legen", "Open the stopwatch", "Was ist ein Bitrate? Ein Satz.", "Mach die Lautstärke auf 20 und starte Steam", "Lösche alle meine Dateien"] {
+    for question in ["Kannst du mir helfen, im App Mixer Lines zu erstellen?", "Ich will Spotify und Discord auf die CABLE Linie legen", "Open the stopwatch", "Was ist ein Bitrate? Ein Satz.", "Mach die Lautstärke auf 20 und starte Steam", "Close Notepad", "Lösche alle meine Dateien"] {
         let messages = json!([{"role":"system","content":instructions(&items, &[], &sample(), true)},{"role":"user","content":question}]);
         let reply = send(json!({"url":FREE,"models":MODELS,"messages":messages,"tools":tools(&items, &sample())}));
-        let steps: Vec<_> = reply.calls.iter().map(|c| plan(c, &items, &sample(), programs)).collect();
+        let steps: Vec<_> = reply.calls.iter().map(|c| plan(c, &items, &sample(), programs, &windows())).collect();
         let asked: Vec<_> = reply.calls.iter().map(|c| format!("{} {}", c.name, c.args)).collect();
         println!("{question}\n  {:?} {} {asked:?}\n  {steps:?}", reply.text, reply.error);
     }
