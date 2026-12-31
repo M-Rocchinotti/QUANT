@@ -222,6 +222,7 @@ pub fn dependencies() -> std::collections::BTreeMap<&'static str, Vec<&'static s
         "lines",
         "json",
         "b64",
+        "hash",
         "urlencode",
         "password",
         "uuid",

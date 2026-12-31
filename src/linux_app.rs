@@ -530,6 +530,7 @@ fn transform(id: &str, s: &str, m: &str, n: f64, en: bool) -> Option<String> {
                 STANDARD.encode(s.as_bytes())
             }
         }
+        "hash" => workshop::hash(s, m),
         "urlencode" => {
             if m == "Decode" {
                 percent_encoding::percent_decode_str(s)
@@ -2221,6 +2222,7 @@ impl LinuxApp {
             "lines" => "Unique Trim Sort",
             "units" => "MB B KB GB TB",
             "b64" | "urlencode" => "Encode Decode",
+            "hash" => "SHA-256 SHA-512 SHA-1 MD5",
             "password" => "ABC123! ABC123",
             _ => "",
         };
@@ -3749,7 +3751,7 @@ mod tests {
         let en = catalog(true);
         let cs = catalog(false);
         assert_eq!(en.len(), cs.len());
-        assert_eq!(cs.len(), 103);
+        assert_eq!(cs.len(), 104);
         let icons: HashMap<String, String> =
             serde_json::from_str(include_str!("../ui/icons.json")).unwrap();
         for t in &en {
@@ -3989,7 +3991,7 @@ mod tests {
         let en = catalog(true);
         let missing: Vec<_> = en.iter().filter(|t| !supported(t)).map(|t| &t.id).collect();
         assert!(missing.is_empty(), "{missing:?}");
-        assert_eq!(en.len(), 103);
+        assert_eq!(en.len(), 104);
     }
 
     #[test]

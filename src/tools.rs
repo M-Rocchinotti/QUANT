@@ -163,6 +163,7 @@ fn transform(id: &str, s: &str, m: &str, n: f64, en: bool) -> Option<String> {
                 STANDARD.encode(s.as_bytes())
             }
         }
+        "hash" => quant::workshop::hash(s, m),
         "urlencode" => {
             if m == "Decode" {
                 percent_encoding::percent_decode_str(s)
@@ -332,6 +333,7 @@ fn quick(ui: &mut Ui, id: &str, f: &mut Form, en: bool) {
         "lines" => "Unique Trim Sort",
         "units" => "MB B KB GB TB",
         "b64" | "urlencode" => "Encode Decode",
+        "hash" => "SHA-256 SHA-512 SHA-1 MD5",
         "password" => "ABC123! ABC123",
         _ => "",
     };

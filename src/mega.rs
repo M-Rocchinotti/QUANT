@@ -750,6 +750,7 @@ mod tests {
     }
     /// Cuts a video with a red, a green and a blue second and checks what is left.
     #[test]
+    #[cfg_attr(not(windows), ignore = "Only Windows has the cutter, and older FFmpeg reads a GIF differently")]
     fn cut_keeps_the_chosen_part() {
         let d = tempfile::tempdir().unwrap();
         let dir = d.path();

@@ -53,6 +53,7 @@
   "case": "uppercase lowercase capital caps grossbuchstaben kleinbuchstaben gross klein",
   "lines": "remove duplicates sort list text cleanup duplikate zeilen sortieren leerzeilen",
   "json": "beautify validate viewer formatieren code",
+  "hash": "checksum digest sha md5 prufsumme",
   "b64": "encode decode encoder decoder kodieren dekodieren",
   "urlencode": "percent encode decode escape link kodieren",
   "password": "generator secure random passwort kennwort erstellen sicher",

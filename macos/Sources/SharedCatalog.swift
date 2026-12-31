@@ -79,11 +79,13 @@ struct MacTool: Identifiable, Decodable, Hashable {
 
 /// A single read per process, also used without SwiftUI in export fixtures.
 struct ToolCatalog {
+    /// Tools without a Mac page yet. The Mac app trims videos in Library.
+    static let windowsOnly: Set<String> = ["cut", "isolate", "hash"]
     let tools: [MacTool]
     let byID: [String: MacTool]
 
     init(data: Data) throws {
-        tools = try JSONDecoder().decode([MacTool].self, from: data).filter { $0.disabled != true && $0.type != "cut" } // The Mac app trims in Library.
+        tools = try JSONDecoder().decode([MacTool].self, from: data).filter { $0.disabled != true && !Self.windowsOnly.contains($0.id) }
         guard !tools.isEmpty else { throw QError("The QUANT tool catalog is empty.") }
         var entries = [String: MacTool]()
         for tool in tools {

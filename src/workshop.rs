@@ -251,6 +251,25 @@ pub struct Scan {
     pub checked: usize,
 }
 /// Changes only the whitespace of valid JSON, so key order and long numbers stay as written.
+/// Checksum of a text in lowercase hex. The shared text tool on every platform.
+pub fn hash(s: &str, kind: &str) -> String {
+    fn hex(sum: impl AsRef<[u8]>) -> String {
+        sum.as_ref().iter().map(|b| format!("{b:02x}")).collect()
+    }
+    match kind {
+        "MD5" => hex(md5::Md5::digest(s)),
+        "SHA-1" => hex(sha1::Sha1::digest(s)),
+        "SHA-512" => hex(sha2::Sha512::digest(s)),
+        _ => hex(Sha256::digest(s)),
+    }
+}
+#[test]
+fn hashes_match_the_published_examples() {
+    assert_eq!(hash("abc", "MD5"), "900150983cd24fb0d6963f7d28e17f72");
+    assert_eq!(hash("abc", "SHA-1"), "a9993e364706816aba3e25717850c26c9cd0d89d");
+    assert_eq!(hash("abc", "SHA-256"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    assert!(hash("abc", "SHA-512").starts_with("ddaf35a193617abacc417349ae204131"));
+}
 pub fn format_json(s: &str, pretty: bool) -> String {
     let mut out = String::with_capacity(s.len());
     let mut depth = 0usize;

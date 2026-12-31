@@ -95,7 +95,7 @@ fn screens() {
     for en in [false, true] {
         a.p.en = en;
         a.items = catalog(en);
-        assert_eq!(a.items.len(), 104);
+        assert_eq!(a.items.len(), 106);
         for id in ["island", "portal", "deck", "pulse", "pocket"] {
             assert!(!a.items.iter().any(|t| t["id"] == id));
         }
@@ -470,7 +470,7 @@ fn preview() {
                 "paper" => 100,
                 "symbols" => 101,
                 "cover" => 102,
-                "isolate" => 103,
+                "isolate" => 104,
                 "wifimic" => 73,
                 "wificam" => 74,
                 "touchpad" => 75,

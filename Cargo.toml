@@ -48,6 +48,8 @@ rfd = { version = "0.18", default-features = false, features = ["common-controls
 nnnoiseless={version="0.5",default-features=false}
 rustfft="6.4"
 sha2="0.10"
+sha1="0.10"
+md-5="0.10"
 serde = { version = "1", features = ["derive"] }
 # Keep the catalog order of tool options, such as 0.5× before 2×.
 serde_json = { version = "1", features = ["preserve_order"] }

@@ -690,7 +690,7 @@ import AppKit
         protectedNavigation(catalog.tools[0])
         await progressPreference(catalog.tools[0])
         let raw = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: "ui/en.json"))) as! [[String: Any]]
-        let active = raw.filter { ($0["disabled"] as? Bool) != true }.compactMap { $0["id"] as? String }
+        let active = raw.filter { ($0["disabled"] as? Bool) != true }.compactMap { $0["id"] as? String }.filter { !ToolCatalog.windowsOnly.contains($0) }
         precondition(Set(catalog.tools.map(\.id)) == Set(active))
         precondition(catalog.tools.count == active.count)
         // File/image operations must have a renderer registration and route.

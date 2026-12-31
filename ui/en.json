@@ -1493,5 +1493,14 @@
     "tags": "profil ucet druhy vice uctu account second multi instance sandbox profile login discord spravce administrator launcher spustit",
     "group": "utils",
     "category": "other"
+  },
+  {
+    "id": "hash",
+    "title": "Hash generator",
+    "sub": "SHA-256, SHA-512, SHA-1, MD5",
+    "tags": "hash generator hashe otisk textu kontrolní součet checksum sha sha256 sha512 sha1 md5",
+    "type": "quick",
+    "group": "text",
+    "category": "other"
   }
 ]
