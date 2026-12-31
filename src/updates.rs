@@ -16,9 +16,12 @@ pub struct Panel {
     pub updated: bool,
 }
 /// What changed in this version, shown once after the update.
-const NEWS: [(&str, &str); 2] = [
-    ("Klipy a nahrávání pokračují, i když hra přepne do celé obrazovky nebo z ní.", "Clips and recordings keep going when a game enters or leaves fullscreen."),
-    ("QUANT je nově i pro Mac jako alfa. Najdeš ho na GitHubu.", "QUANT is now on the Mac too, as an alpha. Get it on GitHub."),
+const NEWS: [(&str, &str); 5] = [
+    ("Asistent odpoví na otázky a po potvrzení otevře nástroj, spustí nebo zavře program.", "The assistant answers questions and, once you confirm, opens tools and starts or closes programs."),
+    ("Postranní lišta a ikony na ploše mají tvoje nástroje vždy po ruce. Lištu zapneš v Nastavení.", "A side bar and desktop icons keep your tools at hand. Turn the side bar on in Settings."),
+    ("Živý překladač umí překládat celou obrazovku přímo na místě.", "Live Translator can translate the whole screen in place."),
+    ("Nové nástroje na střih videa a hash. Text z obrazovky zkopíruješ zkratkou.", "New video cutter and hash tools. Copy text from the screen with a shortcut."),
+    ("Zkratky fungují i s numerickou klávesnicí.", "Shortcuts work with the number pad too."),
 ];
 fn version(s: &str) -> Option<[u32; 3]> {
     let v = s.strip_prefix('v').unwrap_or(s);
