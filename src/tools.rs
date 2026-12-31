@@ -1526,6 +1526,10 @@ impl App {
             self.isolate.ui(ui, en);
             return;
         }
+        if ty == "vpn" {
+            self.vpn.ui(ui, en);
+            return;
+        }
         if ty == "sorter" {
             self.sorter_ui(ui);
             return;

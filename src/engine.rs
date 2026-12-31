@@ -299,6 +299,7 @@ pub fn dependencies() -> std::collections::BTreeMap<&'static str, Vec<&'static s
         "ocr",
         "sorter",
         "isolate",
+        "vpn",
         "island",
         "pocket",
         "pulse",

@@ -1,6 +1,6 @@
 # QUANT 1.27.0
 
-QUANT je sada 106 nástrojů pro Windows x64. Spusť **QUANT.exe** vedle složky **tools**.
+QUANT je sada 107 nástrojů pro Windows x64. Spusť **QUANT.exe** vedle složky **tools**.
 
 ## Stažení
 
@@ -96,6 +96,15 @@ Po dokončení průvodce zvol **Zkontrolovat znovu**. Po zmizení aplikace ze se
 3. **Zástupce na plochu** spustí program ve zvoleném profilu dvojklikem. **Spustit jako správce** si vyžádá potvrzení Windows.
 4. **Smazat** odstraní přihlášení a nastavení profilu, tvoje soubory zůstanou. Nejdřív zavři programy, které v něm běží.
 5. U aplikací s poznámkou „bez profilu“ řídí spuštění samotný Windows. Programy, které ukládají přihlášení do registru nebo Správce přihlašovacích údajů, mají účet společný. Profily jsou v `%USERPROFILE%\.isolate\profiles`.
+
+## VPN a proxy
+
+1. Karta **Země** používá servery zdarma od [VPN Gate](https://www.vpngate.net/en/), výzkumného projektu Univerzity Cukuba. Vyber zemi a klikni na **Připojit**. Nahoře uvidíš, jakou zemi a adresu vidí weby.
+2. Servery provozují dobrovolníci a ukládají záznamy o připojení. Hodí se pro obsah z jiné země, ne pro anonymitu, banku nebo důležitá hesla.
+3. VPN Gate přenáší jen IPv4. **Blokovat IPv6** zabrání tomu, aby weby viděly tvoji skutečnou adresu. Windows se může zeptat na práva správce. Blokování skončí s VPN.
+4. Karta **Moje VPN** přidá vlastní server SSTP nebo L2TP/IPsec. Heslo se ukládá zašifrované. VPN z nastavení Windows, například IKEv2, se ukážou samy.
+5. Karta **Proxy** nastaví HTTP nebo SOCKS4 proxy ve Windows. Nejdřív se vyzkouší. Po vypnutí se vrátí původní nastavení.
+6. Zapnutá je vždy jen jedna možnost. Ukončení QUANTu ji vypne.
 
 ## Sdílení odkazem
 

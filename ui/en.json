@@ -1502,5 +1502,14 @@
     "type": "quick",
     "group": "text",
     "category": "other"
+  },
+  {
+    "id": "vpn",
+    "title": "VPN & proxy",
+    "sub": "Another country, your own VPN or a proxy",
+    "type": "vpn",
+    "tags": "vpn proxy ip country země zeme adresa address socks http sstp l2tp server geoblock region unblock",
+    "group": "utils",
+    "category": "other"
   }
 ]

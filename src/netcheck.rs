@@ -60,7 +60,7 @@ pub struct Test {
     needle: f32,
 }
 
-fn curl(args: &[&str]) -> Result<Command> {
+pub fn curl(args: &[&str]) -> Result<Command> {
     let mut command = engine::hidden(Command::new(crate::split::system_curl_tar()?.0));
     command
         .args(["-q", "-sS", "--proto", "=https", "--connect-timeout", "4"])

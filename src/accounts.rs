@@ -60,7 +60,7 @@ type Store = HashMap<String, Account>;
 static BOOK: Mutex<Option<Book>> = Mutex::new(None);
 
 /// Encrypts or decrypts for the Windows user who is signed in.
-fn protect(data: &[u8], seal: bool) -> Option<Vec<u8>> {
+pub(super) fn protect(data: &[u8], seal: bool) -> Option<Vec<u8>> {
     use windows_sys::Win32::{Foundation::LocalFree, Security::Cryptography::*};
     let input = CRYPT_INTEGER_BLOB { cbData: data.len().try_into().ok()?, pbData: data.as_ptr().cast_mut() };
     let mut out = CRYPT_INTEGER_BLOB::default();
