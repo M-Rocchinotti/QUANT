@@ -575,11 +575,26 @@ impl Rec {
 /// Most memory one recording may hold while the disk is behind. This is about
 /// 13 s at the highest bitrate and minutes at the usual ones.
 const BACKLOG: usize = 256 * 1024 * 1024;
+/// Free space at which a recording ends. Without room for the index at the end
+/// the whole file could not be played.
+const RESERVE: u64 = 256 * 1024 * 1024;
+fn free_space(folder: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let path: Vec<u16> = folder.as_os_str().encode_wide().chain([0]).collect();
+    let mut free = 0;
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(path.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut())
+    };
+    (ok != 0).then_some(free)
+}
 /// Bytes captured but not written yet: in the channel and in Media Foundation.
 #[derive(Default)]
 struct Backlog {
     channel: AtomicUsize,
     sink: AtomicUsize,
+    /// The recording ended because the disk is almost full.
+    full: AtomicBool,
 }
 /// A manual recording, written on its own thread as the frames arrive. The
 /// file keeps a .part suffix until it is complete.
@@ -593,6 +608,16 @@ struct Recorder {
 }
 impl Recorder {
     fn start(folder: PathBuf, cfg: Options, size: (u32, u32), hevc: bool, origin: u64) -> Self {
+        Self::start_on(free_space, folder, cfg, size, hevc, origin)
+    }
+    fn start_on(
+        space: impl Fn(&Path) -> Option<u64> + Send + 'static,
+        folder: PathBuf,
+        cfg: Options,
+        size: (u32, u32),
+        hevc: bool,
+        origin: u64,
+    ) -> Self {
         let (tx, rx) = mpsc::channel::<Rec>();
         let backlog = Arc::new(Backlog::default());
         let load = backlog.clone();
@@ -615,10 +640,19 @@ impl Recorder {
                 fs::create_dir_all(&folder).map_err(err)?;
                 let mut sink = None::<Sink>;
                 let mut end = origin;
+                // Time of the picture before which the disk is looked at again.
+                let mut look = 0;
                 for msg in rx {
                     let bytes = msg.bytes();
                     match msg {
                         Rec::Video(f) => {
+                            if f.ms >= look {
+                                look = f.ms + 1000;
+                                if space(&folder).is_some_and(|free| free < RESERVE) {
+                                    load.full.store(true, Ordering::Relaxed);
+                                    break;
+                                }
+                            }
                             if sink.is_none() {
                                 sink = Some(Sink::create(
                                     &part,
@@ -643,7 +677,12 @@ impl Recorder {
                         .store(sink.as_ref().map_or(0, |s| s.backlog), Ordering::Relaxed);
                     load.channel.fetch_sub(bytes, Ordering::Relaxed);
                 }
-                sink.ok_or("warming")?.finish(end)?;
+                let missing = if load.full.load(Ordering::Relaxed) {
+                    "diskFull"
+                } else {
+                    "warming"
+                };
+                sink.ok_or(missing)?.finish(end)?;
                 fs::rename(&part, &target).map_err(err)?;
                 Ok(target)
             })();
@@ -692,13 +731,23 @@ impl Recorder {
         }
         let hub = h.clone();
         let done = self.done;
+        let load = self.backlog;
         thread::spawn(move || {
             let result = done.join().unwrap_or_else(|_| Err("writeFailed".into()));
             super::report_save(&hub, &result);
+            let full = load.full.load(Ordering::Relaxed);
+            if full && result.is_ok() {
+                super::report_save(&hub, &Err("diskFull".into()));
+            }
             let mut s = hub.0.lock().unwrap();
             s.saving -= 1;
             match result {
-                Ok(path) => s.saved = Some(path),
+                Ok(path) => {
+                    s.saved = Some(path);
+                    if full {
+                        s.error = "diskFull".into();
+                    }
+                }
                 Err(msg) => s.error = msg,
             }
         });
@@ -1124,6 +1173,44 @@ mod tests {
         assert!(recorder.push(frame(0)));
         recorder.backlog.sink.store(BACKLOG, Ordering::Relaxed);
         assert!(!recorder.push(frame(1)) && recorder.behind);
+    }
+    #[test]
+    #[ignore = "Uses synthetic frames and the Windows encoder"]
+    fn a_full_disk_ends_the_recording_and_keeps_it() {
+        let cfg = Options {
+            encoder: "cpu".into(),
+            fps: 30,
+            ..Default::default()
+        };
+        let mut encoder = Encoder::open(&cfg, 640).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        // The disk is almost full from the second look on.
+        let looks = AtomicUsize::new(0);
+        let space = move |_: &Path| match looks.fetch_add(1, Ordering::Relaxed) {
+            0 => Some(u64::MAX),
+            _ => Some(RESERVE - 1),
+        };
+        let mut recorder = Recorder::start_on(space, dir.path().into(), cfg, (640, 360), false, 0);
+        for ms in [0, 500, 1000, 1500] {
+            assert!(encoder.frame(ms % 1000 == 0, true, ms).unwrap());
+            while let Some(frame) = encoder.packet() {
+                // The last ones may find the recording closed already.
+                recorder.push(Rec::Video(frame));
+            }
+        }
+        let hub = Hub::default();
+        recorder.close(&hub, 1500);
+        let until = Instant::now() + Duration::from_secs(20);
+        while hub.view().saving > 0 && Instant::now() < until {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(hub.view().error, "diskFull");
+        let path = hub.0.lock().unwrap().saved.clone().expect("the file is kept");
+        assert!(fs::metadata(path).unwrap().len() > 0);
+    }
+    #[test]
+    fn free_space_of_a_real_folder_is_known() {
+        assert!(free_space(&std::env::temp_dir()).is_some_and(|free| free > 0));
     }
     #[test]
     fn unwritten_counts_only_what_the_file_is_missing() {

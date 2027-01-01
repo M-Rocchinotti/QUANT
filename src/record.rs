@@ -202,6 +202,11 @@ pub(super) fn message(en: bool, code: &str) -> String {
             "Disk nestíhá zapisovat. Nahrávání skončilo, dokončuji už zachycenou část.",
             "The disk can't keep up. Recording stopped. Saving the part already captured.",
         ),
+        "diskFull" => tr(
+            en,
+            "Disk je skoro plný. Nahrávání skončilo. Uvolni místo a spusť ho znovu.",
+            "The disk is almost full. Recording stopped. Free up space and start again.",
+        ),
         "micLost" => tr(
             en,
             "Mikrofon není dostupný. Nahrávám dál bez něj a zkouším ho znovu připojit.",
