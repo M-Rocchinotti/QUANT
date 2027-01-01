@@ -728,7 +728,11 @@ fn direct(p: &Path) -> bool {
         .all(|a| fs::symlink_metadata(a).is_ok_and(|m| m.file_attributes() & 0x400 == 0))
 }
 fn recycle_stamp(path: &Path) -> Option<u64> {
-    if !path.is_absolute() || path.parent().is_none() || !direct(path) {
+    if !path.is_absolute()
+        || path.parent().is_none()
+        || system::renamed_by_windows(path)
+        || !direct(path)
+    {
         return None;
     }
     let meta = fs::symlink_metadata(path).ok()?;
@@ -2420,6 +2424,23 @@ fn actual_volume_metadata() {
     );
 }
 
+#[test]
+fn a_name_ending_in_a_dot_never_recycles_its_neighbour() {
+    let d = tempfile::tempdir().unwrap();
+    let plain = d.path().join("report");
+    fs::write(&plain, b"keep me").unwrap();
+    // Only the verbatim form can create such a name on Windows.
+    let raw = PathBuf::from(format!(r"\\?\{}\report.", d.path().display()));
+    fs::write(&raw, b"x").unwrap();
+    for name in ["report.", "report "] {
+        let odd = d.path().join(name);
+        assert!(recycle_stamp(&odd).is_none());
+        assert!(system::trash(&odd).is_err());
+        assert!(system::trash(&odd.join("inside.txt")).is_err());
+    }
+    assert_eq!(fs::read(&plain).unwrap(), b"keep me");
+    fs::remove_file(raw).unwrap();
+}
 #[test]
 fn recycle_updates_map_without_touching_disk() {
     let mut t = Tree::new(PathBuf::from("Demo"));

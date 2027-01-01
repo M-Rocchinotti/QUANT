@@ -1655,33 +1655,50 @@ pub fn library(folder: &Path) -> Vec<Entry> {
             let files = fs::read_dir(d).into_iter().flatten().flatten();
             files.map(move |e| (e, sub))
         })
-        .filter_map(|(e, sub)| {
-            let meta = e.metadata().ok().filter(|m| m.is_file())?;
-            let name = e.file_name().to_string_lossy().into_owned();
-            // A renamed capture has only its folder left to tell what it is.
-            let kind = match (sub, library_kind(&name)?) {
-                ("Clips", "video") => "clip",
-                ("Recordings", "video") => "recording",
-                ("Voice", "audio") => "voice",
-                (_, kind) => kind,
-            };
-            let modified = meta
-                .modified()
-                .ok()?
-                .duration_since(std::time::UNIX_EPOCH)
-                .ok()?
-                .as_millis() as u64;
-            Some(Entry {
-                path: e.path(),
-                name,
-                kind,
-                size: meta.len(),
-                modified,
-            })
-        })
+        .filter_map(|(e, sub)| library_entry(e.path(), e.metadata().ok()?, sub))
         .collect();
     list.sort_by(|a, b| b.modified.cmp(&a.modified));
     list
+}
+
+fn library_entry(path: PathBuf, meta: fs::Metadata, sub: &str) -> Option<Entry> {
+    if !meta.is_file() {
+        return None;
+    }
+    let name = path.file_name()?.to_string_lossy().into_owned();
+    // A renamed capture has only its folder left to tell what it is.
+    let kind = match (sub, library_kind(&name)?) {
+        ("Clips", "video") => "clip",
+        ("Recordings", "video") => "recording",
+        ("Voice", "audio") => "voice",
+        (_, kind) => kind,
+    };
+    let modified = meta
+        .modified()
+        .ok()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()?
+        .as_millis() as u64;
+    Some(Entry {
+        path,
+        name,
+        kind,
+        size: meta.len(),
+        modified,
+    })
+}
+/// Whether the file is still the one the library listed. It looks at this one
+/// file only, listing the library for each of many files takes far too long.
+fn unchanged(folder: &Path, path: &Path, size: u64, modified: u64) -> bool {
+    let listed = path.parent().is_some_and(|parent| {
+        parent == folder || SUBFOLDERS.iter().any(|sub| parent == folder.join(sub))
+    });
+    // Like the listing, this does not follow a link.
+    listed
+        && fs::symlink_metadata(path)
+            .ok()
+            .and_then(|meta| library_entry(path.to_owned(), meta, ""))
+            .is_some_and(|e| e.size == size && e.modified == modified)
 }
 
 pub fn trash_entry(
@@ -1705,10 +1722,7 @@ pub(crate) fn trash_entry_with(
     if !in_library(folder, path)
         || !path.is_absolute()
         || !path.is_file()
-        || fs::symlink_metadata(path).map_err(err)?.is_symlink()
-        || !library(folder)
-            .iter()
-            .any(|e| e.path == path && e.size == size && e.modified == modified)
+        || !unchanged(folder, path, size, modified)
     {
         return Err("Soubor se změnil nebo už není v knihovně. Obnov seznam.".into());
     }
@@ -1925,9 +1939,7 @@ pub fn rename_entry(folder: &Path, entry: &Entry, name: &str, cache: &Path) -> R
     if !in_library(folder, &entry.path)
         || !folder.is_absolute()
         || entry.path.is_symlink()
-        || !library(folder)
-            .iter()
-            .any(|e| e.path == entry.path && e.size == entry.size && e.modified == entry.modified)
+        || !unchanged(folder, &entry.path, entry.size, entry.modified)
     {
         return Err("missing".into());
     }
@@ -1948,6 +1960,27 @@ pub fn rename_entry(folder: &Path, entry: &Entry, name: &str, cache: &Path) -> R
     Ok(target)
 }
 
+#[test]
+fn only_an_unchanged_library_file_is_recycled() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("Clips")).unwrap();
+    fs::create_dir_all(root.join("Other")).unwrap();
+    for name in ["Clips/a.mp4", "b.png", "Other/c.mp4", "Clips/notes.txt"] {
+        fs::write(root.join(name), b"x").unwrap();
+    }
+    let list = library(root);
+    assert_eq!(list.len(), 2);
+    for e in &list {
+        assert!(unchanged(root, &e.path, e.size, e.modified));
+        assert!(!unchanged(root, &e.path, e.size + 1, e.modified));
+        assert!(!unchanged(root, &e.path, e.size, e.modified + 1));
+    }
+    let time = list[0].modified;
+    for name in ["Other/c.mp4", "Clips/notes.txt", "Clips", "Clips/gone.mp4"] {
+        assert!(!unchanged(root, &root.join(name), 1, time), "{name}");
+    }
+}
 #[test]
 fn every_result_has_the_right_folder() {
     for (folder, list) in [
