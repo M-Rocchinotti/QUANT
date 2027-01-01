@@ -132,6 +132,17 @@ pub(super) fn message(en: bool, code: &str) -> String {
             "Bod je mimo dostupnou obrazovku.",
             "Point outside the available screen.",
         ),
+        "click-front" => tr(
+            en,
+            "Vpředu je QUANT. Během odpočtu přepni do okna, kam se má psát.",
+            "QUANT is in front. Switch to the other window during the countdown.",
+        ),
+        "click-key" => tr(
+            en,
+            "Zvol jinou klávesu, než která klikání zastaví.",
+            "Choose a different key than the one that stops it.",
+        ),
+        "click-text" => tr(en, "Napiš nejdřív text.", "Enter a text first."),
         "self" => tr(
             en,
             "Bod míří na QUANT. Přesuň okno stranou.",
@@ -355,10 +366,11 @@ impl App {
     }
     /// True while the next key press is recorded as a shortcut.
     pub fn recording_key(&self) -> bool {
-        self.record.listen.is_some() || self.click_session.binding
+        self.record.listen.is_some() || self.click_session.binding || self.click_session.key_binding
     }
     pub fn cancel_bind(&mut self) {
         self.click_session.binding = false;
+        self.click_session.key_binding = false;
         if self.record.listen.take().is_some() {
             let _ = capture::keys_pause(self.a.clone(), false);
         }
@@ -1903,7 +1915,12 @@ impl App {
         let p = &mut self.p.plan;
         let s = &mut self.click_session;
         let count = p.points.len();
-        let target = if count == 0 {
+        let types = p.types();
+        let target = if p.button == "key" {
+            format!("{} {}", t("Klávesa", "Key"), p.key)
+        } else if types {
+            t("Text", "Text").to_owned()
+        } else if count == 0 {
             t("U kurzoru", "At cursor").to_owned()
         } else {
             format!("{} · {count}/100", t("Body", "Points"))
@@ -1936,8 +1953,8 @@ impl App {
             .replace("{}", &p.stop)
         } else if s.running {
             t(
-                "{} nebo Esc okamžitě zastaví klikání",
-                "{} or Esc stops clicking",
+                "{} nebo Esc autoklikr okamžitě zastaví",
+                "{} or Esc stops it at once",
             )
             .replace("{}", &p.stop)
         } else {
@@ -1946,7 +1963,7 @@ impl App {
             } else {
                 format!("{}×", p.cycles)
             };
-            let delay = if count == 0 {
+            let delay = if count == 0 || types {
                 format!("{} ms", p.interval)
             } else {
                 t("vlastní prodlevy", "per-point delays").to_owned()
@@ -2018,8 +2035,8 @@ impl App {
             return;
         }
         if !small || s.tab == 0 {
-            ui.columns(2, |cols| {
-                let pick = cols[0]
+            ui.columns(if types { 1 } else { 2 }, |cols| {
+                let pick = !types && cols[0]
                     .add_enabled_ui(count < 100, |ui| {
                         action_cell(
                             ui,
@@ -2032,7 +2049,7 @@ impl App {
                         )
                     })
                     .inner;
-                let run = primary(&mut cols[1], t("Spustit", "Start"));
+                let run = primary(&mut cols[usize::from(!types)], t("Spustit", "Start"));
                 if pick || run {
                     match clicker::click_start(self.a.clone(), p.clone(), pick, en) {
                         Ok(()) => {
@@ -2053,7 +2070,7 @@ impl App {
             ui,
             "click-page",
             &mut s.tab,
-            &[t("Body", "Points"), t("Nastavení", "Settings")],
+            &[if types { t("Spuštění", "Start") } else { t("Body", "Points") }, t("Nastavení", "Settings")],
         );
         ui.add_space(if small { 6. } else { 12. });
         if s.tab == 1 {
@@ -2063,47 +2080,44 @@ impl App {
                 if small {
                     ""
                 } else {
-                    t("Výchozí tlačítko myši", "Default mouse button")
+                    t("Co opakovat", "What to repeat")
                 },
                 &mut p.button,
                 &[
-                    ("left".into(), t("Levé", "Left").into()),
-                    ("middle".into(), t("Prostřední", "Middle").into()),
-                    ("right".into(), t("Pravé", "Right").into()),
+                    ("left".into(), t("Levé tlačítko myši", "Left mouse button").into()),
+                    ("middle".into(), t("Prostřední tlačítko myši", "Middle mouse button").into()),
+                    ("right".into(), t("Pravé tlačítko myši", "Right mouse button").into()),
+                    ("key".into(), t("Klávesa", "Key").into()),
+                    ("text".into(), t("Text", "Text").into()),
                 ],
             );
-            switch(ui, &mut p.double, t("Dvojklik", "Double click"));
-            let (_, area) = controls::row(
-                ui,
-                t("Klávesa pro zastavení", "Stop key"),
-                "",
-                if small { 90. } else { 130. },
-                false,
-            );
-            let label = if s.binding { "…" } else { p.stop.as_str() };
-            if place(ui, area, Button::new(label))
-                .on_hover_text(t(
-                    "Klikni a stiskni klávesu. Esc zastaví klikání vždy.",
-                    "Click, then press a key. Esc always stops clicking.",
-                ))
-                .clicked()
-            {
-                s.binding = !s.binding;
-            }
-            if s.binding
-                && let Some(key) = ui.input(|i| {
-                    i.events.iter().find_map(|e| match e {
-                        EventKey::Key { key, physical_key, pressed: true, .. } => {
-                            capture::pressed_name(*key, *physical_key, capture::down)
-                        }
-                        _ => None,
-                    })
-                })
-            {
-                s.binding = false;
-                if clicker::stop_key(&key).is_some() {
-                    p.stop = key;
+            match p.button.as_str() {
+                "key" => {
+                    let help = t("Klikni a stiskni klávesu.", "Click, then press a key.");
+                    if let Some(key) = key_row(ui, t("Opakovaná klávesa", "Key to repeat"), help, &p.key, &mut s.key_binding) {
+                        s.binding = false;
+                        p.key = key;
+                    }
                 }
+                "text" => {
+                    ui.add(TextEdit::singleline(&mut p.text)
+                        .char_limit(clicker::TEXT)
+                        .hint_text(t("Text k napsání", "Text to type"))
+                        .margin(Margin::symmetric(10, if small { 7 } else { 12 }))
+                        .desired_width(f32::INFINITY));
+                    switch(ui, &mut p.enter, t("Pak stisknout Enter", "Then press Enter"));
+                }
+                _ => {
+                    switch(ui, &mut p.double, t("Dvojklik", "Double click"));
+                }
+            }
+            let help = t(
+                "Klikni a stiskni klávesu. Esc autoklikr zastaví vždy.",
+                "Click, then press a key. Esc always stops it.",
+            );
+            if let Some(key) = key_row(ui, t("Klávesa pro zastavení", "Stop key"), help, &p.stop, &mut s.binding) {
+                s.key_binding = false;
+                p.stop = key;
             }
             number(
                 ui,
@@ -2113,6 +2127,7 @@ impl App {
                 60000,
             );
             if count > 0
+                && !types
                 && action_cell(
                     ui,
                     t("Nastavit prodlevu všem bodům", "Apply delay to all points"),
@@ -2142,13 +2157,22 @@ impl App {
             if small {
                 hint(
                     ui,
-                    t("Spuštění najdeš na kartě Body.", "Open Points to start."),
+                    if types { t("Spuštění najdeš na první kartě.", "Open Start to run it.") }
+                    else { t("Spuštění najdeš na kartě Body.", "Open Points to start.") },
                 );
             }
             return;
         }
         if !s.status.is_empty() {
             ui.colored_label(green(), &s.status);
+        }
+        if types {
+            ui.label(t(
+                "Píše do okna, které je vpředu.",
+                "Types into the window in front.",
+            ));
+            ui.colored_label(MUTED, t("Klikni na Spustit a během odpočtu přepni do hry nebo programu.", "Choose Start, then switch to your game or program during the countdown."));
+            return;
         }
         if count == 0 {
             ui.label(t(
@@ -2346,4 +2370,26 @@ fn automatic_clips_are_independent_of_previous_pause() {
     );
     assert_eq!(launch_actions([true, true], [false, false]), [false, true]);
     assert_eq!(launch_actions([true, true], [true, false]), [true, true]);
+}
+/// A row with a key that is chosen by pressing it. Returns the new key.
+fn key_row(ui: &mut Ui, label: &str, help: &str, current: &str, binding: &mut bool) -> Option<String> {
+    let width = if controls::compact(ui) { 90. } else { 130. };
+    let (_, area) = controls::row(ui, label, "", width, false);
+    let shown = if *binding { "…" } else { current };
+    if place(ui, area, Button::new(shown)).on_hover_text(help).clicked() {
+        *binding = !*binding;
+    }
+    if !*binding {
+        return None;
+    }
+    let key = ui.input(|i| {
+        i.events.iter().find_map(|e| match e {
+            EventKey::Key { key, physical_key, pressed: true, .. } => {
+                capture::pressed_name(*key, *physical_key, capture::down)
+            }
+            _ => None,
+        })
+    })?;
+    *binding = false;
+    clicker::stop_key(&key).map(|_| key)
 }

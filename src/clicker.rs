@@ -24,6 +24,8 @@ pub struct Session {
     pub confirm_clear: bool,
     /// Waiting for a new stop key.
     pub binding: bool,
+    /// Waiting for the key that is pressed instead of clicking.
+    pub key_binding: bool,
     pub status: String,
 }
 impl Session {
@@ -77,6 +79,7 @@ impl Button {
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 pub struct Plan {
     pub points: Vec<Point>,
+    /// "left", "middle", "right", or "key" and "text" to type instead of clicking.
     pub button: String,
     pub interval: u32,
     pub cycles: u32,
@@ -85,7 +88,19 @@ pub struct Plan {
     /// Key that stops clicking. Escape always works too.
     #[serde(default = "default_stop")]
     pub stop: String,
+    #[serde(default = "default_key")]
+    pub key: String,
+    #[serde(default)]
+    pub text: String,
+    /// Presses Enter after the text.
+    #[serde(default)]
+    pub enter: bool,
 }
+pub fn default_key() -> String {
+    "E".into()
+}
+/// Longest text for one step.
+pub const TEXT: usize = 500;
 pub fn default_stop() -> String {
     "F6".into()
 }
@@ -97,17 +112,33 @@ impl Plan {
             || self.points.iter().any(|p| !(30..=60000).contains(&p.delay))
             || self.cycles > 10000
             || !(1..=15).contains(&self.countdown)
-            || !matches!(self.button.as_str(), "left" | "right" | "middle")
+            || !matches!(self.button.as_str(), "left" | "right" | "middle" | "key" | "text")
+            || self.text.chars().count() > TEXT
         {
             return Err("invalid".into());
         }
+        // The pressed key must not stop its own plan.
+        let stop = stop_key(&self.stop).unwrap_or(VK_F6);
+        if self.button == "key" && stop_key(&self.key).is_none_or(|k| k == stop) {
+            return Err("click-key".into());
+        }
+        if self.button == "text" && self.text.trim().is_empty() {
+            return Err("click-text".into());
+        }
         Ok(())
+    }
+    /// True when the plan types instead of clicking. It then has no points.
+    pub fn types(&self) -> bool {
+        matches!(self.button.as_str(), "key" | "text")
     }
     /// Button for one step: the point button, else the plan button.
     pub fn button_for(&self, point: Option<Point>) -> Button {
         point.and_then(|p| p.button).unwrap_or_else(|| Button::parse(&self.button))
     }
     fn step(&self, i: u64) -> (Option<Point>, u32) {
+        if self.types() {
+            return (None, self.interval);
+        }
         let point = self
             .points
             .get((i % self.points.len().max(1) as u64) as usize)
@@ -115,7 +146,7 @@ impl Plan {
         (point, point.map_or(self.interval, |p| p.delay))
     }
     pub fn total(&self) -> u64 {
-        self.cycles as u64 * self.points.len().max(1) as u64
+        self.cycles as u64 * if self.types() { 1 } else { self.points.len().max(1) as u64 }
     }
 }
 fn held(key: u16) -> bool {
@@ -207,13 +238,57 @@ fn click(point: Option<Point>, button: Button) -> Result<()> {
     }
     Ok(())
 }
+fn key_input(vk: u16, scan: u16, flags: u32) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 {
+            ki: KEYBDINPUT { wVk: vk, wScan: scan, dwFlags: flags, ..Default::default() },
+        },
+    }
+}
+/// Presses or releases a key. Games read the scan code, so it is sent too.
+fn key_event(vk: u16, up: bool) -> INPUT {
+    let scan = unsafe { MapVirtualKeyW(vk as u32, MAPVK_VK_TO_VSC) } as u16;
+    // These share a scan code with the number pad.
+    let extended = (VK_PRIOR..=VK_DOWN).contains(&vk) || [VK_INSERT, VK_DELETE, VK_DIVIDE, VK_APPS].contains(&vk);
+    let flags = if extended { KEYEVENTF_EXTENDEDKEY } else { 0 } | if up { KEYEVENTF_KEYUP } else { 0 };
+    key_input(vk, scan, flags)
+}
+fn send(list: &[INPUT]) -> Result<()> {
+    let sent = unsafe { SendInput(list.len() as u32, list.as_ptr(), size_of::<INPUT>() as i32) };
+    if sent as usize == list.len() { Ok(()) } else { Err("blocked".into()) }
+}
+fn press(vk: u16) -> Result<()> {
+    send(&[key_event(vk, false)])?;
+    // Many games miss a key that is released at once.
+    thread::sleep(Duration::from_millis(25));
+    send(&[key_event(vk, true)])
+}
+/// Types the key or text of the plan into the window in front.
+fn type_step(p: &Plan) -> Result<()> {
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), &mut pid) };
+    if pid == std::process::id() {
+        return Err("click-front".into());
+    }
+    if p.button == "key" {
+        return press(stop_key(&p.key).ok_or("click-key")?);
+    }
+    let list: Vec<_> = p
+        .text
+        .encode_utf16()
+        .flat_map(|unit| [0, KEYEVENTF_KEYUP].map(|up| key_input(0, unit, KEYEVENTF_UNICODE | up)))
+        .collect();
+    send(&list)?;
+    if p.enter { press(VK_RETURN) } else { Ok(()) }
+}
 /// The app may be hidden behind the clicked window, so the way out stays on screen.
 fn notice(seconds: u32, stop: &str, en: bool) -> String {
     match (seconds, en) {
         (0, false) => format!("Autoklikr běží  ·  zastaví ho {stop} nebo Esc"),
         (0, true) => format!("Auto clicker is on  ·  {stop} or Esc stops it"),
-        (n, false) => format!("Klikání začne za {n} s  ·  zruší ho {stop} nebo Esc"),
-        (n, true) => format!("Clicking starts in {n} s  ·  {stop} or Esc cancels"),
+        (n, false) => format!("Autoklikr začne za {n} s  ·  zruší ho {stop} nebo Esc"),
+        (n, true) => format!("Auto clicker starts in {n} s  ·  {stop} or Esc cancels"),
     }
 }
 fn screen(p: POINT) -> Option<RECT> {
@@ -226,7 +301,7 @@ fn screen(p: POINT) -> Option<RECT> {
 }
 fn run(app: &AppHandle, p: &Plan, en: bool, stop: &str) -> Result<()> {
     let mut banner = super::overlay::Banner::new();
-    let at = match p.points.first() {
+    let at = match p.points.first().filter(|_| !p.types()) {
         Some(p) => POINT { x: p.x, y: p.y },
         None => cursor()?,
     };
@@ -249,10 +324,14 @@ fn run(app: &AppHandle, p: &Plan, en: bool, stop: &str) -> Result<()> {
     let mut i = 0;
     while !stopped() && (total == 0 || i < total) {
         let (pt, delay) = p.step(i);
-        let button = p.button_for(pt);
-        click(pt, button)?;
-        if p.double && pause(65) {
+        if p.types() {
+            type_step(p)?;
+        } else {
+            let button = p.button_for(pt);
             click(pt, button)?;
+            if p.double && pause(65) {
+                click(pt, button)?;
+            }
         }
         i += 1;
         let _ = app.emit("click-progress", i);
@@ -322,6 +401,9 @@ mod tests {
             countdown: 3,
             double: false,
             stop: default_stop(),
+            key: default_key(),
+            text: String::new(),
+            enter: false,
         };
         assert!(p.validate().is_ok());
         assert_eq!(p.step(0).1, 150);
@@ -352,6 +434,52 @@ mod tests {
         assert_eq!(p.total(), 0);
         p.points[1].delay = 0;
         assert!(p.validate().is_err());
+    }
+    fn typing(button: &str) -> Plan {
+        let old = r#"{"points":[{"x":1,"y":2,"delay":500},{"x":3,"y":4,"delay":500}],"button":"left","interval":100,"cycles":3,"countdown":3,"double":false}"#;
+        Plan { button: button.into(), ..serde_json::from_str(old).unwrap() }
+    }
+    #[test]
+    fn typing_ignores_points_and_needs_a_key_or_text() {
+        assert_eq!(typing("left").total(), 6);
+        let mut p = typing("key");
+        assert!(p.validate().is_ok());
+        assert!(p.total() == 3 && p.step(1) == (None, 100));
+        for bad in ["F6", "Escape", "nonsense"] {
+            p.key = bad.into();
+            assert_eq!(p.validate().unwrap_err(), "click-key", "{bad}");
+        }
+        let mut p = typing("text");
+        assert_eq!(p.validate().unwrap_err(), "click-text");
+        p.text = "ahoj 👋".into();
+        assert!(p.validate().is_ok());
+        p.text = "a".repeat(TEXT + 1);
+        assert!(p.validate().is_err());
+    }
+    #[test]
+    fn keys_carry_their_scan_code() {
+        let ki = |input: INPUT| unsafe { input.Anonymous.ki };
+        let key = ki(key_event(VK_RETURN, false));
+        assert_eq!((key.wScan, key.dwFlags), (0x1c, 0));
+        let arrow = ki(key_event(VK_LEFT, true));
+        assert_eq!((arrow.wScan, arrow.dwFlags), (0x4b, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP));
+    }
+    #[test]
+    #[ignore = "Types into a window called QUANT typing test, which another program must show in front"]
+    fn types_into_the_window_in_front() {
+        let front = || unsafe { GetForegroundWindow() };
+        let mut title = [0; 64];
+        let n = unsafe { GetWindowTextW(front(), title.as_mut_ptr(), 64) };
+        assert_eq!(String::from_utf16_lossy(&title[..n as usize]), "QUANT typing test");
+        let mut p = typing("text");
+        p.text = "Ahoj čau 👋".into();
+        p.enter = true;
+        type_step(&p).unwrap();
+        p.button = "key".into();
+        for key in ["E", "ArrowLeft", "7"] {
+            p.key = key.into();
+            type_step(&p).unwrap();
+        }
     }
     #[test]
     fn clicks_follow_swapped_buttons() {
@@ -440,6 +568,9 @@ mod tests {
             countdown: 3,
             double: false,
             stop: default_stop(),
+            key: default_key(),
+            text: String::new(),
+            enter: false,
         };
         assert_eq!(p.button_for(p.step(0).0), Button::Left);
         assert_eq!(p.button_for(p.step(1).0), Button::Right);

@@ -249,6 +249,8 @@ fn preview() {
             ("pick", 0),
             ("points", 0),
             ("clicksettings", 0),
+            ("typer", 0),
+            ("typersettings", 0),
             ("rgb", 0),
             ("profiles", 0),
             ("report", 0),
@@ -380,6 +382,8 @@ fn preview() {
                     | "pick"
                     | "points"
                     | "clicksettings"
+                    | "typer"
+                    | "typersettings"
                     | "rgb"
                     | "profiles"
                     | "converter"
@@ -473,7 +477,7 @@ fn preview() {
             a.record.tab = tab;
             a.selected = match name {
                 "file" => 20,
-                "clicker" | "pick" | "points" | "clicksettings" => 1,
+                "clicker" | "pick" | "points" | "clicksettings" | "typer" | "typersettings" => 1,
                 "rgb" | "profiles" => 65,
                 "converter" => 8,
                 "online" | "signin" => 9,
@@ -566,9 +570,11 @@ fn preview() {
             a.p.display.presets = vec![("Example".into(), Default::default())];
             a.click_session = clicker::Session {
                 picking: name == "pick",
-                tab: usize::from(name == "clicksettings"),
+                tab: usize::from(name.ends_with("settings")),
                 ..Default::default()
             };
+            a.p.plan.button = match name { "typer" => "key", "typersettings" => "text", _ => "left" }.into();
+            a.p.plan.text = "Hello".into();
             a.p.plan.points = if matches!(name, "pick" | "points" | "clicksettings") {
                 vec![
                     clicker::Point {
