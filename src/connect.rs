@@ -93,7 +93,6 @@ pub(super) fn media(key: &str) {
 enum Event {
     Info(V),
 
-    Closed,
     Error(String),
 }
 struct Link {
@@ -214,7 +213,7 @@ impl Link {
     ) -> Result<Self> {
         if !ip
             .parse::<std::net::Ipv4Addr>()
-            .is_ok_and(|a| a.is_private())
+            .is_ok_and(|a| a.is_private() || cfg!(test) && a.is_loopback())
         {
             return Err("LAN".into());
         }
@@ -353,13 +352,13 @@ impl Link {
                         continue;
                     }
                 }
-                if send.try_send(Event::Info(v)).is_err() {
+                // A minimized window takes no messages. A full queue must not end the session.
+                if let Err(mpsc::TrySendError::Disconnected(_)) = send.try_send(Event::Info(v)) {
                     break;
                 }
                 ctx.request_repaint();
             }
             active.store(false, SeqCst);
-            let _ = send.try_send(Event::Closed);
             ctx.request_repaint();
         });
         Ok(Self {
@@ -396,17 +395,10 @@ impl Link {
                 self.preview = Some(ctx.load_texture("camera", img, TextureOptions::LINEAR))
             }
         }
+        let live = self.live.load(SeqCst);
         while let Ok(ev) = self.events.try_recv() {
             match ev {
                 Event::Error(e) => return Err(e),
-                Event::Closed => {
-                    return Err(if self.url.is_empty() {
-                        tr(en, "Síť není dostupná", "Network unavailable")
-                    } else {
-                        tr(en, "Relace skončila", "Session ended")
-                    }
-                    .into());
-                }
                 Event::Info(v) => {
                     if let Some(url) = v["url"].as_str() {
                         self.url = url.into();
@@ -431,6 +423,14 @@ impl Link {
                     }
                 }
             }
+        }
+        if !live {
+            return Err(if self.url.is_empty() {
+                tr(en, "Síť není dostupná", "Network unavailable")
+            } else {
+                tr(en, "Relace skončila", "Session ended")
+            }
+            .into());
         }
         Ok(())
     }
@@ -943,4 +943,45 @@ fn paired_loopback_only() {
         String::from_utf8_lossy(&result.stderr)
     );
     assert_eq!(fs::read(folder.path().join("phone.txt")).unwrap(), b"hello");
+}
+/// The camera page clears the picture whenever the phone looks away. With QUANT
+/// minimized nobody takes these messages, and the camera must stay connected.
+#[test]
+fn a_minimized_window_keeps_the_camera_connected() {
+    let mut link = Link::start(Context::default(), "wificam", "127.0.0.1", None, true, None, "", None, None).unwrap();
+    let ctx = Context::default();
+    let wait = |link: &mut Link, done: &dyn Fn(&Link) -> bool| {
+        let now = Instant::now();
+        while !done(link) {
+            assert!(now.elapsed() < Duration::from_secs(20));
+            link.poll(&ctx, true).unwrap();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    wait(&mut link, &|l| !l.url.is_empty());
+    let phone = r#"
+process.env.NODE_TLS_REJECT_UNAUTHORIZED='0';
+const u=new URL(process.argv[1]);
+const post=(a,h={})=>fetch(u.href+a,{method:'POST',headers:{origin:u.origin,'x-quant':'a'.repeat(32),...h}}).then(async r=>[r.status,await r.text()]);
+(async()=>{
+ while((await post('pair'))[1]!=='ok')await new Promise(r=>setTimeout(r,30));
+ for(let i=1;i<=30;i++){const [s]=await post('clear',{'x-sequence':String(i)});if(s!==200)throw s}
+ await new Promise(r=>setTimeout(r,300));
+ console.log((await post('ping'))[0]);
+})().catch(e=>{console.log('lost',e);process.exit(1)});
+"#;
+    let child = engine::hidden(Command::new(engine::tools().join("node.exe"))).args(["-e", phone, &link.url]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+    wait(&mut link, &|l| !l.code.is_empty());
+    link.tx.send(json!({"allow":link.code})).unwrap();
+    // From here on the window is minimized and reads nothing.
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "200");
+    assert!(link.live.load(SeqCst));
+    // The end is still reported, also with a full queue.
+    link.child.kill().unwrap();
+    let now = Instant::now();
+    while link.live.load(SeqCst) && now.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(link.poll(&ctx, true).unwrap_err(), "Session ended");
 }
