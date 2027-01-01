@@ -212,7 +212,7 @@ pub fn convert(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> Result
 }
 
 /// Filter that plays the inputs one after another as [v] and, with sound, [a].
-fn join(parts: &[[f64; 2]], sound: bool, rate: Option<&str>) -> String {
+fn join(parts: &[[f64; 2]], leads: &[f64], sound: bool, rate: Option<&str>) -> String {
     let mut chains = String::new();
     let mut order = String::new();
     for (i, [start, end]) in parts.iter().enumerate() {
@@ -228,6 +228,14 @@ fn join(parts: &[[f64; 2]], sound: bool, rate: Option<&str>) -> String {
             }
             // A part can start inside a held frame, see the note on `filter` below.
             None => ("setpts='if(eq(N,0),0,PTS)'".into(), String::new()),
+        };
+        // Drop what was read before the part, see `seek_lead`.
+        let (picture, audio) = match leads.get(i) {
+            Some(&lead) if lead > 0. => (
+                format!("trim=start={lead:.3},setpts=PTS-{lead:.3}/TB,{picture}"),
+                format!("atrim=start={lead:.3},asetpts=PTS-{lead:.3}/TB,{audio}"),
+            ),
+            _ => (picture, audio),
         };
         chains += &format!("[{i}:V:0]{picture},setsar=1[v{i}];");
         order += &format!("[v{i}]");
@@ -292,20 +300,25 @@ fn render(
         c.args(["-abort_on", "empty_output"]);
     }
     let rate = cut.as_ref().and_then(|cut| cut.rate.as_deref());
+    let leads: Vec<f64> = parts
+        .iter()
+        .map(|&[start, _]| if rate.is_some() { 0. } else { crate::engine::seek_lead(src, start) })
+        .collect();
     for i in 0..parts.len().max(1) {
         if let Some([start, end]) = parts.get(i) {
             // FFmpeg's own end would count from the earlier first frame.
             if rate.is_some() {
                 c.args(["-noaccurate_seek", "-ss", &format!("{start:.3}")]);
             } else {
-                c.args(["-ss", &format!("{start:.3}"), "-to", &format!("{end:.3}")]);
+                c.args(["-ss", &format!("{:.3}", start - leads[i]), "-to", &format!("{end:.3}")]);
             }
         }
         c.args(crate::engine::media_input_options(src)).arg("-i").arg(src);
     }
     // Several parts are joined first, then they go the way of a single video.
     let sound = cut.as_ref().is_some_and(|cut| cut.sound && ext != "gif");
-    let joined = (parts.len() > 1 || rate.is_some()).then(|| join(parts, sound, rate));
+    let joined = (parts.len() > 1 || rate.is_some() || leads.iter().any(|&lead| lead > 0.))
+        .then(|| join(parts, &leads, sound, rate));
     c.args(crate::engine::OMIT_SOURCE_TAGS).args(["-threads", "4"]);
     let rate = ["96k", "192k", "256k"][q];
     if SUBS.contains(&ext) {
@@ -1009,5 +1022,40 @@ mod tests {
         assert!(failed.is_empty());
         assert_eq!(n, 114);
         assert!(video.exists() && subs.exists() && photo.exists());
+    }
+    /// A transport stream with a key frame every two seconds: white in the
+    /// fourth second, black elsewhere.
+    #[test]
+    fn cut_and_frame_start_on_time_in_a_transport_stream() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("camera.mts");
+        let made = hidden(Command::new(tool("ffmpeg.exe")))
+            .args(["-v", "error", "-f", "lavfi", "-i"])
+            .arg("color=black:s=64x64:r=25:d=8,drawbox=color=white:t=fill:enable='between(t,3,3.98)'")
+            .args(["-f", "lavfi", "-i", "sine=duration=8", "-c:v", "libx264", "-g", "50", "-sc_threshold", "0", "-c:a", "ac3", "-f", "mpegts"])
+            .arg(&src)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let stop = AtomicBool::new(false);
+        let white = |file: &Path| {
+            let out = hidden(Command::new(tool("ffmpeg.exe")))
+                .args(["-v", "error", "-i"])
+                .arg(file)
+                .args(["-frames:v", "1", "-pix_fmt", "gray", "-f", "rawvideo", "pipe:1"])
+                .output()
+                .unwrap();
+            out.stdout.first().is_some_and(|v| *v > 200)
+        };
+        for (kind, option) in [("cut", "mp4:normal:3.2-5:0"), ("cut", "mp4:normal:3.2-3.6,6-7:0"), ("frame", "3.2")] {
+            let job = Job { kind: kind.into(), source: src.to_string_lossy().into(), option: option.into() };
+            let file = process(job, d.path(), &stop).unwrap();
+            assert!(white(&file), "{option}");
+            if option == "mp4:normal:3.2-5:0" {
+                let dir = tempfile::tempdir().unwrap();
+                let (length, sound) = crate::workshop::probe(&file, dir.path(), &stop).unwrap();
+                assert!(sound && (length - 1.8).abs() < 0.1, "{length}");
+            }
+        }
     }
 }
