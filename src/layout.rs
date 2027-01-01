@@ -1279,7 +1279,7 @@ impl App {
                             | "ocr" | "speaker" | "translate",
                         ) => 1,
                         Some("island" | "pulse" | "portal" | "deck" | "pocket") => 1,
-                        Some("disk" | "uninstall" | "sorter" | "isolate" | "setup" | "filelink" | "clicker" | "screenshot") => 2,
+                        Some("disk" | "uninstall" | "sorter" | "isolate" | "setup" | "vpn" | "filelink" | "clicker" | "screenshot") => 2,
                         Some("ontop" | "awake" | "rename" | "inuse" | "ruler") => 2,
                         Some("mixer" | "microphone" | "phone") => 2,
                         Some("display") => 2,

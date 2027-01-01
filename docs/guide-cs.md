@@ -1,6 +1,6 @@
 # QUANT 1.27.0
 
-QUANT je sada 113 nástrojů pro Windows x64. Spusť **QUANT.exe** vedle složky **tools**.
+QUANT je sada 114 nástrojů pro Windows x64. Spusť **QUANT.exe** vedle složky **tools**.
 
 ## Stažení
 
@@ -139,6 +139,15 @@ Vyber nebo přetáhni soubor či složku a uvidíš programy, které je mají ot
 ## Pravítko na obrazovce
 
 **Měřit na obrazovce** zmrazí plochu. Tažením změříš šířku × výšku v pixelech, se **Shift** zůstane čára vodorovná nebo svislá. Kliknutí zkopíruje poslední rozměr, Esc nebo pravé tlačítko pravítko zavře.
+
+## VPN a proxy
+
+1. Karta **Země** používá servery zdarma od [VPN Gate](https://www.vpngate.net/en/), výzkumného projektu Univerzity Cukuba. Vyber zemi a klikni na **Připojit**. Nahoře uvidíš, jakou zemi a adresu vidí weby.
+2. Servery provozují dobrovolníci a ukládají záznamy o připojení. Hodí se pro obsah z jiné země, ne pro anonymitu, banku nebo důležitá hesla.
+3. VPN Gate přenáší jen IPv4. **Blokovat IPv6** zabrání tomu, aby weby viděly tvoji skutečnou adresu. Windows se může zeptat na práva správce. Blokování skončí s VPN.
+4. Karta **Moje VPN** přidá vlastní server SSTP nebo L2TP/IPsec. Heslo se ukládá zašifrované. VPN z nastavení Windows, například IKEv2, se ukážou samy.
+5. Karta **Proxy** nastaví HTTP nebo SOCKS4 proxy ve Windows. Nejdřív se vyzkouší. Po vypnutí se vrátí původní nastavení.
+6. Zapnutá je vždy jen jedna možnost. Ukončení QUANTu ji vypne.
 
 ## Sdílení odkazem
 

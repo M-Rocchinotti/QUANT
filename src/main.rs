@@ -38,6 +38,7 @@ mod ontop;
 mod rename;
 mod ruler;
 mod setup;
+mod vpn;
 mod storage;
 mod suite;
 mod tabs;
@@ -639,6 +640,7 @@ struct App {
     inuse: inuse::Panel,
     ruler: ruler::Panel,
     setup: setup::Panel,
+    vpn: vpn::Panel,
     storage: storage::Panel,
     indicators: Arc<Mutex<overlay::Badge>>,
     voice: voice::Panel,
@@ -762,6 +764,7 @@ impl App {
             inuse: Default::default(),
             ruler: Default::default(),
             setup: Default::default(),
+            vpn: Default::default(),
             storage: Default::default(),
             indicators: Default::default(),
             voice: Default::default(),
@@ -800,6 +803,7 @@ impl App {
         }
         app.p.seen = version.into();
         app.configure_indicators();
+        app.vpn.resume(&app.a.ctx, app.p.en);
         overlay::watch(app.a.clone(), app.indicators.clone());
         if app.tray.is_none() {
             app.notice = layout::tr(
@@ -1072,6 +1076,7 @@ impl eframe::App for App {
         self.upscale.stop();
         self.connect.stop();
         self.setup.stop();
+        self.vpn.stop();
         self.phone.stop();
         self.mixer.stop_listening();
         self.a.quit.store(true, SeqCst);
@@ -1240,6 +1245,9 @@ fn main() -> eframe::Result {
     }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(setup::helper::ARGUMENT)) {
         std::process::exit(setup::helper::command());
+    }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(vpn::guard::ARGUMENT)) {
+        std::process::exit(vpn::guard::command());
     }
     if std::env::args_os().any(|a| a == "--check-package") {
         std::process::exit(if check_bundle() { 0 } else { 2 });

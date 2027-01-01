@@ -1565,5 +1565,14 @@
     "tags": "setup install installer nastavení instalace programy apps gaming hry ovladače drivers winget power performance výkon steam discord nvidia amd windows",
     "group": "utils",
     "category": "other"
+  },
+  {
+    "id": "vpn",
+    "title": "VPN & proxy",
+    "sub": "Another country, your own VPN or a proxy",
+    "type": "vpn",
+    "tags": "vpn proxy ip country země zeme adresa address socks http sstp l2tp server geoblock region unblock",
+    "group": "utils",
+    "category": "other"
   }
 ]
