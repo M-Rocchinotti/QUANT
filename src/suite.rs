@@ -1,6 +1,8 @@
 use super::*;
 use layout::{FIELD, green, MUTED, TEXT, tr};
 use std::{collections::VecDeque, ffi::c_void, thread};
+mod pulse;
+use pulse::{Meter, Sample};
 #[derive(Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -15,27 +17,7 @@ pub struct Settings {
     pub deck: deck::Config,
 }
 
-#[derive(Clone)]
-#[repr(C)]
-struct Sample {
-    cpu: f64,
-    ram: f64,
-    disk: f64,
-    gpu: f64,
-    vram: f64,
-    capacity: f64,
-    temp: f64,
-    proc_cpu: f64,
-    io: f64,
-    proc_gpu: f64,
-    cpu_name: [u16; 80],
-    io_name: [u16; 80],
-    gpu_name: [u16; 80],
-}
 unsafe extern "C" {
-    fn q_meter() -> *mut c_void;
-    fn q_sample(m: *mut c_void, s: *mut Sample);
-    fn q_free_meter(m: *mut c_void);
     fn q_surface() -> *mut c_void;
     fn q_close(s: *mut c_void);
     fn q_event(s: *mut c_void) -> *const u16;
@@ -72,11 +54,6 @@ fn pct(n: f64) -> String {
     }
 }
 impl Sample {
-    fn take(m: *mut c_void) -> Self {
-        let mut sample: Self = unsafe { std::mem::zeroed() };
-        unsafe { q_sample(m, &mut sample) };
-        sample
-    }
     fn summary(&self) -> String {
         let mut label = format!(
             "CPU {}     GPU {}     RAM {}",
@@ -217,7 +194,7 @@ impl Panel {
             let mut l = self.live.lock().unwrap();
             l.history.clear();
             for i in 0..30 {
-                let mut sample: Sample = unsafe { std::mem::zeroed() };
+                let mut sample = Sample::default();
                 sample.cpu = 26. + (i * 7 % 11) as f64;
                 sample.gpu = if (16..=20).contains(&i) {
                     96.
@@ -249,14 +226,13 @@ fn run(live: Arc<Mutex<Live>>, app: AppHandle) {
     let state = live.clone();
     let quit = app.quit.clone();
     thread::spawn(move || {
-        let mut meter: *mut c_void = std::ptr::null_mut();
+        // Dropped, with its counters, whenever nothing needs samples.
+        let mut meter: Option<Meter> = None;
         while !quit.load(SeqCst) {
             let flags = state.lock().unwrap().flags;
             if flags & 9 != 0 {
-                if meter.is_null() {
-                    meter = unsafe { q_meter() };
-                } else {
-                    let sample = Sample::take(meter);
+                if let Some(meter) = &mut meter {
+                    let sample = meter.read();
                     let mut l = state.lock().unwrap();
                     let now = Instant::now();
                     l.trim(now);
@@ -264,15 +240,14 @@ fn run(live: Arc<Mutex<Live>>, app: AppHandle) {
                         l.history.clear()
                     }
                     l.history.push_back((now, sample));
+                } else {
+                    meter = Some(Meter::new());
                 }
-            } else if !meter.is_null() {
-                unsafe { q_free_meter(meter) };
-                meter = std::ptr::null_mut();
+            } else if meter.take().is_some() {
                 state.lock().unwrap().history.clear();
             }
             thread::sleep(Duration::from_secs(1));
         }
-        unsafe { q_free_meter(meter) };
     });
     let state = live.clone();
     let quit = app.quit.clone();
@@ -1133,9 +1108,7 @@ mod tests {
         s.flags = 8;
         for n in (0..60).rev() {
             s.history
-                .push_back((Instant::now() - Duration::from_secs(n), unsafe {
-                    std::mem::zeroed()
-                }));
+                .push_back((Instant::now() - Duration::from_secs(n), Sample::default()));
         }
         s.freeze();
         s.history.clear();
@@ -1199,19 +1172,15 @@ mod tests {
     }
     #[test]
     fn sample_windows_counters() {
-        unsafe {
-            let meter = q_meter();
-            assert!(!meter.is_null());
-            thread::sleep(Duration::from_millis(1050));
-            let x = Sample::take(meter);
-            q_free_meter(meter);
-            println!(
-                "{}  Disk {}  VRAM {} MiB",
-                x.summary(),
-                pct(x.disk),
-                x.vram / 1048576.
-            );
-            assert!((0.0..=100.0).contains(&x.ram));
-        }
+        let mut meter = Meter::new();
+        thread::sleep(Duration::from_millis(1050));
+        let x = meter.read();
+        println!(
+            "{}  Disk {}  VRAM {} MiB",
+            x.summary(),
+            pct(x.disk),
+            x.vram / 1048576.
+        );
+        assert!((0.0..=100.0).contains(&x.ram));
     }
 }
