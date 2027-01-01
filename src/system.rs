@@ -63,12 +63,24 @@ mod platform {
         }
     }
 
+    /// Windows drops a dot or space at the end of a name, so such a path names
+    /// another file, the one without it. Other systems can create these files.
+    pub fn renamed_by_windows(path: &Path) -> bool {
+        path.components().any(|part| {
+            matches!(part, std::path::Component::Normal(name)
+                if matches!(name.as_encoded_bytes().last(), Some(b'.' | b' ')))
+        })
+    }
+
     /// Ask the Windows shell for a recyclable operation on a dedicated STA thread.
     pub fn trash(path: &Path) -> Result<()> {
         use windows::{
             Win32::{System::Com::*, UI::Shell::*},
             core::PCWSTR,
         };
+        if renamed_by_windows(path) {
+            return Err("Soubor se nepodařilo přesunout do koše.".into());
+        }
         let file = shell_path(path);
         std::thread::spawn(move || -> Result<()> {
             let full: Vec<u16> = file.as_os_str().encode_wide().chain([0]).collect();
