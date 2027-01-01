@@ -167,13 +167,12 @@ pub(crate) fn video(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> R
             "19",
             "-pix_fmt",
             "yuv420p",
-            "-c:a",
-            "aac",
             "-b:a",
             "160k",
             "-movflags",
             "+faststart",
-        ]);
+        ])
+        .args(crate::engine::AAC);
         #[cfg(target_os = "macos")]
         {
             c.args(crate::engine::OMIT_SOURCE_TAGS);
@@ -243,11 +242,9 @@ pub(crate) fn video(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> R
                 c.args(["-an", "-f", "null", "-"]);
             } else {
                 if audio {
-                    c.args([
+                    c.args(crate::engine::AAC).args([
                         "-map",
                         "0:a:0",
-                        "-c:a",
-                        "aac",
                         "-ac",
                         "2",
                         "-b:a",

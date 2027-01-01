@@ -328,6 +328,9 @@ fn render(
             _ => unreachable!(),
         };
         c.args(["-map", "0:a:0", "-vn", "-c:a", codec]);
+        if codec == "aac" {
+            c.args(crate::engine::AAC);
+        }
         if !matches!(ext, "wav" | "caf" | "flac" | "aiff") {
             c.args(["-ac", "2", "-ar", "48000"]);
             if ext == "ogg" {
@@ -522,9 +525,8 @@ fn render(
                     "veryfast",
                     "-crf",
                     ["28", "21", "16"][q],
-                    "-c:a",
-                    "aac",
                 ]);
+                c.args(crate::engine::AAC);
                 #[cfg(target_os = "macos")]
                 if matches!(ext, "mp4" | "mov" | "m4v" | "flv") {
                     mac_media::preserve_vfr(&mut c, src, dir, cancel)?;
