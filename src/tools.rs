@@ -33,6 +33,7 @@ pub struct Form {
     paper: String,
     orientation: String,
     pdf_dpi: u16,
+    pages: String,
     angle: i32,
 }
 struct Photo {
@@ -262,7 +263,26 @@ fn shared_actions(files: &[PathBuf], en: bool) -> Vec<(String, String)> {
     let options = |p: &PathBuf| quant::document::options(&extension(p), en);
     let mut list = quant::document::options(&files.first().map(|p| extension(p)).unwrap_or_default(), en);
     list.retain(|o| files.iter().all(|p| options(p).contains(o)));
+    if files.len() < 2 {
+        list.retain(|(key, _)| key != "pdf-merge");
+    }
     list
+}
+/// Every action in sight, the ones which do not fit the selected files greyed.
+fn action_grid(ui: &mut Ui, v: &mut String, all: &[(String, String)], fit: &[(String, String)]) {
+    let height = if controls::compact(ui) { 30. } else { 38. };
+    for pair in all.chunks(2) {
+        let row = ui.allocate_space(vec2(ui.available_width(), height)).1;
+        let width = (row.width() - 6.) / 2.;
+        for (i, (key, name)) in pair.iter().enumerate() {
+            let at = Rect::from_min_size(row.min + vec2(i as f32 * (width + 6.), 0.), vec2(width, height));
+            ui.add_enabled_ui(fit.iter().any(|(k, _)| k == key), |ui| {
+                if controls::choice(ui, at, name, v == key).clicked() {
+                    v.clone_from(key);
+                }
+            });
+        }
+    }
 }
 /// Runs every file. With more of them, each error says which file it belongs to.
 fn batch(
@@ -1967,7 +1987,29 @@ impl App {
             if !options.iter().any(|(key, _)| key == option) {
                 *option = options[0].0.clone();
             }
-            choose(ui, "paper", tr(en, "Akce", "Action"), option, &options);
+            ui.label(RichText::new(tr(en, "Akce", "Action")).strong());
+            action_grid(ui, option, &shared_actions(&[], en), &options);
+            if option == "pdf-pages" {
+                field(ui, tr(en, "Stránky, např. 1-3, 5", "Pages, e.g. 1-3, 5"), &mut f.pages);
+            }
+            if option == "pdf-merge" {
+                ui.label(tr(en, "Pořadí stránek, ↑ posune soubor výš", "Page order, ↑ moves a file up"));
+                let mut up = None;
+                for (i, file) in f.files.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        if ui.add_enabled(i > 0, Button::new("↑")).clicked() {
+                            up = Some(i);
+                        }
+                        let name = file.file_name().unwrap_or_default().to_string_lossy();
+                        ui.add(Label::new(format!("{}.  {name}", i + 1)).truncate())
+                            .on_hover_text(file.display().to_string());
+                    });
+                }
+                if let Some(i) = up {
+                    f.files.swap(i - 1, i);
+                    self.paths.clear();
+                }
+            }
             if option == "compress-pdf" {
                 if f.pdf_dpi == 0 { f.pdf_dpi = 150; }
                 ui.add(Slider::new(&mut f.pdf_dpi, 72..=300).suffix(" DPI")
@@ -2076,6 +2118,7 @@ impl App {
                     && (!covering || (!f.frame.areas.is_empty() && f.frame.drag.is_none()))
                     && !invalid
                     && !mixed
+                    && (option != "pdf-pages" || quant::document::page_list(&f.pages, u32::MAX).is_some())
                     && (ty != "cut" || cut.is_some())
                     && if file {
                         !f.files.is_empty()
@@ -2109,6 +2152,8 @@ impl App {
                 format!("{}:{}", option, f.quality)
             } else if id == "paper" && option == "compress-pdf" {
                 format!("compress-pdf:{}", f.pdf_dpi)
+            } else if id == "paper" && option == "pdf-pages" {
+                format!("pdf-pages:{}", f.pages)
             } else {
                 option.clone()
             };
@@ -2127,6 +2172,17 @@ impl App {
                     return match export_pdf(&sources) {
                         Ok(paths) => (paths, String::new()),
                         Err(e) => (vec![], e),
+                    };
+                }
+                if kind == "paper" && option == "pdf-merge" {
+                    return match quant::document::merge(&sources, &output, cancel) {
+                        Ok(path) => (vec![path], String::new()),
+                        Err((file, e)) => {
+                            let text = quant::document::explain(en, &e)
+                                .map_or_else(|| record::message(en, &e), Into::into);
+                            let file = file.map(|name| format!("{name}: ")).unwrap_or_default();
+                            (vec![], file + &text)
+                        }
                     };
                 }
                 batch(sources, cancel, |source| {
@@ -2226,10 +2282,11 @@ mod tests {
             let list = shared_actions(&files(s), true);
             list.into_iter().map(|(key, _)| key).collect::<Vec<_>>()
         };
-        assert_eq!(actions("a.pdf b.PDF"), ["pdf-png", "ocr-pdf", "compress-pdf"]);
+        assert_eq!(actions("a.pdf b.PDF"), ["pdf-png", "ocr-pdf", "compress-pdf", "pdf-pages", "pdf-merge"]);
+        assert_eq!(actions("a.pdf"), ["pdf-png", "ocr-pdf", "compress-pdf", "pdf-pages"]);
         assert_eq!(actions("a.docx b.png"), ["to-pdf"]);
         assert!(actions("a.pdf b.docx").is_empty());
-        assert_eq!(shared_actions(&[], true).len(), 4);
+        assert_eq!(shared_actions(&[], true).len(), 6);
         assert!(shared_formats(&files("a.png b.JPG")).starts_with("png jpg webp"));
         assert_eq!(shared_formats(&files("a.mp4 b.mp3")), shared_formats(&files("b.mp3")));
         assert_eq!(shared_formats(&files("b.mp3 a.mp4")), shared_formats(&files("b.mp3")));
