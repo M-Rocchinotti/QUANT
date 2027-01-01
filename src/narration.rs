@@ -166,12 +166,14 @@ impl Panel {
                 settings.mic = self.inputs.first().map(|d| d.0.clone()).unwrap_or_default();
             }
         }
-        if real && self.inputs.is_empty() {
-            ui.colored_label(MUTED, t("Mikrofon nenalezen", "No microphone detected"));
-        }
         let r = ui.allocate_space(vec2(width, 32.)).1;
         let before = settings.mic.clone();
-        controls::combo(ui, r.with_max_x(r.right() - 84.), "narration-mic", "", &mut settings.mic, &self.inputs);
+        if self.inputs.is_empty() {
+            let text = t("Mikrofon nenalezen", "No microphone found");
+            ui.painter().text(r.left_center(), Align2::LEFT_CENTER, text, controls::font(13., true), MUTED);
+        } else {
+            controls::combo(ui, r.with_max_x(r.right() - 84.), "narration-mic", "", &mut settings.mic, &self.inputs);
+        }
         if controls::choice(ui, r.with_min_x(r.right() - 78.), t("Obnovit", "Refresh"), false).clicked() {
             self.devices = None;
         }
@@ -238,8 +240,8 @@ impl Panel {
         controls::decimal(ui, t("Zesílení (dB)", "Gain (dB)"), &mut settings.gain, -20., 30., 0.5, 1);
         ui.horizontal_wrapped(|ui| {
             controls::checkbox(ui, &mut settings.denoise, t("Potlačit šum", "Noise removal"));
-            controls::checkbox(ui, &mut settings.low_cut, t("Odstranit hučení", "Low cut"));
-            controls::checkbox(ui, &mut settings.leveler, t("Vyrovnat hlasitost", "Leveler"));
+            controls::checkbox(ui, &mut settings.low_cut, t("Odstranit hučení", "Remove low hum"));
+            controls::checkbox(ui, &mut settings.leveler, t("Vyrovnat hlasitost", "Even volume"));
         });
         let half = (width - 6.) / 2.;
         let r = ui.allocate_space(vec2(width, 34.)).1;

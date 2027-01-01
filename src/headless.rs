@@ -3004,19 +3004,19 @@ fn motion_never_hides_or_flashes() {
         );
         raster(&ctx, out, size, &mut tex)
     };
-    let white = |img: &image::RgbImage| {
+    let pill = |img: &image::RgbImage| {
         (0..157)
             .flat_map(|x| (60..260).map(move |y| (x, y)))
-            .filter(|&(x, y)| img.get_pixel(x, y).0.iter().all(|c| *c > 240))
+            .filter(|&(x, y)| img.get_pixel(x, y).0 == [46, 46, 54])
             .count()
     };
     for _ in 0..30 {
         frame(&mut a, vec![]);
     }
-    let full = white(&frame(&mut a, vec![]));
+    let full = pill(&frame(&mut a, vec![]));
     a.go("library");
     for i in 0..15 {
-        let now = white(&frame(&mut a, vec![]));
+        let now = pill(&frame(&mut a, vec![]));
         assert!(now * 10 > full * 9, "frame {i}: {now} of {full}");
     }
     // A notice pushes the page down. The header above it never changes and the
@@ -3113,4 +3113,57 @@ fn stopwatch_place_is_chosen_by_click() {
     frame(&mut a, vec![press(false)]);
     frame(&mut a, vec![]);
     assert_eq!(a.p.watch.place, [2, 2]);
+}
+/// Draws the page of every tool: `QUANT_ALL_TOOLS=<folder>`.
+#[test]
+fn every_tool() {
+    let Ok(path) = std::env::var("QUANT_ALL_TOOLS") else {
+        return;
+    };
+    let only = std::env::var("QUANT_ONLY");
+    for small in [false, true] {
+        let size = if small { vec2(476., 300.) } else { vec2(965., 659.) };
+        let mut a = mock();
+        a.p.en = true;
+        a.p.compact = small;
+        a.items = catalog(true);
+        let ctx = a.a.ctx.clone();
+        let mut tex = HashMap::new();
+        for i in 0..a.items.len() {
+            if only.as_ref().is_ok_and(|ids| !ids.split(' ').any(|id| a.items[i]["id"] == id)) {
+                continue;
+            }
+            a.selected = i;
+            a.tool = Default::default();
+            a.page = a.tool_page(i).into();
+            let mut image = None;
+            for _ in 0..3 {
+                let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() };
+                let out = ctx.run(input, |ctx| a.draw(ctx));
+                image = Some(raster(&ctx, out, size, &mut tex));
+            }
+            let id = a.items[i]["id"].as_str().unwrap();
+            image.unwrap().save(Path::new(&path).join(format!("{i:03}-{id}-{small}.png"))).unwrap();
+        }
+    }
+}
+/// Every question of the percent page fits into the narrowest normal window.
+#[test]
+fn percent_questions_fit_a_narrow_window() {
+    for (en, width) in [(false, 580.), (true, 580.), (true, 640.), (false, 476.), (true, 476.)] {
+        for question in ["0", "1", "2"] {
+            let mut a = mock();
+            (a.p.en, a.p.compact, a.p.free_size) = (en, width < 580., true);
+            a.items = catalog(en);
+            a.selected = a.items.iter().position(|t| t["id"] == "percent").unwrap();
+            a.page = a.tool_page(a.selected).into();
+            a.tool.mode = question.into();
+            let ctx = a.a.ctx.clone();
+            // The page itself checks that nothing is wider than its place.
+            for _ in 0..2 {
+                let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 340.)));
+                let _ = ctx.run(RawInput { screen_rect, ..Default::default() }, |ctx| a.draw(ctx));
+            }
+        }
+    }
 }

@@ -863,26 +863,37 @@ impl App {
             }
             return;
         }
-        let (where_, pick) = split(row(ui, h), if small { 82. } else { 116. });
         let path = p.root.display().to_string();
-        label(ui, where_, &path, TEXT, true);
-        if choice(ui, pick, t("Změnit", "Change"), false).clicked()
-            && let Some(root) = rfd::FileDialog::new().pick_folder()
-        {
+        let mut pick = false;
+        let rescan;
+        if p.scanned {
+            let (where_, change) = split(row(ui, h), if small { 82. } else { 116. });
+            label(ui, where_, &path, TEXT, true);
+            pick = choice(ui, change, t("Změnit", "Change"), false).clicked();
+        } else {
+            let folders = [user_folder(true), user_folder(false)];
+            let mut place = match folders.iter().position(|folder| *folder == p.root) {
+                _ if !real => 0,
+                Some(place) => place,
+                None => 2,
+            };
+            let names = [t("Plocha", "Desktop"), t("Stažené", "Downloads"), t("Jiná složka…", "Other folder…")];
+            pieces::modes(ui, "sorter-folder", &mut place, &names);
+            if real && place == 2 {
+                // A click on the chosen tab is no change, so the path has its own button.
+                let (where_, change) = split(row(ui, h), if small { 82. } else { 116. });
+                label(ui, where_, &path, TEXT, true);
+                pick = choice(ui, change, t("Změnit", "Change"), false).clicked() || folders.contains(&p.root);
+            } else if real && folders[place] != p.root {
+                p.root = folders[place].clone();
+                p.invalidate();
+            }
+        }
+        if pick && let Some(root) = rfd::FileDialog::new().pick_folder() {
             p.root = root;
             p.invalidate();
         }
-        let rescan;
         if !p.scanned {
-            let (a, b) = split(row(ui, h), ui.available_width() * 0.49);
-            if choice(ui, a, t("Plocha", "Desktop"), false).clicked() && real {
-                p.root = user_folder(true);
-                p.invalidate();
-            }
-            if choice(ui, b, t("Stažené", "Downloads"), false).clicked() && real {
-                p.root = user_folder(false);
-                p.invalidate();
-            }
             let count = rules.iter().filter(|r| r.enabled).count();
             let r = row(ui, 19.);
             label(

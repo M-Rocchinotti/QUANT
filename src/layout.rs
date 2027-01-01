@@ -10,6 +10,10 @@ pub const FIELD: Color32 = Color32::from_rgb(25, 25, 29);
 pub const LINE: Color32 = Color32::from_rgb(40, 40, 46);
 pub const TEXT: Color32 = Color32::from_rgb(247, 247, 250);
 pub const MUTED: Color32 = Color32::from_rgb(182, 182, 191);
+/// Something that is there but not important now.
+pub const FAINT: Color32 = Color32::from_rgb(128, 128, 140);
+/// The background of the chosen option. Colour is only for the main action.
+pub const CHOSEN: Color32 = Color32::from_rgb(58, 58, 67);
 pub const DEFAULT_ACCENT: Color32 = Color32::from_rgb(96, 229, 160);
 pub const RED: Color32 = Color32::from_rgb(255, 116, 126);
 static ACCENT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(u32::MAX);
@@ -109,7 +113,10 @@ pub fn theme(ctx: &Context) -> HashMap<String, TextureHandle> {
     ctx.set_fonts(fonts);
     style.visuals = Visuals::dark();
     let v = &mut style.visuals;
-    v.override_text_color = Some(TEXT);
+    // Not `override_text_color`: example texts in empty fields have to look empty.
+    for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open, &mut v.widgets.noninteractive] {
+        w.fg_stroke.color = TEXT;
+    }
     v.interact_cursor = Some(CursorIcon::PointingHand);
     style.interaction.tooltip_delay = 0.8;
     style.interaction.tooltip_grace_time = 0.;
@@ -257,21 +264,11 @@ pub fn choose(ui: &mut Ui, id: &str, label: &str, v: &mut String, choices: &[(St
         })
     {
         let mut current = choices.iter().position(|(key, _)| key == v).unwrap_or(0);
-        let r = ui
-            .allocate_space(vec2(
-                ui.available_width(),
-                if controls::compact(ui) { 31. } else { 40. },
-            ))
-            .1;
-        let w = (r.width() + 6.) / choices.len() as f32;
-        for (i, (_, label)) in choices.iter().enumerate() {
-            let b = Rect::from_min_size(r.min + vec2(i as f32 * w, 0.), vec2(w - 6., r.height()));
-            let active = current == i;
-            if controls::choice(ui, b, label, active).clicked() {
-                current = i;
-                *v = choices[i].0.clone()
-            }
+        let names: Vec<_> = choices.iter().map(|(_, name)| name.as_str()).collect();
+        if controls::tabs(ui, id, &mut current, &names) {
+            *v = choices[current].0.clone();
         }
+        ui.add_space(ui.spacing().item_spacing.y);
     } else {
         let r = ui
             .allocate_space(vec2(
@@ -683,7 +680,7 @@ impl App {
                 }
             }
         }
-        // Light labels, the pill, then dark labels only where the pill is. The
+        // Dim labels, the pill, then bright labels only where the pill is. The
         // text stays readable at every moment of the slide.
         let size = if small { 15. } else { 18. };
         let solid = |rect: Rect| pill.is_some_and(|(at, shown)| at == rect && shown >= 1.);
@@ -696,15 +693,14 @@ impl App {
         }
         if let Some((pill, shown)) = pill {
             let p = ui.painter().with_clip_rect(pill.intersect(ui.clip_rect()));
-            let fill = if calm() { Color32::from_rgb(38, 38, 44) } else { TEXT };
+            // The menu is the frame. It must not be louder than the page.
+            let fill = if calm() { Color32::from_rgb(38, 38, 44) } else { Color32::from_rgb(46, 46, 54) };
             p.rect_filled(pill, if small { 6 } else { 9 }, fill.gamma_multiply(shown));
-            // Grey on grey is unreadable, so the ink changes in one step.
-            let ink = if calm() || shown < 0.45 { TEXT } else { BG };
             for (rect, id, center, _, at, galley) in labels {
                 if rect.intersects(pill) {
-                    self.icon(&p, id, center, size, ink);
-                    p.galley_with_override_text_color(at, galley, ink);
-                    arrow(&p, id, rect, ink);
+                    self.icon(&p, id, center, size, TEXT);
+                    p.galley_with_override_text_color(at, galley, TEXT);
+                    arrow(&p, id, rect, TEXT);
                 }
             }
         }
