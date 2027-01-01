@@ -699,7 +699,8 @@ impl Panel {
         )
         .clicked()
         {
-            net.scan(&settings.ip)
+            net.scan(&settings.ip);
+            voice.rescan();
         }
         let mut monitor = None;
         if mode == "second" {
@@ -807,11 +808,10 @@ impl Panel {
                 ),
             );
         } else {
-            ui.add_space(6.);
-            ui.separator();
+            ui.add_space(10.);
             for (step, heading, hint) in [
                 (
-                    "01",
+                    "1",
                     t("Připojení", "Connect"),
                     t(
                         "Na stejné Wi-Fi otevři QR ve fotoaparátu telefonu. Vyber adresu své domácí sítě.",
@@ -819,7 +819,7 @@ impl Panel {
                     ),
                 ),
                 (
-                    "02",
+                    "2",
                     t("Ověření", "Verify"),
                     t(
                         "Ověř adresu a šestimístný kód. Povol jen svůj telefon. Relace se ukončí při odchodu z nástroje.",
@@ -827,7 +827,7 @@ impl Panel {
                     ),
                 ),
                 (
-                    "03",
+                    "3",
                     t("Použití", "Use"),
                     match mode {
                         "wifimic" | "wificam" => t(
@@ -853,11 +853,7 @@ impl Panel {
                     },
                 ),
             ] {
-                ui.horizontal(|ui| {
-                    ui.colored_label(green(), step);
-                    ui.strong(heading);
-                });
-                ui.colored_label(MUTED, hint);
+                pieces::step(ui, step, heading, hint);
             }
         }
     }

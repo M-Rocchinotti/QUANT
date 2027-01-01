@@ -164,7 +164,19 @@ impl App {
         let s = &mut self.rescue;
         let mut start = None;
         ui.add_enabled_ui(!self.busy, |ui| {
-            if action_cell(ui, tr(en, "Vybrat složku", "Choose folder"), false)
+            let small = controls::compact(ui);
+            let pick = if s.root.is_none() {
+                pieces::drop_zone(
+                    ui,
+                    if small { 60. } else { 150. },
+                    tr(en, "Vybrat složku", "Choose folder"),
+                    tr(en, "Porovná i soubory v podsložkách", "Also compares the files in its subfolders"),
+                )
+                .clicked()
+            } else {
+                action_cell(ui, tr(en, "Změnit složku", "Change folder"), false)
+            };
+            if pick
                 && let Some(root) = rfd::FileDialog::new().pick_folder()
             {
                 s.root = Some(root);
@@ -187,7 +199,7 @@ impl App {
             if before != s.mode {
                 s.scan = Default::default();
             }
-            ui.label(tr(
+            ui.colored_label(layout::MUTED, tr(
  en,
  "Přesné kopie podle SHA-256. Podobnost fotek a videí je odhad. Nic se nemaže.",
  "Exact copies use SHA-256. Photo and video similarity is approximate. Nothing is deleted.",

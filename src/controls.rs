@@ -1,5 +1,5 @@
 use super::*;
-use layout::{BG, FIELD, MUTED, TEXT};
+use layout::{BG, CHOSEN, FIELD, MUTED, TEXT};
 pub fn place(ui: &mut Ui, r: Rect, w: impl Widget) -> Response {
     ui.new_child(
         UiBuilder::new()
@@ -202,22 +202,22 @@ pub fn button(ui: &mut Ui, rect: Rect, label: &str, active: bool, primary: bool)
     );
     if active && child.is_enabled() {
         let w = &mut child.visuals_mut().widgets;
-        for (state, color) in [
-            (&mut w.inactive, TEXT),
-            (&mut w.hovered, Color32::from_rgb(227, 227, 233)),
-            (&mut w.active, Color32::from_rgb(207, 207, 215)),
+        for (state, shade) in [
+            (&mut w.inactive, 0.),
+            (&mut w.hovered, 0.08),
+            (&mut w.active, 0.16),
         ] {
             state.weak_bg_fill = if primary {
-                layout::green().lerp_to_gamma(BG, (247. - color.r() as f32) * 0.004)
+                layout::green().lerp_to_gamma(BG, shade)
             } else {
-                color
+                CHOSEN.lerp_to_gamma(TEXT, shade)
             };
             state.bg_stroke = Stroke::NONE;
         }
     }
     let ink = if !child.is_enabled() {
         TEXT
-    } else if active {
+    } else if active && primary {
         BG
     } else {
         TEXT
@@ -226,6 +226,8 @@ pub fn button(ui: &mut Ui, rect: Rect, label: &str, active: bool, primary: bool)
         .font(font(if compact(ui) { 12.5 } else { 14. }, true))
         .color(ink);
     soften(&mut child);
+    // The given place decides the height, also for small buttons.
+    child.spacing_mut().interact_size = Vec2::ZERO;
     child.set_max_size(rect.size());
     let response = child.add(Button::new(text).truncate().min_size(rect.size()));
     if ui
@@ -496,7 +498,7 @@ pub fn tabs(ui: &mut Ui, key: &str, selected: &mut usize, labels: &[&str]) -> bo
     let r = frame.shrink(pad);
     let w = (r.width() + 2.) / labels.len() as f32;
     let mut changed = false;
-    // One pill slides over the labels, which turn dark exactly where it is.
+    // One pill slides over the labels, which turn bright exactly where it is.
     // An unknown value has no pill.
     let rounding = if small { 6 } else { 8 };
     let at = (*selected < labels.len())
@@ -544,7 +546,7 @@ pub fn tabs(ui: &mut Ui, key: &str, selected: &mut usize, labels: &[&str]) -> bo
                 Align2::CENTER_CENTER,
                 *s,
                 f.clone(),
-                Color32::from_rgb(197, 197, 206),
+                MUTED,
             );
         }
         if cover > 0. {
@@ -552,10 +554,10 @@ pub fn tabs(ui: &mut Ui, key: &str, selected: &mut usize, labels: &[&str]) -> bo
         }
     }
     if let Some(pill) = pill {
-        ui.painter().rect_filled(pill, rounding, TEXT);
+        ui.painter().rect_filled(pill, rounding, CHOSEN);
         let p = ui.painter().with_clip_rect(pill.intersect(ui.clip_rect()));
         for (at, label, f) in covered {
-            p.text(at, Align2::CENTER_CENTER, label, f, BG);
+            p.text(at, Align2::CENTER_CENTER, label, f, TEXT);
         }
     }
     changed

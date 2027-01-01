@@ -363,7 +363,7 @@ impl App {
         let width = if self.p.compact { 150. } else { 210. };
         let (_, area) = row(ui, label, "", width, false);
         let key = match self.record.draft.keys[index].as_str() {
-            "" => tr(self.p.en, "Nastavit", "Bind").to_owned(),
+            "" => tr(self.p.en, "Nastavit", "Set shortcut").to_owned(),
             key => key.to_owned(),
         };
         if place(ui, area, Button::new(key).truncate()).clicked() {
@@ -767,7 +767,9 @@ impl App {
             let r = ui
                 .allocate_space(vec2(full, if self.p.compact { 30. } else { 40. }))
                 .1;
-            if controls::choice(ui, r, &summary, false).clicked() {
+            let button = r.with_min_x(r.left() + full * 0.3);
+            ui.painter().text(r.left_center(), Align2::LEFT_CENTER, t("Kvalita", "Quality"), font(13., true), TEXT);
+            if controls::choice(ui, button, &summary, false).clicked() {
                 self.record.tab = 1;
             }
             if !self.p.compact {
@@ -1357,7 +1359,7 @@ impl App {
                         Button::new(if self.record.listen == Some(i) {
                             "…"
                         } else {
-                            t("Nastavit", "Bind")
+                            t("Nastavit", "Set")
                         }),
                     )
                     .clicked()

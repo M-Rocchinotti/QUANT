@@ -1280,6 +1280,8 @@ impl App {
                 t("Jen aktivní aplikace", "Only active apps"),
             );
             let mut shown = 0;
+            // The process number only helps to tell two apps with the same name apart.
+            let names = v.rows.iter().map(|r| r.name.clone()).collect::<Vec<_>>();
             for r in &mut v.rows {
                 if p.only_active && !r.active {
                     continue;
@@ -1287,6 +1289,8 @@ impl App {
                 shown += 1;
                 let name = if r.pid == 0 {
                     t("Systémové zvuky", "System sounds").to_owned()
+                } else if names.iter().filter(|name| **name == r.name).count() == 1 {
+                    r.name.clone()
                 } else {
                     format!("{}  ·  {}", r.name, r.pid)
                 };
@@ -1850,12 +1854,12 @@ fn boost_ui(
         true,
     )
     .clicked();
-    let limits = format!("{}–{} dB", db_text(b.min), db_text(MAX_DB));
+    let limits = format!("{} dB", db_text(b.min));
     let (msg, color) = match plan {
         None => (
             format!(
                 "{} {limits}",
-                t("Zadej hodnotu v rozsahu", "Enter a value in the range")
+                t("Zadej hodnotu alespoň", "Enter a value of at least")
             ),
             RED,
         ),
@@ -1887,9 +1891,9 @@ fn boost_ui(
         }
         _ => (
             format!(
-                "Windows  {} dB   ·   QUANT  {} dB",
-                db_text(b.max),
-                db_text(MAX_DB)
+                "{} {} dB",
+                t("Pro všechny aplikace nejvýš", "For all apps up to"),
+                db_text(b.max)
             ),
             MUTED,
         ),

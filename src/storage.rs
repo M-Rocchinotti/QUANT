@@ -1356,7 +1356,7 @@ impl Panel {
             self.choose = false;
             return;
         }
-        ui.checkbox(&mut self.on_disk, t("Velikost na disku", "Size on disk"))
+        controls::checkbox(ui, &mut self.on_disk, t("Velikost na disku", "Size on disk"))
             .on_hover_text(t(
                 "Pomalejší sken. Když nelze zjistit obsazené místo, použije se délka souboru.",
                 "Slower scan. Falls back to file length when allocation is unavailable.",
@@ -1901,7 +1901,7 @@ impl Panel {
         ui.painter().text(
             row.center(),
             Align2::CENTER_CENTER,
-            ids.len().to_string(),
+            format!("{}: {}", t("Aplikace", "Apps"), ids.len()),
             controls::font(13., true),
             MUTED,
         );
