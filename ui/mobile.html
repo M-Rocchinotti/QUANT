@@ -202,7 +202,7 @@ async function connect(){
   if(mode==='second'&&typeof startMacMirror==='function'){
     try{await startMacMirror()}catch{stopMacMirror()}
   }
-  let revision='',decodeFailures=0;
+  let revision='',decodeFailures=0,tooLong=false;
   if(mode==='second'||mode==='clipboard')while(alive){
     if(document.hidden){await pause(300);continue}
     const headers={'X-Revision':revision};
@@ -215,7 +215,9 @@ async function connect(){
       const text=await r.text();
       if(!alive)return;
       if(el('text').value!==text)el('text').value=text;
-      revision=next;await pause(400)
+      const long=!!r.headers.get('X-Too-Long');
+      if(long!==tooLong)statusLine(long?t('Text na PC je moc dlouhý pro telefon (nejvýš 64 KB).','The text on the PC is too long for the phone (64 KB at most).'):t('Připojeno · Nech stránku otevřenou.','Connected · Keep this page open.'));
+      tooLong=long;revision=next;await pause(400)
     }else{
       const frame=await r.blob();
       if(!alive)return;

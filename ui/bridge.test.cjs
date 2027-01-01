@@ -8,10 +8,10 @@ async function exercise(cfg,mode){
   try{
     write({...cfg,script:null,mode});
     const {url,obs}=await next(),origin=new URL(url).origin;
-    let api=url,revision,policy;
+    let api=url,revision,policy,tooLong;
     const get=(op,data='',status=200,id='c'.repeat(32),source=origin,headers={})=>new Promise((resolve,reject)=>{
       const req=http.request(op?api+op:url,{method:op?'POST':'GET',headers:{Origin:source,'X-QUANT':id,...headers},ca:cfg.cert},r=>{
-        revision=r.headers['x-revision'];
+        revision=r.headers['x-revision'];tooLong=r.headers['x-too-long'];
         if(!op)policy=r.headers['content-security-policy'];
         const parts=[];r.on('data',x=>parts.push(x));r.on('end',()=>{if(r.statusCode!==status)reject(Error(op+' '+r.statusCode));else resolve(Buffer.concat(parts))});
       });req.on('error',reject);req.end(data);
@@ -80,6 +80,11 @@ async function exercise(cfg,mode){
       write({text:'PC to phone'});await new Promise(r=>setTimeout(r,35));
       assert.equal((await get('get')).toString(),'PC to phone');
       await get('get','',204,undefined,undefined,{'X-Revision':revision});
+      // A text that stayed on the PC is marked, so the phone does not look empty by mistake.
+      write({text:'',long:true});await new Promise(r=>setTimeout(r,35));
+      assert.equal((await get('get')).toString(),'');assert.equal(tooLong,'1');
+      write({text:'short again'});await new Promise(r=>setTimeout(r,35));
+      await get('get');assert.equal(tooLong,undefined);
     }else if(mode==='touchpad'){
       await get('put','{"k":"move","x":10}');assert.equal((await next()).input.x,10);
       await get('get','',404);
