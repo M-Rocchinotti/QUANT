@@ -20,7 +20,9 @@ pub struct Form {
     started: bool,
     copied: Option<Instant>,
     frame: FramePreview,
-    input: String,
+    pub(super) input: String,
+    /// YouTube asked for a sign-in.
+    sign_in: bool,
     pub files: Vec<PathBuf>,
     output: String,
     mode: String,
@@ -2074,6 +2076,16 @@ impl App {
         if *option != original_option || f.quality != original_quality {
             self.paths.clear();
         }
+        // Stays after the message is closed.
+        f.sign_in |= engine::wants_sign_in(&self.notice);
+        if id.starts_with("yt") && (self.p.firefox || f.sign_in) {
+            controls::switch(ui, &mut self.p.firefox, tr(en, "Použít přihlášení k YouTube z Firefoxu", "Use the YouTube sign-in from Firefox"));
+            ui.label(RichText::new(tr(
+                en,
+                "Přihlas se na YouTube ve Firefoxu. Stahování pak běží pod tvým účtem a YouTube může účet při mnoha videích omezit.",
+                "Sign in to YouTube in Firefox. Downloads then run under your account, and YouTube may limit an account that loads many videos.",
+            )).color(MUTED).size(if controls::compact(ui) { 12. } else { 13. }));
+        }
         if invalid {
             ui.colored_label(
                 RED,
@@ -2146,6 +2158,7 @@ impl App {
             let paper = f.paper.clone();
             let orientation = f.orientation.clone();
             let quality = if id == "paper" { "high".to_owned() } else { f.quality.clone() };
+            engine::FIREFOX.store(self.p.firefox, std::sync::atomic::Ordering::Relaxed);
             self.work(move |cancel| {
                 let export_pdf = |inputs: &[String]| {
                     quant::mega::images_to_pdf(inputs, &quality, &paper, &orientation, &output, cancel)

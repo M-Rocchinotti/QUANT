@@ -266,6 +266,7 @@ fn preview() {
             ("rename", 0),
             ("player", 0),
             ("notice", 0),
+            ("signin", 0),
             ("converter", 0),
             ("online", 0),
             ("platforms", 0),
@@ -422,6 +423,7 @@ fn preview() {
                     | "shot"
                     | "pairing"
                     | "link"
+                    | "signin"
                     | "sorter"
                     | "isolate"
                     | "vpn"
@@ -474,7 +476,7 @@ fn preview() {
                 "clicker" | "pick" | "points" | "clicksettings" => 1,
                 "rgb" | "profiles" => 65,
                 "converter" => 8,
-                "online" => 9,
+                "online" | "signin" => 9,
                 "contrast" => 5,
                 "password" => 56,
                 "timer" => 63,
@@ -601,6 +603,11 @@ fn preview() {
             a.preview = None;
             a.files = Default::default();
             a.notice.clear();
+            if name == "signin" {
+                a.tool.input = "https://youtu.be/abcdefghijk".into();
+                let error = "Služba teď ověřuje, že nejsi robot. Zkus to později nebo z jiné sítě.";
+                a.notice = record::message(a.p.en, error);
+            }
             if matches!(name, "library" | "selected" | "confirm" | "rename" | "player" | "notice") {
                 a.page = "library".into();
                 if name == "confirm" {
