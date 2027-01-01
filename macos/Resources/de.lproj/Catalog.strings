@@ -366,7 +366,7 @@
 "White border" = "Weißer Rand";
 "Whole screen black in captures" = "Bildschirm bei Aufnahmen schwarz";
 "Wi-Fi Speaker" = "WLAN-Lautsprecher";
-"Word and Excel need LibreOffice, changing a PDF needs Ghostscript. Both are free." = "Word und Excel benötigen LibreOffice, Änderungen an PDFs Ghostscript. Beides ist kostenlos.";
+"Word and Excel need LibreOffice, a smaller PDF needs Ghostscript. Both are free." = "Word und Excel benötigen LibreOffice, eine kleinere PDF braucht Ghostscript. Beides ist kostenlos.";
 "Word and Excel to PDF, text from scans" = "Word und Excel zu PDF, Text aus Scans";
 "Word count" = "Wörter zählen";
 "X (Twitter) → MP3" = "X (Twitter) → MP3";
