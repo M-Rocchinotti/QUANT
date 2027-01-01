@@ -19,7 +19,7 @@ $runtime = Get-ChildItem "$env:ProgramFiles\Microsoft Visual Studio\*\*\VC\Redis
     Sort-Object -Descending -Property FullName | Select-Object -First 1 -ExpandProperty FullName
 if (!$runtime) {throw 'MSVC x64 redistributable DLLs not found.'}
 $tools = @('avcodec-63.dll','avdevice-63.dll','avfilter-12.dll','avformat-63.dll','avutil-61.dll',
-    'FFmpeg-LICENSE.txt','ffmpeg.exe','ffprobe.exe','node.exe','node-LICENSE.txt','nnnoiseless-LICENSE.txt','yt-dlp-LICENSE.txt','onnxruntime-LICENSE.txt','app-icons-LICENSE.txt',
+    'FFmpeg-LICENSE.txt','ffmpeg.exe','ffprobe.exe','node.exe','node-LICENSE.txt','nnnoiseless-LICENSE.txt','yt-dlp-LICENSE.txt','onnxruntime-LICENSE.txt','app-icons-LICENSE.txt','lopdf-LICENSE.txt',
     'onnxruntime.dll','swresample-7.dll','swscale-10.dll','u2netp.onnx','yt-dlp.exe')
 $files = [ordered]@{'QUANT.exe'=$exe; 'LICENSE.txt'=(Join-Path $PSScriptRoot 'LICENSE'); 'THIRD_PARTY.md'=(Join-Path $PSScriptRoot 'THIRD_PARTY.md'); 'README.md'=(Join-Path $PSScriptRoot 'README.md');'START.txt'=(Join-Path $PSScriptRoot 'START.txt')}
 foreach ($name in @('mcp.cjs','en.json')) {$files["tools/$name"]=Join-Path $PSScriptRoot "ui\$name"}

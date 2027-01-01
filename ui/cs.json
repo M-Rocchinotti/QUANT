@@ -1446,12 +1446,12 @@
     "title": "Dokumenty",
     "sub": "Word a Excel do PDF, text ze skenů",
     "type": "file",
-    "tags": "word excel docx xlsx pdf převod komprese obrázek stránky png jpg ocr sken text dokument spojit sloučit rozdělit",
+    "tags": "word excel docx xlsx pdf převod komprese obrázek stránky png jpg ocr sken text dokument spojit sloučit rozdělit otočit přeházet smazat heslo zamknout odemknout vodoznak číslování čísla",
     "group": "utils",
     "category": "other",
     "opt": "to-pdf",
     "action": "Spustit",
-    "hint": "Word a Excel potřebují LibreOffice, úpravy PDF potřebují Ghostscript. Obojí je zdarma.",
+    "hint": "Word a Excel potřebují LibreOffice, zmenšení PDF Ghostscript. Obojí je zdarma.",
     "formats": "PDF, Word, Excel, PowerPoint, obrázky"
   },
   {

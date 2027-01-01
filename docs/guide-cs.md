@@ -62,6 +62,15 @@ V **Oblíbených** zvol **+ Složka**, zadej název a klikni na **Vytvořit**. N
 
 Při převodu obrázků do PDF vyber A4, Letter nebo velikost podle obrázku a orientaci stránky. Pro více obrázků zaškrtni **Spojit do jednoho PDF**. Stránky se přidávají v pořadí vybraných souborů. Při zmenšení PDF zvol rozlišení obrázků od 72 do 300 DPI. Nižší hodnota obvykle znamená menší soubor a méně detailů.
 
+Další úpravy PDF ve Windows nepotřebují žádný jiný program. Vstupní soubor se nemění, vždy vznikne nový.
+
+- **Stránky:** napiš je v novém pořadí, např. `3, 1, 5-7, 10-8`. Volba **Všechny kromě nich** napsané stránky vynechá. Vybrané stránky můžeš otočit doprava o 90°, 180° nebo 270°, případně jen některé z nich.
+- **Spojit PDF:** pořadí souborů změníš přetažením nebo šipkou ↑. Záložky se do spojeného souboru nepřenášejí.
+- **Heslo:** přidá heslo (AES-256), bez kterého se PDF neotevře, nebo ho odebere, když ho znáš. Zapomenuté heslo obnovit nejde. Vestavěné vykreslování PDF ve Windows 10 tento druh hesla neumí. Použij například Edge, Chrome nebo Adobe Reader.
+- **Čísla stránek** dole uprostřed a **vodoznak** jedním řádkem šikmo přes stránku.
+
+Chráněné PDF je potřeba nejdřív odemknout v akci **Heslo**. Po úpravě přestane platit elektronický podpis.
+
 V nástroji **Snímek z videa** vyber soubor, klikni na **Zakrýt oblast** a tažením označ až osm míst. Obdélník přesuneš tažením uvnitř, velikost změníš za pravý dolní roh. Výběr platí pro celou délku videa. Citlivé údaje zakryj černou, rozmazání může ponechat čitelný text. **Uložit zakrytou kopii** vytvoří novou MP4 s první zvukovou stopou, pokud je k dispozici. Před sdílením zkontroluj celý výsledek.
 
 ## Mapa disku a Odinstalace

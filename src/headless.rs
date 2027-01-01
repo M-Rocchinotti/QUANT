@@ -347,6 +347,11 @@ fn preview() {
             ("netrun", 0),
             ("paper", 0),
             ("favorites", 0),
+            ("pdfpages", 0),
+            ("pdfmerge", 0),
+            ("pdflock", 0),
+            ("pdfnumber", 0),
+            ("pdfmark", 0),
             ("downloads", 0),
             ("hello", 0),
             ("updated", 0),
@@ -440,7 +445,7 @@ fn preview() {
                     | "narration"
                     | "instagramvideo"
                     | "instagramaudio"
-                    | "fit" | "voicesplit" | "reframe" | "duplicate" | "restore" | "limiter" | "downloads" | "netcheck" | "netrun" | "paper" | "symbols" | "cover"
+                    | "fit" | "voicesplit" | "reframe" | "duplicate" | "restore" | "limiter" | "downloads" | "netcheck" | "netrun" | "paper" | "pdfpages" | "pdfmerge" | "pdflock" | "pdfnumber" | "pdfmark" | "symbols" | "cover"
                     | "wifimic"
                     | "wificam"
                     | "touchpad"
@@ -538,7 +543,7 @@ fn preview() {
                 "limiter" | "downloads" => 91,
                 "screenshot" => 98,
                 "netcheck" | "netrun" => 99,
-                "paper" => 100,
+                "paper" | "pdfpages" | "pdfmerge" | "pdflock" | "pdfnumber" | "pdfmark" => 100,
                 "symbols" => 101,
                 "cover" => 102,
                 "isolate" => 104,
@@ -689,6 +694,20 @@ fn preview() {
                     let f = ctx.run(RawInput { screen_rect, events, ..Default::default() }, |ctx| a.draw(ctx));
                     raster(&ctx, f, size, &mut tex);
                 }
+            }
+            let pdf_action = match name {
+                "pdfpages" => "pdf-pages",
+                "pdfmerge" => "pdf-merge",
+                "pdflock" => "pdf-password",
+                "pdfnumber" => "pdf-number",
+                "pdfmark" => "pdf-mark",
+                _ => "",
+            };
+            if !pdf_action.is_empty() {
+                a.tool.demo(pdf_action);
+                a.p.options.insert("paper".into(), pdf_action.into());
+            } else {
+                a.p.options.remove("paper");
             }
             for _ in 0..3 {
                 let f = ctx.run(
