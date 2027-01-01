@@ -622,6 +622,55 @@ fn preview() {
     }
 }
 #[test]
+fn a_long_library_scrolls_to_its_last_file() {
+    use eframe::egui::{Event as E, MouseWheelUnit};
+    for (compact, size) in [(true, vec2(476., 300.)), (false, vec2(980., 660.))] {
+        let mut a = mock();
+        a.auto = true;
+        a.p.compact = compact;
+        a.page = "library".into();
+        a.lib = (0..500)
+            .map(|i| engine::Entry {
+                name: format!("Clip {i:03}.mp4"),
+                path: format!("{i}.mp4").into(),
+                kind: "clip",
+                size: 1,
+                modified: 1,
+            })
+            .collect();
+        let ctx = a.a.ctx.clone();
+        let mut frame = |events: Vec<E>| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                events,
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| a.draw(ctx));
+            out.shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    Shape::Text(t) if s.clip_rect.contains(t.pos) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let wheel = |y| E::MouseWheel {
+            unit: MouseWheelUnit::Point,
+            delta: vec2(0., y),
+            modifiers: Default::default(),
+        };
+        let over = E::PointerMoved(pos2(size.x * 0.6, size.y * 0.6));
+        assert!(frame(vec![over.clone()]).contains(&"Clip 000.mp4".to_owned()));
+        frame(vec![over, wheel(-1e6)]);
+        let mut seen = vec![];
+        for _ in 0..60 {
+            seen = frame(vec![]);
+        }
+        assert!(seen.contains(&"Clip 499.mp4".to_owned()), "{seen:?}");
+        assert!(!seen.contains(&"Clip 000.mp4".to_owned()));
+    }
+}
+#[test]
 fn navigation_without_window() {
     let mut a = mock();
     a.p.free_size = false;
