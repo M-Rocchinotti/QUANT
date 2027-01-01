@@ -1105,6 +1105,8 @@ fn gif_limits_the_input_before_building_the_palette() {
 }
 
 /// Errors start in Czech. The rest of the line, a file or a reason, stays.
+/// Shown instead of the technical text about input which can't be decoded.
+pub(crate) const UNREADABLE: &str = "Soubor nejde přečíst. Může být prázdný, poškozený nebo mít špatnou příponu.";
 const ENGLISH: &[(&str, &str)] = &[
     ("Vyber existující místní soubor.", "Choose a file that exists on this PC."),
     ("Zadej odkaz nebo text.", "Enter a link or text."),
@@ -1121,6 +1123,8 @@ const ENGLISH: &[(&str, &str)] = &[
     ("Zrušeno", "Cancelled"),
     ("Nelze spustit", "Can't start"),
     ("Převod se nepovedl.", "The conversion failed."),
+    (UNREADABLE, "The file can't be read. It may be empty, damaged or have the wrong extension."),
+    ("Na disku není místo.", "There isn't enough space on the disk."),
     ("Video není dostupné. Zkus jiné veřejné video.", "This video is unavailable. Try another public video."),
     ("Služba teď ověřuje, že nejsi robot. Zkus to později nebo z jiné sítě.", "The service is checking that you're not a robot. Try later or from another network."),
     ("Služba vyžaduje přihlášení. Zkus jiné veřejné video.", "The service wants a sign-in. Try another public video."),
@@ -1204,6 +1208,9 @@ pub(crate) fn run(cmd: Command, dir: &Path, cancel: &AtomicBool) -> Result<()> {
     let report = Path::new(cmd.get_program())
         .file_name()
         .is_some_and(|s| s == tool_file_name("yt-dlp.exe").as_str());
+    let ffmpeg = Path::new(cmd.get_program())
+        .file_name()
+        .is_some_and(|s| s == tool_file_name("ffmpeg.exe").as_str());
     let mut cmd = hidden(cmd);
     // Keep subprocesses such as the FFmpeg instance started by yt-dlp
     // in the same private group so cancellation reaches the entire job.
@@ -1260,6 +1267,18 @@ pub(crate) fn run(cmd: Command, dir: &Path, cancel: &AtomicBool) -> Result<()> {
             }
             if details.contains("Output file is empty") || details.contains("Empty output") {
                 return Err("Výsledek je prázdný.".into());
+            }
+            // FFmpeg's own text is for developers, not for the window.
+            if ffmpeg {
+                let unreadable = ["Invalid data found", "moov atom not found", "Error opening input"];
+                return Err(if details.contains("No space left on device") {
+                    "Na disku není místo."
+                } else if unreadable.iter().any(|text| details.contains(text)) {
+                    UNREADABLE
+                } else {
+                    "Převod se nepovedl."
+                }
+                .into());
             }
             let line = details
                 .lines()
@@ -1883,7 +1902,7 @@ pub fn open_picture(file: &Path) -> Result<image::DynamicImage> {
             ])
             .output()
             .map_err(err)?;
-        image::load_from_memory(&out.stdout).map_err(err)
+        image::load_from_memory(&out.stdout).map_err(|_| "Tento formát obrázku nelze otevřít.".into())
     })
 }
 
@@ -2118,4 +2137,30 @@ fn a_thumbnail_of_wide_pixels_is_not_squeezed() {
     assert!(made.success());
     let thumb = thumbnail(&src, &dir.path().join("cache")).unwrap();
     assert_eq!(image::image_dimensions(thumb).unwrap(), (480, 270));
+}
+
+#[test]
+fn unreadable_files_get_a_plain_message() {
+    let tmp = tempfile::tempdir().unwrap();
+    // The second half is missing, as after a broken download.
+    let cut = b"\0\0\0\x18ftypisom\0\0\x02\0isomiso2\0\0\x10\0mdat\x01\x02";
+    let files: [(&str, &[u8]); 7] = [("empty.mp4", b""), ("text.mp4", b"hello"), ("cut.mp4", cut), ("empty.mp3", b""),
+        ("text.srt", b"hello"), ("text.png", b"hello"), ("text.jpg", b"hello")];
+    let plain = |e: &str| assert!(english(e) != e && !e.contains('@'), "{e}");
+    for (name, data) in files {
+        let src = tmp.path().join(name);
+        fs::write(&src, data).unwrap();
+        let tools: &[(&str, &str)] = match name.rsplit('.').next().unwrap() {
+            "png" | "jpg" => &[("convert", "png"), ("mega", "jpg:normal"), ("mega", "ico:high")],
+            "srt" => &[("mega", "vtt:normal")],
+            _ => &[("compress", "23"), ("mute", ""), ("mega", "mp4:normal"), ("cut", "mp4:normal:0-1:0"), ("fit", "1")],
+        };
+        for (kind, option) in tools {
+            let job = Job { kind: (*kind).into(), option: (*option).into(), source: src.to_string_lossy().into() };
+            plain(&process(job, &tmp.path().join("out"), &AtomicBool::new(false)).unwrap_err());
+        }
+        if !name.ends_with("srt") {
+            plain(&open_picture(&src).unwrap_err());
+        }
+    }
 }

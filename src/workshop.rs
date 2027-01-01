@@ -36,11 +36,12 @@ pub(crate) fn probe(src: &Path, dir: &Path, cancel: &AtomicBool) -> Result<(f64,
     .output()
     .map_err(err)?;
     let data: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(err)?;
+    // A damaged or empty file has no length to work with.
     let duration = data["format"]["duration"]
         .as_str()
         .and_then(|s| s.parse::<f64>().ok())
         .filter(|v| v.is_finite() && *v > 0.)
-        .ok_or("Missing video duration")?;
+        .ok_or(crate::engine::UNREADABLE)?;
     let audio = data["streams"]
         .as_array()
         .is_some_and(|s| s.iter().any(|t| t["codec_type"] == "audio"));
