@@ -8,9 +8,9 @@ Z [veřejného vydání](https://github.com/noqter/QUANT/releases/latest) si st�
 
 ## První spuštění
 
-Průvodce má čtyři stránky. Použij kolečko, šipky, tečky nebo tlačítka. Esc ho přeskočí. Nová instalace ho nabídne při prvním spuštění, na stávajícím PC ho otevřeš v **Nastavení → Obecné → Spustit průvodce**. Jazyk přepneš kliknutím na **Čeština / English** dole v boční nabídce nebo ve stejné záložce. Najdeš tam spouštění po přihlášení do Windows a přepínač pro uvítací okno. Po startu Windows se otevře okno s pozdravem, zavřeš ho křížkem (QUANT běží dál u hodin) nebo tlačítkem Pokračovat.
+Průvodce má čtyři stránky. Použij kolečko, šipky, tečky nebo tlačítka. Esc ho přeskočí. Nová instalace ho nabídne při prvním spuštění, na stávajícím PC ho otevřeš v **Nastavení → Obecné → Aktualizace a o aplikaci → Spustit průvodce**. Jazyk přepneš kliknutím na **Čeština / English** dole v boční nabídce nebo v **Obecné → Okno a jazyk**. V kategorii **Spuštění a zavření** najdeš spouštění po přihlášení do Windows a přepínač pro uvítací okno. Po startu Windows se otevře okno s pozdravem, zavřeš ho křížkem (QUANT běží dál u hodin) nebo tlačítkem Pokračovat.
 
-Výchozí nastavení zapíná klipování na pozadí. V **Nástroje → Klipování** ho můžeš zastavit, v **Nastavení → Obecné** můžeš vypnout klipy po spuštění.
+Výchozí nastavení zapíná klipování na pozadí. V **Nástroje → Klipování** ho můžeš zastavit, v **Nastavení → Obecné → Nahrávání a klipy** můžeš vypnout klipy po spuštění.
 
 ## Přenos na jiné PC
 
@@ -236,7 +236,7 @@ Po spuštění se automaticky začne plnit historie posledních 30 sekund. Při 
 
 - Pro uložení použij svoji zkratku nebo pravým tlačítkem na ikonu u hodin vyber **Uložit klip**. Na čisté instalaci je výchozí zkratka Ctrl+Alt+F10. Uložené klipy najdeš v **Knihovně**.
 - Na kartě **Nástroje → Klipování → Paměť** vyber délku. Předvolby se použijí ihned. Kliknutím na zkratku můžeš nastavit novou a potvrdit ji tlačítkem **Použít nastavení**. Pokročilé volby umožňují změnit limit paměti i způsob zpracování videa.
-- Přepínač na kartě **Start** nebo výchozí zkratka Ctrl+Alt+F8 pozastaví klipy do dalšího spuštění. Pro trvalé vypnutí automatického klipování vypni **Nastavení → Klipy po spuštění**. Křížek standardně okno skryje. V **Nastavení → Obecné → Ukončit při zavření** lze místo toho křížkem i Alt+F4 ukončit celou aplikaci včetně klipů a nahrávání. Aplikaci vypneš přes **Ukončit** v nabídce u hodin.
+- Přepínač na kartě **Start** nebo výchozí zkratka Ctrl+Alt+F8 pozastaví klipy do dalšího spuštění. Pro trvalé vypnutí automatického klipování vypni **Nastavení → Obecné → Nahrávání a klipy → Klipy po spuštění**. Křížek standardně okno skryje. V **Nastavení → Obecné → Spuštění a zavření → Ukončit při zavření** lze místo toho křížkem i Alt+F4 ukončit celou aplikaci včetně klipů a nahrávání. Aplikaci vypneš přes **Ukončit** v nabídce u hodin.
 - Pro souvislé nahrávání použij **Spustit záznam** nebo výchozí Ctrl+Alt+F9. Přepnutí režimu nebo zdroje může historii klipů vyprázdnit. Při nahrávání do souboru je potřeba před změnou videa záznam zastavit.
 - Pokud zvolíš konkrétní okno místo monitoru, po restartu ho vyber znovu. Windows může použít jeho původní identifikátor pro jinou aplikaci.
 
@@ -258,7 +258,7 @@ Zkratka pro klip funguje i s přidrženým Shiftem nebo Ctrl. Při změně reži
 
 ## Vzhled a chování
 
-V **Nastavení → Vzhled** změníš barvu, rychlost animací, stránku po otevření, pořadí nástrojů a roh i krytí ukazatele záznamu. Tlačítko **Výchozí vzhled** vrátí původní stav. Nástroj skryješ pravým tlačítkem v nabídce, hledání ho najde i potom.
+Nastavení je rozdělené do kategorií. Kliknutím na název kategorii otevřeš nebo zavřeš. V **Nastavení → Vzhled** změníš barvu, rychlost animací, stránku po otevření, pořadí nástrojů a roh i krytí ukazatele záznamu. Tlačítko **Výchozí vzhled** vrátí původní stav. Nástroj skryješ pravým tlačítkem v nabídce, hledání ho najde i potom.
 
 V **Klipování → Paměť** můžeš nastavit **FPS mimo hru**. Mimo hru a celou obrazovku pak QUANT ukládá méně snímků a šetří grafiku. Nahrávání se to netýká. **Název hry v názvu souboru** přidá ke klipům a záznamům jméno aplikace v popředí.
 

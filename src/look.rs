@@ -1,7 +1,7 @@
 //! Appearance: accent colour, motion, start page, tool order and badges.
 //! The defaults keep the original QUANT look.
 use super::*;
-use controls::{dropdown, hint, number, row, setting};
+use controls::{dropdown, hint, number, row, section, setting};
 use layout::{DEFAULT_ACCENT, TEXT, tr};
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Default)]
@@ -100,196 +100,206 @@ impl App {
         let small = controls::compact(ui);
         let before = self.p.look.clone();
         let look = &mut self.p.look;
-        let step = if small { 24. } else { 32. };
-        let count = ACCENTS.len() + 2;
-        let (_, area) = row(
-            ui,
-            t("Barva", "Accent colour"),
-            "",
-            step * count as f32,
-            true,
-        );
-        let choices = std::iter::once(None).chain(ACCENTS.into_iter().map(Some));
-        for (i, choice) in choices.enumerate() {
-            let c = choice.map_or(DEFAULT_ACCENT, |[r, g, b]| Color32::from_rgb(r, g, b));
-            let at = pos2(area.left() + step * (i as f32 + 0.5), area.center().y);
-            let res = ui
-                .interact(
-                    Rect::from_center_size(at, Vec2::splat(step)),
-                    ui.id().with(("accent", i)),
-                    Sense::click(),
-                )
-                .on_hover_cursor(CursorIcon::PointingHand);
-            let on = look.accent == choice;
-            res.widget_info(|| {
-                WidgetInfo::selected(WidgetType::RadioButton, true, on, format!("#{i}"))
-            });
-            let over = controls::hover(ui.ctx(), res.id, res.hovered() || res.has_focus());
-            let radius = if small { 7. } else { 9. };
-            ui.painter()
-                .circle_filled(at, radius + 3.5, c.gamma_multiply(0.3 * over));
-            ui.painter().circle_filled(at, radius, c);
-            let ring = controls::hover(ui.ctx(), res.id.with("on"), on);
-            if ring > 0. {
-                ui.painter().circle_stroke(
-                    at,
-                    radius + 3.5,
-                    Stroke::new(1.5_f32, TEXT.gamma_multiply(ring)),
+        section(ui, "look-colours", t("Barvy a efekty", "Colours and effects"), t("Barva, animace, klidný vzhled, sklo", "Accent, animations, calm look, glass"), false, |ui| {
+            let step = if small { 24. } else { 32. };
+            let count = ACCENTS.len() + 2;
+            let (_, area) = row(
+                ui,
+                t("Barva", "Accent colour"),
+                "",
+                step * count as f32,
+                true,
+            );
+            let choices = std::iter::once(None).chain(ACCENTS.into_iter().map(Some));
+            for (i, choice) in choices.enumerate() {
+                let c = choice.map_or(DEFAULT_ACCENT, |[r, g, b]| Color32::from_rgb(r, g, b));
+                let at = pos2(area.left() + step * (i as f32 + 0.5), area.center().y);
+                let res = ui
+                    .interact(
+                        Rect::from_center_size(at, Vec2::splat(step)),
+                        ui.id().with(("accent", i)),
+                        Sense::click(),
+                    )
+                    .on_hover_cursor(CursorIcon::PointingHand);
+                let on = look.accent == choice;
+                res.widget_info(|| {
+                    WidgetInfo::selected(WidgetType::RadioButton, true, on, format!("#{i}"))
+                });
+                let over = controls::hover(ui.ctx(), res.id, res.hovered() || res.has_focus());
+                let radius = if small { 7. } else { 9. };
+                ui.painter()
+                    .circle_filled(at, radius + 3.5, c.gamma_multiply(0.3 * over));
+                ui.painter().circle_filled(at, radius, c);
+                let ring = controls::hover(ui.ctx(), res.id.with("on"), on);
+                if ring > 0. {
+                    ui.painter().circle_stroke(
+                        at,
+                        radius + 3.5,
+                        Stroke::new(1.5_f32, TEXT.gamma_multiply(ring)),
+                    );
+                }
+                if res.clicked() {
+                    look.accent = choice;
+                }
+            }
+            let [r, g, b, _] = layout::green().to_array();
+            let mut custom = look.accent.unwrap_or([r, g, b]);
+            let cell = Rect::from_center_size(
+                pos2(area.right() - step * 0.5, area.center().y),
+                Vec2::splat(step - 4.),
+            );
+            let mut picker = ui.new_child(
+                UiBuilder::new()
+                    .max_rect(cell)
+                    .layout(Layout::centered_and_justified(Direction::TopDown)),
+            );
+            picker.spacing_mut().interact_size = cell.size();
+            // from popup.rs: the window closes every picker that is not its own
+            if popup::color_button(&mut picker, "accent", &mut custom) {
+                look.accent = Some(custom);
+            }
+
+            let mut motion = look.motion.to_string();
+            dropdown(
+                ui,
+                "motion",
+                t("Animace", "Animations"),
+                &mut motion,
+                &[
+                    ("0".into(), t("Vypnuté", "Off").into()),
+                    ("60".into(), t("Rychlé", "Fast").into()),
+                    ("100".into(), t("Normální", "Normal").into()),
+                    ("180".into(), t("Plynulé", "Relaxed").into()),
+                ],
+            );
+            look.motion = motion.parse().unwrap_or(100);
+            if !system_motion() {
+                controls::hint(
+                    ui,
+                    t(
+                        "Animace jsou vypnuté v nastavení Windows.",
+                        "Animations are turned off in Windows settings.",
+                    ),
                 );
             }
-            if res.clicked() {
-                look.accent = choice;
-            }
-        }
-        let [r, g, b, _] = layout::green().to_array();
-        let mut custom = look.accent.unwrap_or([r, g, b]);
-        let cell = Rect::from_center_size(
-            pos2(area.right() - step * 0.5, area.center().y),
-            Vec2::splat(step - 4.),
-        );
-        let mut picker = ui.new_child(
-            UiBuilder::new()
-                .max_rect(cell)
-                .layout(Layout::centered_and_justified(Direction::TopDown)),
-        );
-        picker.spacing_mut().interact_size = cell.size();
-        // from popup.rs: the window closes every picker that is not its own
-        if popup::color_button(&mut picker, "accent", &mut custom) {
-            look.accent = Some(custom);
-        }
-
-        let mut motion = look.motion.to_string();
-        dropdown(
-            ui,
-            "motion",
-            t("Animace", "Animations"),
-            &mut motion,
-            &[
-                ("0".into(), t("Vypnuté", "Off").into()),
-                ("60".into(), t("Rychlé", "Fast").into()),
-                ("100".into(), t("Normální", "Normal").into()),
-                ("180".into(), t("Plynulé", "Relaxed").into()),
-            ],
-        );
-        look.motion = motion.parse().unwrap_or(100);
-        if !system_motion() {
-            controls::hint(
+            setting(
                 ui,
-                t(
-                    "Animace jsou vypnuté v nastavení Windows.",
-                    "Animations are turned off in Windows settings.",
-                ),
+                &mut look.calm,
+                t("Klidný vzhled", "Calm look"),
+                t("Méně čar a barev, rychlejší odezva.", "Fewer lines and colours, faster response."),
+                false,
             );
-        }
-        dropdown(
-            ui,
-            "start-page",
-            t("Po otevření ukázat", "Open on"),
-            &mut look.start,
-            &[
-                ("tools".into(), t("Nástroje", "Tools").into()),
-                ("favorites".into(), t("Oblíbené", "Favorites").into()),
-                ("library".into(), t("Knihovna", "Library").into()),
-                ("clipping".into(), t("Klipování", "Clipping").into()),
-                ("capture".into(), t("Nahrávání", "Recording").into()),
-            ],
-        );
-        let orders = [Order::Default, Order::Favorites, Order::Used, Order::Name];
-        let mut order = orders
-            .iter()
-            .position(|o| *o == look.order)
-            .unwrap_or(0)
-            .to_string();
-        dropdown(
-            ui,
-            "tool-order",
-            t("Pořadí nástrojů", "Tool order"),
-            &mut order,
-            &[
-                ("0".into(), t("Výchozí", "Default").into()),
-                ("1".into(), t("Oblíbené první", "Favorites first").into()),
-                ("2".into(), t("Nejpoužívanější", "Most used").into()),
-                ("3".into(), t("Podle abecedy", "Alphabetical").into()),
-            ],
-        );
-        look.order = orders[order.parse::<usize>().unwrap_or(0).min(3)];
-        let mut corner = look.corner.to_string();
-        dropdown(
-            ui,
-            "badge-corner",
-            t("Roh pro stav záznamu", "Capture badge corner"),
-            &mut corner,
-            &[
-                ("0".into(), t("Vpravo nahoře", "Top right").into()),
-                ("1".into(), t("Vlevo nahoře", "Top left").into()),
-                ("2".into(), t("Vpravo dole", "Bottom right").into()),
-                ("3".into(), t("Vlevo dole", "Bottom left").into()),
-            ],
-        );
-        look.corner = corner.parse().unwrap_or(0);
-        number(
-            ui,
-            t("Krytí stavu (%)", "Badge opacity (%)"),
-            &mut look.opacity,
-            20,
-            100,
-        );
-        if look.hidden.is_empty() {
-            hint(
-                ui,
-                t(
-                    "Nástroj skryješ pravým tlačítkem v nabídce. Hledání ho najde i potom.",
-                    "Right-click a tool in the menu to hide it. Search still finds it.",
-                ),
-            );
-        } else {
-            let mut show = false;
-            let label = format!(
-                "{} ({})",
-                t("Skryté nástroje", "Hidden tools"),
-                look.hidden.len()
-            );
+            let mut glass = look.glass;
             if setting(
                 ui,
-                &mut show,
-                &label,
+                &mut glass,
+                t("Liquid glass", "Liquid glass"),
                 t(
-                    "Zapnutím je vrátíš do nabídky.",
-                    "Switch on to bring them back.",
+                    "Průsvitné pozadí s rozmazaným sklem. Zapne se po restartu QUANT. Potřebuje zapnuté efekty průhlednosti ve Windows.",
+                    "A see-through background with frosted glass. It turns on after you restart QUANT. Needs transparency effects in Windows.",
                 ),
                 false,
             ) {
-                look.hidden.clear();
+                look.glass = glass;
             }
-        }
-        setting(
-            ui,
-            &mut look.calm,
-            t("Klidný vzhled", "Calm look"),
-            t("Méně čar a barev, rychlejší odezva.", "Fewer lines and colours, faster response."),
-            false,
-        );
-        let mut glass = look.glass;
-        if setting(
-            ui,
-            &mut glass,
-            t("Liquid glass", "Liquid glass"),
-            t(
-                "Průsvitné pozadí s rozmazaným sklem. Zapne se po restartu QUANT. Potřebuje zapnuté efekty průhlednosti ve Windows.",
-                "A see-through background with frosted glass. It turns on after you restart QUANT. Needs transparency effects in Windows.",
-            ),
-            false,
-        ) {
-            look.glass = glass;
-        }
-        if look.glass {
-            number(ui, t("Hustota skla (%)", "Glass tint (%)"), &mut look.glass_density, 0, 100);
-        }
-        ui.add_space(8.);
+            if look.glass {
+                number(ui, t("Hustota skla (%)", "Glass tint (%)"), &mut look.glass_density, 0, 100);
+            }
+        });
+        section(ui, "look-menu", t("Nabídka nástrojů", "Tool menu"), t("Úvodní stránka, pořadí, skryté nástroje", "First page, order, hidden tools"), false, |ui| {
+            dropdown(
+                ui,
+                "start-page",
+                t("Po otevření ukázat", "Open on"),
+                &mut look.start,
+                &[
+                    ("tools".into(), t("Nástroje", "Tools").into()),
+                    ("favorites".into(), t("Oblíbené", "Favorites").into()),
+                    ("library".into(), t("Knihovna", "Library").into()),
+                    ("clipping".into(), t("Klipování", "Clipping").into()),
+                    ("capture".into(), t("Nahrávání", "Recording").into()),
+                ],
+            );
+            let orders = [Order::Default, Order::Favorites, Order::Used, Order::Name];
+            let mut order = orders
+                .iter()
+                .position(|o| *o == look.order)
+                .unwrap_or(0)
+                .to_string();
+            dropdown(
+                ui,
+                "tool-order",
+                t("Pořadí nástrojů", "Tool order"),
+                &mut order,
+                &[
+                    ("0".into(), t("Výchozí", "Default").into()),
+                    ("1".into(), t("Oblíbené první", "Favorites first").into()),
+                    ("2".into(), t("Nejpoužívanější", "Most used").into()),
+                    ("3".into(), t("Podle abecedy", "Alphabetical").into()),
+                ],
+            );
+            look.order = orders[order.parse::<usize>().unwrap_or(0).min(3)];
+            if look.hidden.is_empty() {
+                hint(
+                    ui,
+                    t(
+                        "Nástroj skryješ pravým tlačítkem v nabídce. Hledání ho najde i potom.",
+                        "Right-click a tool in the menu to hide it. Search still finds it.",
+                    ),
+                );
+            } else {
+                let mut show = false;
+                let label = format!(
+                    "{} ({})",
+                    t("Skryté nástroje", "Hidden tools"),
+                    look.hidden.len()
+                );
+                if setting(
+                    ui,
+                    &mut show,
+                    &label,
+                    t(
+                        "Zapnutím je vrátíš do nabídky.",
+                        "Switch on to bring them back.",
+                    ),
+                    false,
+                ) {
+                    look.hidden.clear();
+                }
+            }
+        });
+        section(ui, "look-badge", t("Stav záznamu na obrazovce", "Recording badge"), t("Roh a krytí", "Corner and opacity"), false, |ui| {
+            let mut corner = look.corner.to_string();
+            dropdown(
+                ui,
+                "badge-corner",
+                t("Roh pro stav záznamu", "Capture badge corner"),
+                &mut corner,
+                &[
+                    ("0".into(), t("Vpravo nahoře", "Top right").into()),
+                    ("1".into(), t("Vlevo nahoře", "Top left").into()),
+                    ("2".into(), t("Vpravo dole", "Bottom right").into()),
+                    ("3".into(), t("Vlevo dole", "Bottom left").into()),
+                ],
+            );
+            look.corner = corner.parse().unwrap_or(0);
+            number(
+                ui,
+                t("Krytí stavu (%)", "Badge opacity (%)"),
+                &mut look.opacity,
+                20,
+                100,
+            );
+        });
         // from sidebar.rs: the handle on the edge of the screen
-        if let Err(e) = sidebar::switch_ui(ui, &self.a, en) {
+        let mut result = Ok(());
+        section(ui, "look-bar", t("Postranní lišta", "Side bar"), t("Místo, uspořádání a vzhled lišty", "Place, arrangement and look of the bar"), false, |ui| {
+            result = sidebar::switch_ui(ui, &self.a, en);
+        });
+        if let Err(e) = result {
             self.notice = record::message(en, &e);
         }
+        ui.add_space(4.);
         if layout::action_cell(ui, t("Výchozí vzhled", "Reset look"), false) {
             *look = Settings {
                 hidden: std::mem::take(&mut look.hidden),
