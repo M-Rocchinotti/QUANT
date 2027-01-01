@@ -196,13 +196,12 @@ pub fn filters(job: &Job, cmd: &mut Command) -> Result<()> {
             "19",
             "-pix_fmt",
             "yuv420p",
-            "-c:a",
-            "aac",
             "-b:a",
             "192k",
             "-movflags",
             "+faststart",
         ]);
+        cmd.args(crate::engine::AAC);
     }
     Ok(())
 }
@@ -305,4 +304,26 @@ fn right_channel_of_any_layout() {
         let level: f64 = log.split("max_volume:").nth(1).and_then(|v| v.split_whitespace().next()?.parse().ok()).unwrap();
         assert!((level - expected).abs() < 1.0, "{name} {level}");
     }
+}
+
+#[test]
+fn silent_stretches_do_not_stall_the_aac_encoder() {
+    use std::{process::Command, sync::{Arc, atomic::{AtomicBool, Ordering}}};
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("beep.mp4");
+    // Mono sound which is silent except for one short beep.
+    let made = crate::engine::hidden(Command::new(crate::engine::tool("ffmpeg.exe")))
+        .args(["-v", "error", "-f", "lavfi", "-i", "color=black:s=64x64:r=10:d=4", "-f", "lavfi", "-i"])
+        .arg("aevalsrc=if(between(t\\,2\\,2.1)\\,sin(2*PI*1000*t)\\,0):s=44100:d=4")
+        .args(["-c:v", "libx264", "-c:a", "pcm_f32le", "-f", "mov"])
+        .arg(&src).status().unwrap();
+    assert!(made.success());
+    let stop = Arc::new(AtomicBool::new(false));
+    let guard = stop.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+        guard.store(true, Ordering::SeqCst);
+    });
+    let job = crate::engine::Job { kind: "mp4".into(), source: src.to_string_lossy().into(), option: "x".into() };
+    crate::engine::process(job, dir.path(), &stop).unwrap();
 }
