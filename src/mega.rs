@@ -587,6 +587,10 @@ fn render(
             }
         } else {
             c.args(["-map", "0:V:0", "-map", "0:a:0?", "-vf", &filter]);
+            // AVI cannot note a late start of the sound, so silence fills it.
+            if ext == "avi" {
+                c.args(["-af", "aresample=first_pts=0"]);
+            }
         }
         c.args(["-pix_fmt", "yuv420p"]);
         match ext {
@@ -1308,4 +1312,23 @@ fn a_very_long_picture_becomes_an_icon() {
         assert_eq!(icon.dimensions(), (256, 256));
         assert_eq!(icon.get_pixel(127, 127).0, [255, 0, 0, 255]);
     }
+}
+
+#[test]
+fn an_avi_keeps_sound_which_starts_late() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ffmpeg = |args: &[&str]| {
+        let out = crate::engine::hidden(std::process::Command::new(tool("ffmpeg.exe")))
+            .args(["-v", "error", "-nostdin", "-y"]).args(args).current_dir(tmp.path()).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        out.stdout
+    };
+    // The sound starts a second late and beeps two seconds in.
+    ffmpeg(&["-f", "lavfi", "-i", "color=black:s=64x48:r=25:d=4", "-itsoffset", "1", "-f", "lavfi", "-i",
+        "aevalsrc='if(between(t,1,1.2),0.5*sin(6283*t),0)':s=48000:d=3", "-c:v", "libx264", "-c:a", "aac", "late.mkv"]);
+    let job = crate::engine::Job { kind: "mega".into(), source: tmp.path().join("late.mkv").to_string_lossy().into(), option: "avi:high".into() };
+    let out = crate::engine::process(job, &tmp.path().join("out"), &AtomicBool::new(false)).unwrap();
+    let samples = ffmpeg(&["-i", out.to_str().unwrap(), "-map", "0:a", "-ac", "1", "-ar", "8000", "-f", "u8", "-"]);
+    let beep = samples.iter().position(|&s| s.abs_diff(128) > 8).unwrap() as f64 / 8000.;
+    assert!((beep - 2.).abs() < 0.1, "{beep}");
 }
