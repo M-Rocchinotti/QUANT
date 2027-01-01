@@ -54,6 +54,7 @@
 "Testing phone sound…" = "Ton auf dem Smartphone wird getestet …";
 "Text for the active PC window" = "Text für das aktive Fenster auf dem Mac";
 "The phone could not play the test tone." = "Der Testton konnte nicht abgespielt werden.";
+"The text on the PC is too long for the phone (64 KB at most)." = "Der Text auf dem Mac ist zu lang für das Telefon (höchstens 64 KB).";
 "Trusted HTTPS required." = "Eine vertrauenswürdige HTTPS-Verbindung ist erforderlich.";
 "Try again" = "Erneut versuchen";
 "Turn sound off" = "Ton ausschalten";
