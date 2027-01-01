@@ -45,28 +45,40 @@ fn close(ctx: &Context) {
 
 fn dialog(ctx: &Context, id: Id, small: bool, width: f32, content: impl FnOnce(&mut Ui) -> bool) {
     let pad = if small { 12 } else { 18 };
-    let frame = Frame::new()
+    modal(ctx, Modal::default_area(id), frame(pad), |ui| {
+        ui.set_width(width.min(ctx.screen_rect().width() - 2. * pad as f32 - 20.));
+        ui.spacing_mut().item_spacing = Vec2::splat(if small { 7. } else { 11. });
+        ui.spacing_mut().interact_size = vec2(24., if small { 26. } else { 34. });
+        ui.style_mut()
+            .text_styles
+            .insert(TextStyle::Body, font(if small { 13. } else { 14. }, false));
+        content(ui)
+    });
+}
+/// A list that hangs at a place in the window. It closes when `content` returns true.
+pub fn below(ctx: &Context, id: Id, at: Pos2, width: f32, content: impl FnOnce(&mut Ui) -> bool) {
+    let area = Modal::default_area(id).anchor(Align2::LEFT_TOP, at.to_vec2());
+    modal(ctx, area, frame(6), |ui| {
+        ui.set_width(width);
+        content(ui)
+    });
+}
+fn frame(pad: i8) -> Frame {
+    Frame::new()
         .fill(PANEL)
         .corner_radius(14)
         .stroke(Stroke::new(1_f32, Color32::from_rgb(63, 64, 73)))
-        .inner_margin(pad);
-    let response = Modal::new(id)
+        .inner_margin(pad)
+}
+fn modal(ctx: &Context, area: Area, frame: Frame, content: impl FnOnce(&mut Ui) -> bool) {
+    let response = Modal::new(area.layer().id)
         .area(
-            Modal::default_area(id)
-                .fade_in(ctx.style().animation_time > 0.)
+            area.fade_in(ctx.style().animation_time > 0.)
                 .constrain_to(ctx.screen_rect()),
         )
         .backdrop_color(Color32::from_black_alpha(SHADE))
         .frame(frame)
-        .show(ctx, |ui| {
-            ui.set_width(width.min(ctx.screen_rect().width() - 2. * pad as f32 - 20.));
-            ui.spacing_mut().item_spacing = Vec2::splat(if small { 7. } else { 11. });
-            ui.spacing_mut().interact_size = vec2(24., if small { 26. } else { 34. });
-            ui.style_mut()
-                .text_styles
-                .insert(TextStyle::Body, font(if small { 13. } else { 14. }, false));
-            content(ui)
-        });
+        .show(ctx, content);
     if response.inner || response.backdrop_response.clicked() {
         close(ctx);
     }

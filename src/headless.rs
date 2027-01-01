@@ -344,6 +344,7 @@ fn preview() {
             ("pdflock", 0),
             ("pdfnumber", 0),
             ("pdfmark", 0),
+            ("favorites", 0),
             ("downloads", 0),
             ("hello", 0),
             ("updated", 0),
@@ -641,6 +642,18 @@ fn preview() {
             } else {
                 a.p.options.remove("paper");
             }
+            a.p.favs.clear();
+            a.p.favorite_folders.clear();
+            if name == "favorites" {
+                a.page = "favorites".into();
+                favorite_demo(&mut a);
+                let pos = if small { pos2(108., 87.) } else { pos2(157., 151.) };
+                for events in [vec![], press(pos, true), press(pos, false)] {
+                    let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, size));
+                    let f = ctx.run(RawInput { screen_rect, events, ..Default::default() }, |ctx| a.draw(ctx));
+                    raster(&ctx, f, size, &mut tex);
+                }
+            }
             for _ in 0..3 {
                 let f = ctx.run(
                     RawInput {
@@ -671,8 +684,8 @@ fn preview() {
                         }
                     },
                 );
-                // The update notice is a modal over the page.
-                if name != "updated" {
+                // The update notice and the favorites list are modals over the page.
+                if !matches!(name, "updated" | "favorites") {
                     label_audit(&f, name, a.selected, size);
                 }
                 let img = raster(&ctx, f, size, &mut tex);
@@ -773,6 +786,59 @@ fn a_held_slider_is_saved_after_the_release() {
     a.p.look.corner = 3;
     a.persist();
     assert!(a.p != a.last, "written while the button is still down");
+}
+/// The primary mouse button goes down or up at this place.
+fn press(pos: Pos2, pressed: bool) -> Vec<eframe::egui::Event> {
+    let button = eframe::egui::Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Default::default() };
+    vec![eframe::egui::Event::PointerMoved(pos), button]
+}
+/// Six favorites, two of them in a folder.
+fn favorite_demo(a: &mut App) {
+    a.p.favs = ["capture", "ytvideo", "disk", "qr", "ocr", "translate"].map(String::from).into();
+    a.p.favorite_folders = ["Screen".to_owned()].into();
+    a.p.favorite_locations = ["ocr", "translate"].map(|id| (id.to_owned(), "Screen".to_owned())).into();
+}
+/// The arrow opens the list, a favorite opens its tool and Escape changes nothing.
+#[test]
+fn favorites_dropdown() {
+    for (compact, size, arrow) in [(true, vec2(476., 300.), pos2(108., 87.)), (false, vec2(965., 659.), pos2(157., 151.))] {
+        let mut a = mock();
+        a.p.compact = compact;
+        a.p.free_size = false;
+        let ctx = a.a.ctx.clone();
+        let menu = Id::new("favorites-menu");
+        let open = || ctx.memory(|m| m.is_popup_open(menu));
+        let frame = |a: &mut App, events: Vec<eframe::egui::Event>| {
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, size));
+            let _ = ctx.run(RawInput { screen_rect, events, ..Default::default() }, |ctx| a.draw(ctx));
+        };
+        let click = |a: &mut App, pos: Pos2| {
+            frame(a, press(pos, true));
+            frame(a, press(pos, false));
+            frame(a, vec![]);
+        };
+        frame(&mut a, vec![]);
+        // Without favorites the whole row opens the page.
+        click(&mut a, arrow);
+        assert_eq!((a.page.as_str(), open()), ("favorites", false));
+        favorite_demo(&mut a);
+        a.go("library");
+        frame(&mut a, vec![]);
+        click(&mut a, arrow);
+        assert_eq!((a.page.as_str(), open()), ("library", true));
+        let escape = eframe::egui::Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        frame(&mut a, vec![escape]);
+        assert_eq!((a.page.as_str(), open()), ("library", false));
+        click(&mut a, arrow);
+        // The middle of the second entry.
+        click(&mut a, arrow + if compact { vec2(20., 66.) } else { vec2(20., 86.) });
+        assert!(!open());
+        assert!(matches!(a.page.as_str(), "tool" | "capture"), "{}", a.page);
+        assert!(a.p.favs.contains(a.items[a.selected]["id"].as_str().unwrap()));
+        // The label itself still opens the page.
+        click(&mut a, arrow - vec2(60., 0.));
+        assert_eq!((a.page.as_str(), open()), ("favorites", false));
+    }
 }
 #[test]
 fn navigation_without_window() {

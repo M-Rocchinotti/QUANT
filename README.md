@@ -75,7 +75,7 @@ Select any tool name to see its window.
 
 ## First launch
 
-Run **QUANT-Setup.exe**, then open **QUANT** from Start. Press <kbd>Ctrl</kbd> + <kbd>K</kbd> to find a tool. Select its star to pin it to **Favorites**.
+Run **QUANT-Setup.exe**, then open **QUANT** from Start. Press <kbd>Ctrl</kbd> + <kbd>K</kbd> to find a tool. Select its star to pin it to **Favorites**. The arrow next to **Favorites** in the menu opens them from any page.
 
 > [!TIP]
 > QUANT buffers clips in the background by default. To turn this off, go to **Settings → General → Recording and clips → Auto-start clips**.
