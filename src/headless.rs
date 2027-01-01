@@ -1408,6 +1408,35 @@ fn ready_clip_saves_in_one_click() {
     }
 }
 
+/// Another tool opened during a job must not show that job's result as its own.
+#[test]
+fn a_running_job_keeps_its_tab() {
+    let mut a = mock();
+    let find = |a: &App, id: &str| a.items.iter().position(|t| t["id"] == id).unwrap();
+    let (compress, mute) = (find(&a, "compress"), find(&a, "mute"));
+    a.open_tool(compress);
+    let (go, wait) = mpsc::channel::<()>();
+    a.work(move |_| {
+        wait.recv().unwrap();
+        (vec!["small.mp4".into()], String::new())
+    });
+    a.open_tool(mute);
+    assert_eq!(a.tabs.tools(), [compress, mute]);
+    assert!(!a.busy && a.tabs.busy());
+    // Back at the tool, its job still runs.
+    a.open_tool(compress);
+    assert!(a.busy);
+    a.open_tool(mute);
+    go.send(()).unwrap();
+    let now = Instant::now();
+    while a.tabs.busy() && now.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(5));
+        a.events();
+    }
+    assert!(a.paths.is_empty());
+    a.open_tool(compress);
+    assert_eq!(a.paths, [PathBuf::from("small.mp4")]);
+}
 #[test]
 fn tool_tabs_keep_their_own_work() {
     use eframe::egui::Event as E;
