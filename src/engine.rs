@@ -864,6 +864,10 @@ pub(crate) const OMIT_SOURCE_TAGS: [&str; 4] = ["-map_metadata", "-1", "-map_cha
 /// .mpg). How many seconds earlier to seek, and then skip, to start at `at`.
 pub(crate) fn seek_lead(src: &Path, at: f64) -> f64 {
     let ext = src.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+    // The older FFmpeg of Linux systems does not start on time this way either.
+    if cfg!(target_os = "linux") {
+        return 0.;
+    }
     // Longer than the distance between key frames of common cameras and recorders.
     match ext.as_str() {
         "ts" | "mts" | "m2ts" | "mpg" | "mpeg" | "vob" => at.min(15.),
@@ -1245,7 +1249,7 @@ pub(crate) fn run(cmd: Command, dir: &Path, cancel: &AtomicBool) -> Result<()> {
             if details.contains("matches no streams") || details.contains("Output file does not contain any stream") {
                 return Err("Soubor neobsahuje požadovanou stopu.".into());
             }
-            if details.contains("Output file is empty") {
+            if details.contains("Output file is empty") || details.contains("Empty output") {
                 return Err("Výsledek je prázdný.".into());
             }
             let line = details
