@@ -315,12 +315,30 @@ function waitForMedia(res){
   waiting=finish;
   res.once('close',()=>finish(false));
 }
+// The display page asks for its sound separately, so a still picture does not hold it back.
+let listening=null;
+function deliverSound(res){
+  if(!audio.length)return false;
+  reply(res,200,Buffer.concat(audio.splice(0)),'application/octet-stream');
+  return true;
+}
+function waitForSound(res){
+  listening?.(false);
+  const timeout=setTimeout(()=>finish(false),180);
+  function finish(ready){
+    if(listening!==finish)return;
+    clearTimeout(timeout);listening=null;
+    if(!res.destroyed&&(!ready||!deliverSound(res)))reply(res,204);
+  }
+  listening=finish;
+  res.once('close',()=>finish(false));
+}
 function receive(req,res){
   const done=(...args)=>reply(res,...args);
   if('https://'+req.headers.host!==origin)return done(404);
   const mode=config.mode;
   // Only the landing page can be bookmarked. A stale page cannot post to a new session.
-  if(req.method==='GET' && req.url===entry)return done(200,config.html.replace('__MODE__',mode).replace('__LANG__',config.en?'en':'cs').replace('__API__',route),'text/html; charset=utf-8');
+  if(req.method==='GET' && req.url===entry)return done(200,config.html.replace('__MODE__',mode).replace('__LANG__',config.en?'en':'cs').replace('__API__',route).replace('__SOUND__',config.sound?'1':''),'text/html; charset=utf-8');
   if(mode==='portal'&&req.url.startsWith(portalPath))return portal(req,res);
   if(!req.url.startsWith(route))return done(404);
   const action=req.url.slice(route.length);
@@ -356,6 +374,10 @@ function receive(req,res){
     if((mode==='speaker'||mirrorGeneration||req.headers['x-revision']!==String(revision))&&deliver(res))return;
     if(req.headers['x-wait']==='1')return waitForMedia(res);
     return done(204)
+  }
+  if(action==='sound'&&mode==='second'&&config.sound){
+    if(!deliverSound(res))waitForSound(res);
+    return
   }
   if(action==='get'&&mode==='clipboard'){
     if(req.headers['x-revision']===String(revision))return done(204);
@@ -493,14 +515,14 @@ lines.on('line',line=>{
     for(const finish of snapshots)finish(jpeg)
   }
   if(approved&&msg.deck)deck=msg.deck;
-  if(approved&&config.mode==='speaker'&&msg.sound){
+  if(approved&&(config.mode==='speaker'||config.sound)&&msg.sound){
     audio.push(Buffer.from(msg.sound,'base64'));
     if(audio.length>4)audio.shift();
     if(config.shortAudio){
       const size=audio.reduce((n,block)=>n+block.length,0);
       if(size>15360)audio.splice(0,audio.length,Buffer.concat(audio).subarray(size-15360));
     }
-    waiting?.(true)
+    if(config.mode==='speaker')waiting?.(true);else listening?.(true)
   }
   if(approved&&config.mode==='second'&&msg.mirrorVideo)queueMirror(msg.mirrorVideo);
   if(approved&&mirrorGeneration&&msg.mirrorError===String(mirrorGeneration)){

@@ -197,6 +197,7 @@ impl Link {
         bookmark: &str,
         portal: Option<String>,
         deck: Option<(AppHandle, deck::Config, bool)>,
+        sound: bool,
     ) -> Result<Self> {
         if !ip
             .parse::<std::net::Ipv4Addr>()
@@ -215,7 +216,7 @@ impl Link {
             let tls = rcgen::generate_simple_self_signed(vec![ip.into()]).map_err(err)?;
             (tls.cert.pem(), tls.key_pair.serialize_pem())
         };
-        let config = json!({"ip":ip,"bookmark":bookmark,"portal":portal,"mode":mode,"en":en,"cert":cert,"key":key,"html":include_str!("../ui/mobile.html")});
+        let config = json!({"ip":ip,"bookmark":bookmark,"portal":portal,"mode":mode,"sound":sound,"en":en,"cert":cert,"key":key,"html":include_str!("../ui/mobile.html")});
         let mut child = engine::hidden(Command::new(engine::tools().join("node.exe")))
             .env_remove("NODE_OPTIONS")
             .args(["-e", include_str!("../ui/bridge.cjs")])
@@ -269,7 +270,8 @@ impl Link {
                         let relay = to_node.clone();
                         thread::spawn(move || session.run(running, relay));
                     }
-                    if mode == "speaker" {
+                    if mode == "speaker" || sound {
+                        let extra = sound;
                         let running = active.clone();
                         let relay = to_node.clone();
                         let report = send.clone();
@@ -277,7 +279,10 @@ impl Link {
                             if let Err(e) = sound::speaker(&running, |buf| {
                                 let _ = relay.try_send(json!({"sound":B64.encode(buf)}));
                             }) {
-                                let _ = report.try_send(Event::Error(e.to_string()));
+                                // The picture goes on without sound.
+                                if !extra {
+                                    let _ = report.try_send(Event::Error(e.to_string()));
+                                }
                             }
                         });
                     }
@@ -422,6 +427,8 @@ pub struct Settings {
     gain: Option<u32>,
     bookmark: String,
     browser: String,
+    /// The virtual display sends the sound of the PC too.
+    sound: bool,
 }
 #[derive(Default)]
 pub struct Panel {
@@ -712,6 +719,7 @@ impl Panel {
             monitor = monitors()
                 .get(settings.display.parse::<usize>().unwrap_or_default())
                 .copied();
+            suite::toggle(ui, &mut settings.sound, t("Posílat i zvuk PC", "Send the PC sound too"));
         }
         let output_ready = mode != "wifimic"
             || voice.mobile_setup(ui, en, real, &mut settings.output, &mut settings.gain);
@@ -780,6 +788,7 @@ impl Panel {
                     &settings.bookmark,
                     relay,
                     (mode == "deck").then(|| (app.clone(), tools.deck.clone(), tools.pulse)),
+                    mode == "second" && settings.sound,
                 ) {
                     Ok(link) => {
                         self.link = Some(link);

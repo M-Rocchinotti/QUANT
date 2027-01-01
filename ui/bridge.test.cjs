@@ -89,7 +89,18 @@ async function exercise(cfg,mode){
     }else if(mode==='second'){
       await get('put','',404);write({frame:'YWJj'});await new Promise(r=>setTimeout(r,35));
       assert.equal((await get('get')).toString(),'abc');
-      await get('get','',204,undefined,undefined,{'X-Revision':revision});
+      const shown=revision;
+      await get('get','',204,undefined,undefined,{'X-Revision':shown});
+      assert.equal(page.includes("'1'==='1'"),!!cfg.sound);
+      if(cfg.sound){
+        // A waiting picture request and a waiting sound request must not end each other.
+        const picture=get('get','',200,undefined,undefined,{'X-Revision':shown,'X-Wait':'1'});
+        const heard=get('sound');
+        await new Promise(r=>setTimeout(r,35));
+        write({sound:'ZGVm'});assert.equal((await heard).toString(),'def');
+        write({frame:'YWJk'});assert.equal((await picture).toString(),'abd');
+        await get('sound','',204);
+      }else{write({sound:'ZGVm'});await get('sound','',404)}
     }else if(mode==='wificam'){
       const jpg=Buffer.from(cfg.jpeg,'base64');
       await get('put',jpg);assert.equal((await next()).jpeg,cfg.jpeg);
@@ -129,6 +140,7 @@ async function exercise(cfg,mode){
 async function run(){
   const cfg=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
   for(const mode of ['clipboard','touchpad','second','wificam','wifimic','speaker','deck','portal'])await exercise(cfg,mode);
+  await exercise({...cfg,sound:true},'second');
   cfg.bookmark='a'.repeat(32);
   await exercise(cfg,'clipboard');
   await exercise(cfg,'second');
