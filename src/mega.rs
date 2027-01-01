@@ -1258,6 +1258,9 @@ mod tests {
             for ext in ["png", "gif"] {
                 let [r, g, _, _] = pixel(&to(&hdr, ext), 1).1;
                 assert!(r > 170 && g < 80, "{ext} {r} {g}");
+            }
+        }
+    }
     /// A transport stream with a key frame every two seconds: white in the
     /// fourth second, black elsewhere.
     #[test]
