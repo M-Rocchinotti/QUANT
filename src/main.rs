@@ -172,7 +172,12 @@ fn write(name: &str, value: &impl Serialize) -> Result<()> {
 fn write_to(d: &Path, name: &str, value: &impl Serialize) -> Result<()> {
     fs::create_dir_all(d).map_err(err)?;
     let tmp = d.join(format!("{name}.new"));
-    fs::write(&tmp, serde_json::to_vec_pretty(value).map_err(err)?).map_err(err)?;
+    let mut file = fs::File::create(&tmp).map_err(err)?;
+    std::io::Write::write_all(&mut file, &serde_json::to_vec_pretty(value).map_err(err)?)
+        .map_err(err)?;
+    // Without this a power cut can leave an empty file under the final name.
+    file.sync_all().map_err(err)?;
+    drop(file);
     fs::rename(tmp, d.join(format!("{name}.json"))).map_err(err)
 }
 // One-time import for existing installations. Never overwrite an existing profile.
@@ -198,7 +203,7 @@ fn import_legacy() {
         }
     }
 }
-fn read<T: serde::de::DeserializeOwned + Default>(name: &str) -> T {
+fn read<T: serde::de::DeserializeOwned + Serialize + Default>(name: &str) -> T {
     let path = dir().join(format!("{name}.json"));
     let path = if path.exists() {
         path
@@ -207,10 +212,90 @@ fn read<T: serde::de::DeserializeOwned + Default>(name: &str) -> T {
             .with_file_name("cz.vectra.native")
             .join(format!("{name}.json"))
     };
-    fs::read(path)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+    read_file(&path)
+}
+/// A damaged file keeps everything that still reads, and a copy of it stays
+/// beside it, because the next change overwrites the file.
+fn read_file<T: serde::de::DeserializeOwned + Serialize + Default>(path: &Path) -> T {
+    let Ok(bytes) = fs::read(path) else {
+        return T::default();
+    };
+    // Notepad and PowerShell put a byte order mark in front of the text.
+    let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+    if let Ok(value) = serde_json::from_slice(text) {
+        return value;
+    }
+    let _ = fs::copy(path, path.with_extension("broken.json"));
+    let Ok(mut good) = serde_json::to_value(T::default()) else {
+        return T::default();
+    };
+    if let Ok(file) = serde_json::from_slice::<V>(text) {
+        salvage(&mut good, "", file, &|v| T::deserialize(v).is_ok());
+    }
+    serde_json::from_value(good).unwrap_or_default()
+}
+/// Moves one value of the file into `good` if the whole still reads with it.
+/// Objects and lists that do not are taken apart.
+fn salvage(good: &mut V, at: &str, value: V, reads: &dyn Fn(&V) -> bool) {
+    let Some(slot) = good.pointer_mut(at) else {
+        return;
+    };
+    let old = std::mem::replace(slot, value.clone());
+    if reads(good) {
+        return;
+    }
+    let Some(slot) = good.pointer_mut(at) else {
+        return;
+    };
+    *slot = old;
+    let child = |key: &str| format!("{at}/{}", key.replace('~', "~0").replace('/', "~1"));
+    match value {
+        V::Object(map) => {
+            for (key, value) in map {
+                if let Some(V::Object(slot)) = good.pointer_mut(at) {
+                    let added = !slot.contains_key(&key);
+                    if added {
+                        slot.insert(key.clone(), V::Null);
+                    }
+                    salvage(good, &child(&key), value, reads);
+                    // A new map entry that did not read leaves no empty one.
+                    if added
+                        && let Some(V::Object(slot)) = good.pointer_mut(at)
+                        && slot.get(&key) == Some(&V::Null)
+                    {
+                        slot.remove(&key);
+                    }
+                }
+            }
+        }
+        V::Array(list) => {
+            let Some(V::Array(slot)) = good.pointer_mut(at) else {
+                return;
+            };
+            let defaults = std::mem::take(slot);
+            if reads(good) {
+                // A list of any length: keep the entries that read.
+                for value in list {
+                    let Some(V::Array(slot)) = good.pointer_mut(at) else {
+                        return;
+                    };
+                    slot.push(value);
+                    if !reads(good)
+                        && let Some(V::Array(slot)) = good.pointer_mut(at)
+                    {
+                        slot.pop();
+                    }
+                }
+            } else if let Some(V::Array(slot)) = good.pointer_mut(at) {
+                // A fixed number of entries: replace them one by one.
+                *slot = defaults;
+                for (i, value) in list.into_iter().enumerate() {
+                    salvage(good, &child(&i.to_string()), value, reads);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 struct Keys;
 thread_local! {static REG:std::cell::RefCell<(Option<GlobalHotKeyManager>,Vec<HotKey>)>=std::cell::RefCell::new((GlobalHotKeyManager::new().ok(),vec![]));}
@@ -810,6 +895,10 @@ impl App {
             {
                 tray.set_menu(Some(Box::new(menu)));
             }
+            // A dragged slider changes the value in every frame. Save it once, at the end.
+            if self.a.ctx.input(|i| i.pointer.any_down()) && !self.a.quit.load(SeqCst) {
+                return;
+            }
             match write("preferences", &self.p) {
                 Ok(_) => self.last = self.p.clone(),
                 Err(e) => self.notice = e,
@@ -1030,6 +1119,33 @@ fn other_windows_named_quant_are_not_quant() {
         assert_ne!(running_window(), other);
         DestroyWindow(other);
     }
+}
+#[test]
+fn one_unreadable_setting_does_not_reset_the_others() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("preferences.json");
+    let json = r#"{"en":true,"compact":"yes","favs":["mixer",7,"clicker"],
+        "notes":{"mixer":"loud","ocr":null},"look":{"order":"newer","corner":2},
+        "positions":[[10.0,20.0],[null,null]],"resume":[true,false]}"#;
+    let text = ["\u{feff}", json].concat();
+    fs::write(&path, &text).unwrap();
+    let p: Prefs = read_file(&path);
+    assert!(p.en && p.compact);
+    assert_eq!(p.favs, HashSet::from(["mixer".into(), "clicker".into()]));
+    assert_eq!(p.notes, HashMap::from([("mixer".into(), "loud".into())]));
+    assert_eq!((p.look.corner, p.positions, p.resume), (2, [Some([10., 20.]), None], [true, false]));
+    assert_eq!(fs::read_to_string(folder.path().join("preferences.broken.json")).unwrap(), text);
+}
+#[test]
+fn a_byte_order_mark_or_a_cut_file_is_handled() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("intent.json");
+    fs::write(&path, b"\xef\xbb\xbf[true,false]").unwrap();
+    assert_eq!(read_file::<[bool; 2]>(&path), [true, false]);
+    assert!(!folder.path().join("intent.broken.json").exists());
+    fs::write(&path, b"[tr").unwrap();
+    assert_eq!(read_file::<[bool; 2]>(&path), [false, false]);
+    assert_eq!(fs::read(folder.path().join("intent.broken.json")).unwrap(), b"[tr");
 }
 fn main() -> eframe::Result {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--limiter")) {
