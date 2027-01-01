@@ -45,6 +45,7 @@ mod desktop;
 mod sidebar;
 mod own_pictures;
 mod symbols;
+mod favorites;
 mod tools;
 mod updates;
 mod upscale;

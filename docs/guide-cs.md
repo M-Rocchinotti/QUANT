@@ -58,7 +58,7 @@ Island, Portal, Deck, Pulse a Pocket jsou dočasně vypnuté.
 
 ## Oblíbené, PDF a video
 
-V **Oblíbených** zvol **+ Složka**, zadej název a klikni na **Vytvořit**. Na nástroj klikni pravým tlačítkem a vyber **Složka oblíbených**. Odebráním složky zůstávají nástroje v oblíbených.
+V **Oblíbených** zvol **+ Složka**, zadej název a klikni na **Vytvořit**. Na nástroj klikni pravým tlačítkem a vyber **Složka oblíbených**. Odebráním složky zůstávají nástroje v oblíbených. Šipka vedle **Oblíbených** v menu je otevře z kterékoli stránky.
 
 Při převodu obrázků do PDF vyber A4, Letter nebo velikost podle obrázku a orientaci stránky. Pro více obrázků zaškrtni **Spojit do jednoho PDF**. Stránky se přidávají v pořadí vybraných souborů. Při zmenšení PDF zvol rozlišení obrázků od 72 do 300 DPI. Nižší hodnota obvykle znamená menší soubor a méně detailů.
 
