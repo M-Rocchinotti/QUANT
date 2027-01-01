@@ -1935,6 +1935,11 @@ pub fn rename_entry(folder: &Path, entry: &Entry, name: &str, cache: &Path) -> R
     if target == entry.path {
         return Ok(target);
     }
+    // Explorer can neither open nor delete a file with a longer path.
+    #[cfg(windows)]
+    if target.to_string_lossy().encode_utf16().count() >= 260 {
+        return Err("nameTooLong".into());
+    }
     let old = thumbnail_path(&entry.path, cache)?;
     crate::system::move_without_overwrite(&entry.path, &target)?;
     if old.is_file() {
@@ -2026,4 +2031,15 @@ fn rename_preserves_files() {
     assert_eq!(new, folder.join("Nový klip.mp4"));
     assert_eq!(fs::read(new).unwrap(), b"a");
     assert!(!old.exists());
+}
+#[cfg(windows)]
+#[test]
+fn a_name_that_is_too_long_for_the_folder_is_named_as_the_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("a.mp4"), "video").unwrap();
+    let entry = library(dir.path()).remove(0);
+    let room = 259 - dir.path().to_string_lossy().encode_utf16().count() - "/.mp4".len();
+    let rename = |name: String| rename_entry(dir.path(), &entry, &name, &dir.path().join("thumbs"));
+    assert_eq!(rename("n".repeat(room + 1)).unwrap_err(), "nameTooLong");
+    assert!(rename("n".repeat(room)).unwrap().is_file());
 }
