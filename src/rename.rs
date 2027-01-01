@@ -80,7 +80,8 @@ fn title_case(text: &str) -> String {
         } else {
             out.extend(c.to_lowercase());
         }
-        start = !c.is_alphanumeric() && c != '\'';
+        // Both apostrophes belong to the word, as in don't and don’t.
+        start = !c.is_alphanumeric() && c != '\'' && c != '’';
     }
     out
 }
@@ -513,6 +514,8 @@ mod tests {
         assert_eq!(new_name("a.b.txt", &o, 1), "a.b 010.txt");
         assert_eq!(new_name(".gitignore", &o, 0), ".gitignore 009");
         assert_eq!(new_name("a.txt", &Options { number: 1, digits: 1, ..o.clone() }, 1), "10 a.txt");
+        // The typographic apostrophe is one too.
+        assert_eq!(new_name("don\u{2019}t stop.mp3", &options(|o| o.case = 3), 0), "Don\u{2019}t Stop.mp3");
         // Only the number stays when the whole name is replaced away.
         let empty = Options { search: "a".into(), ..o };
         assert_eq!(new_name("a.txt", &empty, 0), "009.txt");
