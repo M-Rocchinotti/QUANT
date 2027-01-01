@@ -63,7 +63,12 @@ impl Default for Settings {
 impl Settings {
     /// Remembers what Windows had before this proxy.
     fn turning_on(&mut self, now: Setting, proxy: &Proxy) {
-        (self.before, self.used) = (Some(now), Some(proxy.clone()));
+        // Still our last proxy: the setting from before it is the one to keep.
+        let ours = self.used.as_ref().is_some_and(|p| p.setting() == now);
+        if !ours || self.before.is_none() {
+            self.before = Some(now);
+        }
+        self.used = Some(proxy.clone());
     }
     /// What to put back when QUANT ended while a proxy was on.
     fn left_behind(&self, now: &Setting) -> Option<Setting> {
@@ -803,4 +808,14 @@ fn a_deleted_proxy_is_still_turned_off_after_a_crash() {
     assert_eq!(settings.left_behind(&proxy.setting()), Some(old.clone()));
     // A setting that somebody else made stays.
     assert_eq!(settings.left_behind(&Proxy::parse("other:1", false).unwrap().setting()), None);
+}
+#[test]
+fn the_setting_from_before_survives_a_restore_that_failed() {
+    let old = Setting::default();
+    let [first, second] = ["first:1", "second:2"].map(|a| Proxy::parse(a, false).unwrap());
+    let mut settings = Settings::default();
+    settings.turning_on(old.clone(), &first);
+    // Windows refused to take the old setting back, so the first proxy is still there.
+    settings.turning_on(first.setting(), &second);
+    assert_eq!(settings.before, Some(old));
 }
