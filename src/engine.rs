@@ -874,6 +874,9 @@ pub(crate) fn seek_lead(src: &Path, at: f64) -> f64 {
         _ => 0.,
     }
 }
+/// AAC sound. FFmpeg 9.1's default coder can loop forever on mono sound with
+/// silent stretches, so the older two-loop coder is chosen.
+pub(crate) const AAC: [&str; 4] = ["-c:a", "aac", "-aac_coder", "twoloop"];
 
 fn media_command() -> Command {
     let mut cmd = Command::new(tool("ffmpeg.exe"));
@@ -914,13 +917,12 @@ fn encode_mp4(cmd: &mut Command, quality: &str, filter: &str) {
         quality,
         "-threads",
         "6",
-        "-c:a",
-        "aac",
         "-b:a",
         "128k",
         "-movflags",
         "+faststart",
-    ]);
+    ])
+    .args(AAC);
 }
 
 fn ffmpeg(job: &Job, _dir: &Path) -> Result<Command> {
@@ -1012,8 +1014,9 @@ fn ffmpeg(job: &Job, _dir: &Path) -> Result<Command> {
             cmd.args([
                 "-map", "0:V:0", "-map", "0:a:0?", "-map_metadata", "-1", "-map_chapters", "-1",
                 "-vf", &cover_filter(&job.option)?, "-c:v", "libx264", "-preset", "veryfast",
-                "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart",
+                "-crf", "18", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
             ]);
+            cmd.args(AAC);
         }
         "mute" => {
             cmd.args([
@@ -1400,13 +1403,12 @@ fn cap_video(file: PathBuf, max: &str, dir: &Path, cancel: &AtomicBool) -> Resul
         "19",
         "-pix_fmt",
         "yuv420p",
-        "-c:a",
-        "aac",
         "-b:a",
         "192k",
         "-movflags",
         "+faststart",
     ])
+    .args(AAC)
     .arg(&dest);
     run(cmd, dir, cancel)?;
     Ok(dest)
