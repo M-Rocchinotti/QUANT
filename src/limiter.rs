@@ -1,7 +1,13 @@
 use super::*;
 mod graph;
+mod meter;
 mod picker;
+mod session;
+mod shared;
+mod worker;
 use layout::{green, LINE, MUTED, RED, TEXT, tr};
+use session::Session;
+use shared::wide;
 use sha2::{Digest, Sha256};
 use std::{collections::VecDeque, os::windows::process::CommandExt, process::Command};
 
@@ -85,23 +91,6 @@ fn prepare() -> Result<()> {
     Ok(())
 }
 
-unsafe extern "C" {
-    fn ql_start(key: *const u16, image: *const u16, rate: i64, pid: u32, created: u64) -> usize;
-    fn ql_birth(pid: u32) -> u64;
-    fn ql_poll(session: usize, rate: i64, bytes: *mut i64) -> i32;
-    fn ql_stop(session: usize);
-    fn ql_worker(key: *const u16, path: *const u16) -> i32;
-}
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain([0]).collect()
-}
-struct Session(usize);
-impl Drop for Session {
-    fn drop(&mut self) {
-        unsafe { ql_stop(self.0) }
-    }
-}
-
 // Reverify and copy the exact bytes into a fresh administrator-only location.
 // Never load a DLL in-place from the user-writable download cache.
 pub fn worker() -> i32 {
@@ -117,7 +106,7 @@ pub fn worker() -> i32 {
         return 1;
     };
     if std::env::args_os().nth(3).as_deref() == Some(std::ffi::OsStr::new("monitor")) {
-        return unsafe { ql_worker(wide(&key.to_string()).as_ptr(), std::ptr::null()) };
+        return worker::run(&key.to_string(), None);
     }
     let base = unsafe {
         let Ok(p) = SHGetKnownFolderPath(&FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, None) else {
@@ -143,12 +132,7 @@ pub fn worker() -> i32 {
         }
     }
     let dll = tmp.path().join("WinDivert.dll");
-    unsafe {
-        ql_worker(
-            wide(&key.to_string()).as_ptr(),
-            wide(&dll.to_string_lossy()).as_ptr(),
-        )
-    }
+    worker::run(&key.to_string(), Some(&dll))
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -195,29 +179,27 @@ impl Panel {
             match rx.try_recv() {
                 Err(mpsc::TryRecvError::Empty) => return,
                 Ok(Ok(())) => {
-                    let key = wide(&uuid::Uuid::new_v4().to_string());
-                    let image = wide(
-                        self.target
-                            .as_ref()
-                            .map_or(s.image.as_str(), |p| p.name.as_str()),
-                    );
-                    if image.len() > 260 {
+                    let key = uuid::Uuid::new_v4().to_string();
+                    let image = self
+                        .target
+                        .as_ref()
+                        .map_or(s.image.as_str(), |p| p.name.as_str());
+                    if wide(image).len() > 260 {
                         self.preparing = None;
                         self.failure = Some("Invalid name".into());
                         return;
                     }
                     let (pid, created) =
                         self.target.as_ref().map_or((0, 0), |p| (p.pid, p.created));
-                    let handle =
-                        unsafe { ql_start(key.as_ptr(), image.as_ptr(), s.rate(), pid, created) };
-                    if handle == 0 {
+                    // From limiter/session.rs: asks for approval and starts the worker.
+                    if let Some(session) = Session::start(&key, image, s.rate(), pid, created) {
+                        self.session = Some(session);
+                        self.graph = Default::default();
+                        self.status = 0;
+                    } else {
                         self.failure = Some(
                             tr(en, "Spuštění nebylo potvrzeno.", "Launch was not approved.").into(),
                         )
-                    } else {
-                        self.session = Some(Session(handle));
-                        self.graph = Default::default();
-                        self.status = 0;
                     }
                 }
                 _ => {
@@ -235,7 +217,7 @@ impl Panel {
         }
         if let Some(session) = &self.session {
             let mut total = 0;
-            self.status = unsafe { ql_poll(session.0, s.rate(), &mut total) };
+            self.status = session.poll(s.rate(), &mut total);
             if self.status < 0 {
                 self.session = None;
                 self.graph = Default::default();
@@ -438,9 +420,6 @@ mod tests {
             io::{Read, Write},
             net::{TcpListener, TcpStream},
         };
-        unsafe extern "C" {
-            fn ql_test_wait(bytes: u32, rate: i64);
-        }
         let listen = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listen.local_addr().unwrap();
         let sender = std::thread::spawn(move || {
@@ -452,9 +431,8 @@ mod tests {
         let mut data = [0; 25000];
         for _ in 0..10 {
             stream.read_exact(&mut data).unwrap();
-            unsafe {
-                ql_test_wait(data.len() as u32, 250000);
-            }
+            // From limiter/worker.rs: the pacing of the shaper.
+            worker::test_wait(data.len() as u32, 250000);
             assert!(data.iter().all(|&b| b == 42));
         }
         sender.join().unwrap();

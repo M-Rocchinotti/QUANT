@@ -132,7 +132,7 @@ QUANT is open source under the [MIT license](LICENSE). Download the [source ZIP]
 git clone https://github.com/noqter/QUANT.git
 ```
 
-The [Windows build guide](docs/build.md) covers compilation, testing and packaging. The app is in [src](src), the Windows capture and networking code in [src/native](src/native), and the interface resources and Node.js helpers in [ui](ui). Third-party components retain their [own licenses](THIRD_PARTY.md).
+The [Windows build guide](docs/build.md) covers compilation, testing and packaging. The app is in [src](src), the Windows capture code in [src/native](src/native), the bandwidth limiter in [src/limiter](src/limiter), and the interface resources and Node.js helpers in [ui](ui). Third-party components retain their [own licenses](THIRD_PARTY.md).
 
 [Czech guide](docs/guide-cs.md) · [MCP setup](docs/mcp.md) · [Report an issue](https://github.com/noqter/QUANT/issues)
 
