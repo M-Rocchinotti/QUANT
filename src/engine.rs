@@ -243,7 +243,7 @@ pub fn dependencies() -> std::collections::BTreeMap<&'static str, Vec<&'static s
     if !on_path("ffprobe.exe") {
         media.push("ffprobe");
     }
-    for id in ["cut", "fit", "reframe", "voicesplit"] {
+    for id in ["cut", "fit", "reframe", "voicesplit", "upscale"] {
         missing.insert(id, media.clone());
     }
     if !on_path("node.exe") {

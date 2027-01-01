@@ -1502,5 +1502,14 @@
     "type": "quick",
     "group": "text",
     "category": "other"
+  },
+  {
+    "id": "upscale",
+    "title": "Upscaler",
+    "sub": "Zvětší obrázky a videa pomocí AI",
+    "type": "upscale",
+    "tags": "upscaler upscale enlarge bigger resolution 4k ai video image photo anime video2x esrgan zvetsit zvetseni rozliseni vetsi obrazek fotka",
+    "group": "video",
+    "category": "images"
   }
 ]

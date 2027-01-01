@@ -12,7 +12,7 @@ The MIT license in the project root covers original QUANT code. Third-party comp
 
 The Windows package includes license files in the tools directory for FFmpeg, Node.js, yt-dlp, ONNX Runtime and nnnoiseless. Copies are in the [source repository](https://github.com/noqter/QUANT/tree/main/tools). The Microsoft Visual C++ runtime, U-2-Net model and other third-party files remain subject to their own terms.
 
-Some features fetch additional components on first use, including [WinDivert](https://github.com/basil00/WinDivert/releases/tag/v2.2.2) and [Spleeter models](https://github.com/k2-fsa/sherpa-onnx/releases/tag/source-separation-models). The assistant downloads the [Whisper small model](https://huggingface.co/ggerganov/whisper.cpp) under the MIT license when the user turns on speech. Review the applicable upstream terms before redistributing these components.
+Some features fetch additional components on first use, including [WinDivert](https://github.com/basil00/WinDivert/releases/tag/v2.2.2) and [Spleeter models](https://github.com/k2-fsa/sherpa-onnx/releases/tag/source-separation-models). The upscaler downloads [Video2X 6.4.0](https://github.com/k4yt3x/video2x/releases/tag/6.4.0) (AGPL-3.0, [source code](https://github.com/k4yt3x/video2x/tree/6.4.0)) with its models when the user asks for it. QUANT runs it as a separate program and does not contain it. The assistant downloads the [Whisper small model](https://huggingface.co/ggerganov/whisper.cpp) under the MIT license when the user turns on speech. Review the applicable upstream terms before redistributing these components.
 
 ## Native macOS build
 

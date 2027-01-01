@@ -1,6 +1,6 @@
 # QUANT 1.27.0
 
-QUANT je sada 106 nástrojů pro Windows x64. Spusť **QUANT.exe** vedle složky **tools**.
+QUANT je sada 107 nástrojů pro Windows x64. Spusť **QUANT.exe** vedle složky **tools**.
 
 ## Stažení
 
@@ -96,6 +96,13 @@ Po dokončení průvodce zvol **Zkontrolovat znovu**. Po zmizení aplikace ze se
 3. **Zástupce na plochu** spustí program ve zvoleném profilu dvojklikem. **Spustit jako správce** si vyžádá potvrzení Windows.
 4. **Smazat** odstraní přihlášení a nastavení profilu, tvoje soubory zůstanou. Nejdřív zavři programy, které v něm běží.
 5. U aplikací s poznámkou „bez profilu“ řídí spuštění samotný Windows. Programy, které ukládají přihlášení do registru nebo Správce přihlašovacích údajů, mají účet společný. Profily jsou v `%USERPROFILE%\.isolate\profiles`.
+
+## Upscaler (zvětšení obrázků a videí)
+
+1. Poprvé klikni na **Nainstalovat upscaler (197 MB)**. QUANT stáhne program Video2X do vlastní složky a zkontroluje ho. Nic dalšího instalovat nemusíš. Je potřeba grafická karta s Vulkanem a procesor s AVX2.
+2. Vyber nebo přetáhni obrázky a videa, zvětšení **2×, 3×, 4×** a druh: **Rychlé** (hlavně videa), **Detailní** (fotky, u videa velmi pomalé) nebo **Kresby a anime**.
+3. **Zvětšit** uloží nový soubor do složky Images (PNG, průhlednost zůstane) nebo Videos (MP4 s původním zvukem). Originál se nemění. HDR video podporované není.
+4. **Odebrat** dole smaže stažený program.
 
 ## Sdílení odkazem
 
