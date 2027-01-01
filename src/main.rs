@@ -575,6 +575,8 @@ struct App {
     tray: Option<tray_icon::TrayIcon>,
     p: Prefs,
     last: Prefs,
+    /// The settings that could not be saved, and when.
+    unsaved: Option<(Prefs, Instant)>,
     page: String,
     selected: usize,
     search: String,
@@ -688,6 +690,7 @@ impl App {
         let mut app = Self {
             items: catalog(p.en),
             last: p.clone(),
+            unsaved: None,
             p,
             rx,
             a,
@@ -891,7 +894,7 @@ impl App {
             return;
         }
         self.suite.persist_paths(&mut self.p.suite);
-        if self.p != self.last {
+        if self.p != self.last && !self.waiting() {
             self.configure_indicators();
             if self.p.en != self.last.en
                 && let Some(tray) = &self.tray
@@ -903,10 +906,21 @@ impl App {
             if self.a.ctx.input(|i| i.pointer.any_down()) && !self.a.quit.load(SeqCst) {
                 return;
             }
-            match write("preferences", &self.p) {
-                Ok(_) => self.last = self.p.clone(),
-                Err(e) => self.notice = e,
-            }
+            self.save(|p| write("preferences", p));
+        }
+    }
+    /// A failed save of these settings was a moment ago.
+    fn waiting(&self) -> bool {
+        !self.a.quit.load(SeqCst) && self.unsaved.as_ref().is_some_and(|(p, at)| *p == self.p && at.elapsed() < Duration::from_secs(5))
+    }
+    /// A file that cannot be written, such as a read-only one, is not tried in every frame.
+    fn save(&mut self, write: impl FnOnce(&Prefs) -> Result<()>) {
+        if self.waiting() {
+            return;
+        }
+        match write(&self.p) {
+            Ok(_) => (self.last, self.unsaved) = (self.p.clone(), None),
+            Err(e) => (self.unsaved, self.notice) = (Some((self.p.clone(), Instant::now())), e),
         }
     }
 }
@@ -1289,4 +1303,23 @@ fn two_savers_never_leave_half_a_file() {
     assert_eq!(fs::read_dir(d).unwrap().count(), 1);
     permissions.set_readonly(false);
     fs::set_permissions(&path, permissions).unwrap();
+}
+#[test]
+fn a_save_that_fails_is_not_repeated_in_every_frame() {
+    let mut app = headless::mock();
+    app.p.en = !app.p.en;
+    let mut writes = 0;
+    let mut frames = |app: &mut App| {
+        for _ in 0..100 {
+            app.save(|_| {
+                writes += 1;
+                Err("denied".into())
+            });
+        }
+        writes
+    };
+    assert_eq!(frames(&mut app), 1);
+    // Another change is tried at once.
+    app.p.en = !app.p.en;
+    assert_eq!(frames(&mut app), 2);
 }
