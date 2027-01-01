@@ -336,6 +336,7 @@ fn preview() {
             ("vpnstart", 0),
             ("vpnform", 0),
             ("setup", 0),
+            ("setupamd", 0),
             ("setuprun", 0),
             ("setupstore", 0),
             ("ontop", 0),
@@ -438,6 +439,7 @@ fn preview() {
                     | "vpnstart"
                     | "vpnform"
                     | "setup"
+                    | "setupamd"
                     | "setuprun"
                     | "setupstore"
                     | "ontop"
@@ -513,7 +515,7 @@ fn preview() {
                 "cover" => 102,
                 "isolate" => 104,
                 "vpn" | "vpnown" | "vpnproxy" | "vpnstart" | "vpnform" => 106,
-                "setup" | "setuprun" | "setupstore" => 107,
+                "setup" | "setuprun" | "setupstore" | "setupamd" => 107,
                 "ontop" => 108,
                 "awake" => 109,
                 "bulkrename" => 110,
@@ -557,7 +559,7 @@ fn preview() {
             a.storage.demo(name);
             if name == "isolate" { a.isolate.demo(); }
             if let Some(tab) = ["vpn", "vpnown", "vpnproxy", "vpnstart", "vpnform"].iter().position(|n| *n == name) { a.vpn.demo(tab); }
-            if let Some(tab) = ["setup", "setuprun", "setupstore"].iter().position(|n| *n == name) { a.setup.demo(tab); }
+            if let Some(tab) = ["setup", "setuprun", "setupstore", "setupamd"].iter().position(|n| *n == name) { a.setup.demo(tab); }
             if name == "ontop" { a.ontop.demo(); }
             if name == "bulkrename" { a.rename.demo(); }
             if name == "inuse" { a.inuse.demo(); }

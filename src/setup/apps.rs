@@ -20,9 +20,11 @@ pub struct App {
     pub package: &'static str,
     /// Installs for all users, so it needs administrator rights.
     pub admin: bool,
+    /// What the program is for, in Czech and English.
+    pub about: (&'static str, &'static str),
 }
-const fn app(key: &'static str, name: &'static str, package: &'static str, admin: bool) -> App {
-    App { key, name, package, admin }
+const fn app(key: &'static str, name: &'static str, package: &'static str, admin: bool, about: (&'static str, &'static str)) -> App {
+    App { key, name, package, admin, about }
 }
 pub struct Group {
     pub cs: &'static str,
@@ -31,64 +33,105 @@ pub struct Group {
 }
 pub static GROUPS: [Group; 7] = [
     Group { cs: "Hry", en: "Games", apps: &[
-        app("steam", "Steam", "Valve.Steam", true),
-        app("epic", "Epic Games Store", "XP99VR1BPSBQJ2", false),
-        app("ea", "EA app", "ElectronicArts.EADesktop", true),
-        app("ubisoft", "Ubisoft Connect", "Ubisoft.Connect", true),
-        app("gog", "GOG GALAXY", "GOG.Galaxy", true),
-        app("minecraft", "Minecraft Launcher", "Mojang.MinecraftLauncher", true),
+        app("steam", "Steam", "Valve.Steam", true,
+            ("Největší obchod s hrami pro PC s knihovnou, přáteli a mody.", "The biggest store for PC games, with your library, friends and mods.")),
+        app("epic", "Epic Games Store", "XP99VR1BPSBQJ2", false,
+            ("Obchod s hrami. Fortnite a každý týden hra zdarma.", "Game store with Fortnite and a free game every week.")),
+        app("ea", "EA app", "ElectronicArts.EADesktop", true,
+            ("Hry od EA, například EA SPORTS FC, Battlefield a The Sims.", "Games from EA, such as EA SPORTS FC, Battlefield and The Sims.")),
+        app("ubisoft", "Ubisoft Connect", "Ubisoft.Connect", true,
+            ("Hry od Ubisoftu, například Assassin's Creed a Rainbow Six.", "Games from Ubisoft, such as Assassin's Creed and Rainbow Six.")),
+        app("gog", "GOG GALAXY", "GOG.Galaxy", true,
+            ("Obchod s hrami bez ochrany proti kopírování, i se starou klasikou.", "Store for games without copy protection, including old classics.")),
+        app("minecraft", "Minecraft Launcher", "Mojang.MinecraftLauncher", true,
+            ("Spouští Minecraft v edicích Java i Bedrock.", "Starts Minecraft in the Java and Bedrock editions.")),
     ] },
     Group { cs: "Součásti, které hry potřebují", en: "Parts that games need", apps: &[
-        app("vc64", "Visual C++ x64", "Microsoft.VCRedist.2015+.x64", true),
-        app("vc86", "Visual C++ x86", "Microsoft.VCRedist.2015+.x86", true),
-        app("directx", "DirectX 9–11", "Microsoft.DirectX", true),
-        app("dotnet", ".NET Desktop 8", "Microsoft.DotNet.DesktopRuntime.8", true),
+        app("vc64", "Visual C++ x64", "Microsoft.VCRedist.2015+.x64", true,
+            ("Součást od Microsoftu, bez které se mnoho 64bitových her a programů nespustí.", "Part from Microsoft that many 64-bit games and programs need to start.")),
+        app("vc86", "Visual C++ x86", "Microsoft.VCRedist.2015+.x86", true,
+            ("Stejná součást pro starší 32bitové hry a programy.", "The same part for older 32-bit games and programs.")),
+        app("directx", "DirectX 9–11", "Microsoft.DirectX", true,
+            ("Starší grafické knihovny pro hry s DirectX 9, 10 a 11.", "Older graphics libraries for games with DirectX 9, 10 and 11.")),
+        app("dotnet", ".NET Desktop 8", "Microsoft.DotNet.DesktopRuntime.8", true,
+            ("Součást od Microsoftu pro programy napsané v .NET.", "Part from Microsoft for programs written in .NET.")),
     ] },
     Group { cs: "Chat", en: "Chat", apps: &[
-        app("discord", "Discord", "Discord.Discord", false),
-        app("whatsapp", "WhatsApp", "9NKSQGP7F2NH", false),
-        app("telegram", "Telegram", "Telegram.TelegramDesktop", false),
-        app("teams", "Microsoft Teams", "Microsoft.Teams", false),
-        app("zoom", "Zoom", "Zoom.Zoom", true),
+        app("discord", "Discord", "Discord.Discord", false,
+            ("Hlasový a textový chat pro hráče, přátele a komunity.", "Voice and text chat for gamers, friends and communities.")),
+        app("whatsapp", "WhatsApp", "9NKSQGP7F2NH", false,
+            ("Zprávy a hovory z telefonu také na PC.", "The messages and calls from your phone, also on the PC.")),
+        app("telegram", "Telegram", "Telegram.TelegramDesktop", false,
+            ("Rychlé zprávy, skupiny a velké soubory.", "Fast messages, groups and big files.")),
+        app("teams", "Microsoft Teams", "Microsoft.Teams", false,
+            ("Chat, schůzky a hovory do práce a školy.", "Chat, meetings and calls for work and school.")),
+        app("zoom", "Zoom", "Zoom.Zoom", true,
+            ("Videohovory a schůzky.", "Video calls and meetings.")),
     ] },
     Group { cs: "Web a média", en: "Web & media", apps: &[
-        app("firefox", "Firefox", "Mozilla.Firefox", true),
-        app("chrome", "Chrome", "Google.Chrome", true),
-        app("brave", "Brave", "Brave.Brave", false),
-        app("vlc", "VLC", "VideoLAN.VLC", true),
-        app("spotify", "Spotify", "Spotify.Spotify", false),
+        app("firefox", "Firefox", "Mozilla.Firefox", true,
+            ("Webový prohlížeč od neziskové Mozilly.", "Web browser from the non-profit Mozilla.")),
+        app("chrome", "Chrome", "Google.Chrome", true,
+            ("Webový prohlížeč od Googlu.", "Web browser from Google.")),
+        app("brave", "Brave", "Brave.Brave", false,
+            ("Webový prohlížeč, který sám blokuje reklamy.", "Web browser that blocks ads by itself.")),
+        app("vlc", "VLC", "VideoLAN.VLC", true,
+            ("Přehraje skoro každé video a hudbu.", "Plays almost every video and music file.")),
+        app("spotify", "Spotify", "Spotify.Spotify", false,
+            ("Streamování hudby a podcastů.", "Streams music and podcasts.")),
     ] },
     Group { cs: "Nástroje a kancelář", en: "Utilities & office", apps: &[
-        app("7zip", "7-Zip", "7zip.7zip", true),
-        app("everything", "Everything", "voidtools.Everything", true),
-        app("afterburner", "MSI Afterburner", "Guru3D.Afterburner", true),
-        app("hwinfo", "HWiNFO", "REALiX.HWiNFO", true),
-        app("bitwarden", "Bitwarden", "Bitwarden.Bitwarden", false),
-        app("libreoffice", "LibreOffice", "TheDocumentFoundation.LibreOffice", true),
-        app("thunderbird", "Thunderbird", "Mozilla.Thunderbird", true),
-        app("reader", "Acrobat Reader", "Adobe.Acrobat.Reader.64-bit", true),
+        app("7zip", "7-Zip", "7zip.7zip", true,
+            ("Balí a rozbaluje ZIP, RAR, 7z a další archivy.", "Packs and unpacks ZIP, RAR, 7z and other archives.")),
+        app("everything", "Everything", "voidtools.Everything", true,
+            ("Najde soubory na PC okamžitě podle názvu.", "Finds files on the PC by name at once.")),
+        app("afterburner", "MSI Afterburner", "Guru3D.Afterburner", true,
+            ("Ukazuje FPS a teploty ve hře a přetaktuje grafickou kartu.", "Shows FPS and temperatures in games and overclocks the graphics card.")),
+        app("hwinfo", "HWiNFO", "REALiX.HWiNFO", true,
+            ("Ukáže, co je v PC, a všechny teploty a senzory.", "Shows what is inside the PC, with all temperatures and sensors.")),
+        app("bitwarden", "Bitwarden", "Bitwarden.Bitwarden", false,
+            ("Správce hesel. Uloží je zašifrovaně pro všechna zařízení.", "Password manager. Keeps them encrypted for all your devices.")),
+        app("libreoffice", "LibreOffice", "TheDocumentFoundation.LibreOffice", true,
+            ("Kancelářský balík zdarma. Otevře soubory Word, Excel a PowerPoint.", "Free office suite. Opens Word, Excel and PowerPoint files.")),
+        app("thunderbird", "Thunderbird", "Mozilla.Thunderbird", true,
+            ("E-mail a kalendář od Mozilly.", "Email and calendar from Mozilla.")),
+        app("reader", "Acrobat Reader", "Adobe.Acrobat.Reader.64-bit", true,
+            ("Čte, vyplňuje a podepisuje PDF.", "Reads, fills in and signs PDF files.")),
     ] },
     Group { cs: "Video, zvuk a grafika", en: "Video, audio & graphics", apps: &[
-        app("obs", "OBS Studio", "OBSProject.OBSStudio", true),
-        app("kdenlive", "Kdenlive", "KDE.Kdenlive", true),
-        app("handbrake", "HandBrake", "HandBrake.HandBrake", true),
-        app("audacity", "Audacity", "Audacity.Audacity", true),
-        app("gimp", "GIMP", "GIMP.GIMP.3", true),
-        app("inkscape", "Inkscape", "Inkscape.Inkscape", true),
-        app("blender", "Blender", "BlenderFoundation.Blender", true),
+        app("obs", "OBS Studio", "OBSProject.OBSStudio", true,
+            ("Nahrává obrazovku a vysílá živě, třeba na Twitch.", "Records the screen and streams live, for example to Twitch.")),
+        app("kdenlive", "Kdenlive", "KDE.Kdenlive", true,
+            ("Střih videa s více stopami.", "Video editor with several tracks.")),
+        app("handbrake", "HandBrake", "HandBrake.HandBrake", true,
+            ("Převádí a zmenšuje videa.", "Converts videos and makes them smaller.")),
+        app("audacity", "Audacity", "Audacity.Audacity", true,
+            ("Nahrává a stříhá zvuk.", "Records and edits sound.")),
+        app("gimp", "GIMP", "GIMP.GIMP.3", true,
+            ("Úprava fotek a obrázků, podobně jako Photoshop.", "Edits photos and pictures, similar to Photoshop.")),
+        app("inkscape", "Inkscape", "Inkscape.Inkscape", true,
+            ("Kreslí loga a vektorovou grafiku, podobně jako Illustrator.", "Draws logos and vector graphics, similar to Illustrator.")),
+        app("blender", "Blender", "BlenderFoundation.Blender", true,
+            ("3D modely, animace a render.", "3D models, animation and rendering.")),
     ] },
     Group { cs: "Programování", en: "Programming", apps: &[
-        app("git", "Git", "Git.Git", true),
-        app("vscode", "Visual Studio Code", "Microsoft.VisualStudioCode", false),
-        app("terminal", "Windows Terminal", "Microsoft.WindowsTerminal", false),
-        app("python", "Python 3.13", "Python.Python.3.13", false),
-        app("node", "Node.js LTS", "OpenJS.NodeJS.LTS", true),
-        app("github", "GitHub Desktop", "GitHub.GitHubDesktop", false),
+        app("git", "Git", "Git.Git", true,
+            ("Ukládá verze kódu. Potřebuje ho většina vývojářských nástrojů.", "Keeps versions of code. Most developer tools need it.")),
+        app("vscode", "Visual Studio Code", "Microsoft.VisualStudioCode", false,
+            ("Editor kódu od Microsoftu s rozšířeními pro každý jazyk.", "Code editor from Microsoft with extensions for every language.")),
+        app("terminal", "Windows Terminal", "Microsoft.WindowsTerminal", false,
+            ("Moderní okno pro PowerShell a příkazový řádek, s kartami.", "Modern window for PowerShell and the command line, with tabs.")),
+        app("python", "Python 3.13", "Python.Python.3.13", false,
+            ("Programovací jazyk pro skripty, data a AI.", "Programming language for scripts, data and AI.")),
+        app("node", "Node.js LTS", "OpenJS.NodeJS.LTS", true,
+            ("Spouští JavaScript mimo prohlížeč.", "Runs JavaScript outside the browser.")),
+        app("github", "GitHub Desktop", "GitHub.GitHubDesktop", false,
+            ("Git s okny místo příkazů, pro projekty na GitHubu.", "Git with windows instead of commands, for projects on GitHub.")),
     ] },
 ];
 /// The driver programs of the graphics card makers. AMD offers none in winget.
-static NVIDIA: App = app("nvidia", "NVIDIA App", "XP8CLZL93F5Z4P", false);
-static INTEL: App = app("intel", "Intel Driver & Support Assistant", "Intel.IntelDriverAndSupportAssistant", true);
+static NVIDIA: App = app("nvidia", "NVIDIA App", "XP8CLZL93F5Z4P", false, ("", ""));
+static INTEL: App = app("intel", "Intel Driver & Support Assistant", "Intel.IntelDriverAndSupportAssistant", true, ("", ""));
 
 pub fn find(key: &str) -> Option<&'static App> {
     GROUPS.iter().flat_map(|g| g.apps).chain([&NVIDIA, &INTEL]).find(|a| a.key == key)
@@ -134,17 +177,39 @@ pub enum Card {
 }
 impl Card {
     /// Also right before any driver is there. A separate card counts before a built-in one.
-    pub fn find() -> Option<Self> {
+    /// Returns its name too.
+    pub fn find() -> Option<(Self, String)> {
+        let mut names = Vec::new();
         let mut ids = Vec::new();
         let mut device = DISPLAY_DEVICEW { cb: size_of::<DISPLAY_DEVICEW>() as u32, ..unsafe { std::mem::zeroed() } };
         while unsafe { EnumDisplayDevicesW(std::ptr::null(), ids.len() as u32, &mut device, 0) } != 0 {
             ids.push(String::from_utf16_lossy(&device.DeviceID).to_uppercase());
+            let text = &device.DeviceString;
+            names.push(String::from_utf16_lossy(&text[..text.iter().position(|c| *c == 0).unwrap_or(text.len())]));
         }
-        Self::of(&ids)
+        let card = Self::of(&ids)?;
+        let name = ids.iter().position(|id| id.contains(card.maker())).map(|i| names.swap_remove(i));
+        // Without its driver Windows calls every card the same.
+        Some((card, name.filter(|n| !n.starts_with("Microsoft")).unwrap_or_default()))
     }
     fn of(ids: &[String]) -> Option<Self> {
-        let makers = [("VEN_10DE", Self::Nvidia), ("VEN_1002", Self::Amd), ("VEN_8086", Self::Intel)];
-        makers.into_iter().find(|(maker, _)| ids.iter().any(|id| id.contains(maker))).map(|m| m.1)
+        [Self::Nvidia, Self::Amd, Self::Intel].into_iter().find(|card| ids.iter().any(|id| id.contains(card.maker())))
+    }
+    /// The number of the maker in the address of a device.
+    fn maker(self) -> &'static str {
+        match self {
+            Self::Nvidia => "VEN_10DE",
+            Self::Amd => "VEN_1002",
+            Self::Intel => "VEN_8086",
+        }
+    }
+    /// Its picture.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Nvidia => "nvidia",
+            Self::Amd => "amd",
+            Self::Intel => "intel",
+        }
     }
     pub fn app(self) -> Option<&'static App> {
         match self {

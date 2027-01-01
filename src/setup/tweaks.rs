@@ -35,6 +35,8 @@ enum Kind {
 }
 pub struct Tweak {
     pub key: &'static str,
+    /// Drawing of a QUANT tool.
+    pub picture: &'static str,
     pub title: (&'static str, &'static str),
     pub hint: (&'static str, &'static str),
     pub admin: bool,
@@ -46,12 +48,12 @@ const COLOURS: &str = r"Software\Microsoft\Windows\CurrentVersion\Themes\Persona
 const DIRECTX: (&str, &str) = (r"Software\Microsoft\DirectX\UserGpuPreferences", "DirectXUserGlobalSettings");
 static ALL: [Tweak; 9] = [
     Tweak {
-        key: "power", admin: false, restart: false, kind: Kind::Power,
+        key: "power", picture: "speed", admin: false, restart: false, kind: Kind::Power,
         title: ("Maximální výkon", "Maximum performance"),
         hint: ("Plán napájení Vysoký výkon místo úsporného. Notebook na baterii vydrží kratší dobu.", "The power plan High performance instead of saving energy. A laptop runs shorter on battery."),
     },
     Tweak {
-        key: "gamemode", admin: false, restart: false,
+        key: "gamemode", picture: "deck", admin: false, restart: false,
         kind: Kind::Numbers(&[
             Entry(HKEY_CURRENT_USER, r"Software\Microsoft\GameBar", "AutoGameModeEnabled", 1),
         ]),
@@ -59,7 +61,7 @@ static ALL: [Tweak; 9] = [
         hint: ("Windows při hraní odloží aktualizace a práci na pozadí.", "Windows holds back updates and background work while you play."),
     },
     Tweak {
-        key: "recording", admin: false, restart: false,
+        key: "recording", picture: "capture", admin: false, restart: false,
         kind: Kind::Numbers(&[
             Entry(HKEY_CURRENT_USER, r"System\GameConfigStore", "GameDVR_Enabled", 0),
             Entry(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\GameDVR", "AppCaptureEnabled", 0),
@@ -68,34 +70,34 @@ static ALL: [Tweak; 9] = [
         hint: ("Xbox Game Bar přestane nahrávat na pozadí. Nahrávání v QUANTu funguje dál.", "The Xbox Game Bar stops recording in the background. Recording in QUANT still works."),
     },
     Tweak {
-        key: "refresh", admin: false, restart: false, kind: Kind::Refresh,
+        key: "refresh", picture: "display", admin: false, restart: false, kind: Kind::Refresh,
         title: ("Nejvyšší frekvence monitoru", "Highest refresh rate"),
         hint: ("Nový Windows často nechá i rychlý monitor na 60 Hz.", "A new Windows often leaves even a fast monitor at 60 Hz."),
     },
     Tweak {
-        key: "mouse", admin: false, restart: false, kind: Kind::Mouse,
+        key: "mouse", picture: "clicker", admin: false, restart: false, kind: Kind::Mouse,
         title: ("Vypnout zrychlení myši", "Turn off mouse acceleration"),
         hint: ("Stejný pohyb ruky vždy posune kurzor stejně daleko.", "The same hand movement always moves the pointer equally far."),
     },
     Tweak {
-        key: "hags", admin: true, restart: true,
+        key: "hags", picture: "hwinfo", admin: true, restart: true,
         kind: Kind::Numbers(&[Entry(HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers", "HwSchMode", 2)]),
         title: ("Plánování GPU hardwarem", "Hardware GPU scheduling"),
         hint: ("Grafická karta si práci řadí sama. Potřebuje to i generování snímků DLSS.", "The graphics card plans its own work. DLSS frame generation needs it."),
     },
     Tweak {
-        key: "windowed", admin: false, restart: false, kind: Kind::Windowed,
+        key: "windowed", picture: "compact", admin: false, restart: false, kind: Kind::Windowed,
         title: ("Rychlejší hry v okně", "Faster games in a window"),
         hint: ("Menší odezva u her v okně bez okrajů.", "Less delay for games in a borderless window."),
     },
     Tweak {
-        key: "extensions", admin: false, restart: false,
+        key: "extensions", picture: "folder", admin: false, restart: false,
         kind: Kind::Numbers(&[Entry(HKEY_CURRENT_USER, ADVANCED, "HideFileExt", 0)]),
         title: ("Zobrazit přípony souborů", "Show file extensions"),
         hint: ("Poznáš obrázek.jpg od obrázek.jpg.exe.", "Tells picture.jpg apart from picture.jpg.exe."),
     },
     Tweak {
-        key: "dark", admin: false, restart: false,
+        key: "dark", picture: "dark", admin: false, restart: false,
         kind: Kind::Numbers(&[
             Entry(HKEY_CURRENT_USER, COLOURS, "AppsUseLightTheme", 0),
             Entry(HKEY_CURRENT_USER, COLOURS, "SystemUsesLightTheme", 0),
@@ -340,7 +342,7 @@ impl Tweak {
 fn values_come_back_exactly() {
     const KEY: &str = r"Software\QUANT setup test";
     const LIST: &[Entry] = &[Entry(HKEY_CURRENT_USER, KEY, "there", 1), Entry(HKEY_CURRENT_USER, KEY, "missing", 0)];
-    let tweak = Tweak { key: "test", title: ("", ""), hint: ("", ""), admin: false, restart: false, kind: Kind::Numbers(LIST) };
+    let tweak = Tweak { key: "test", picture: "settings", title: ("", ""), hint: ("", ""), admin: false, restart: false, kind: Kind::Numbers(LIST) };
     put(&LIST[0], Some(7)).unwrap();
     let before = tweak.read();
     assert_eq!((before.clone(), tweak.on()), (json!([7, null]), false));
