@@ -80,7 +80,8 @@ impl Video {
                 Some(HWND(child)),
                 Some(&mut v.player),
             )
-            .map_err(err)?;
+            // The system's own text speaks about streams and byte types.
+            .map_err(|_| "Windows tenhle soubor nepřehraje. Může být poškozený, nebo k němu chybí kodek.")?;
             let Some(player) = &v.player else {
                 return Err("Media Foundation".into());
             };
@@ -1761,5 +1762,21 @@ pub(crate) fn check_clip_frame(path: &Path) {
         if com {
             CoUninitialize()
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_damaged_video_gets_a_plain_message_from_the_player() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("junk.mp4");
+    std::fs::write(&path, b"not a video").unwrap();
+    unsafe {
+        let class: Vec<u16> = "STATIC".encode_utf16().chain([0]).collect();
+        let host = CreateWindowExW(0, class.as_ptr(), std::ptr::null(), WS_POPUP, 0, 0, 16, 16,
+            std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null());
+        let error = Video::load(host as isize, &path).err().unwrap();
+        DestroyWindow(host);
+        assert!(engine::english(&error).starts_with("Windows can't play this file."), "{error}");
     }
 }

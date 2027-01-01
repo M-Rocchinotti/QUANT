@@ -1127,6 +1127,7 @@ const ENGLISH: &[(&str, &str)] = &[
     ("Převod se nepovedl.", "The conversion failed."),
     (UNREADABLE, "The file can't be read. It may be empty, damaged or have the wrong extension."),
     ("Na disku není místo.", "There isn't enough space on the disk."),
+    ("Windows tenhle soubor nepřehraje. Může být poškozený, nebo k němu chybí kodek.", "Windows can't play this file. It may be damaged, or a codec is missing."),
     (NO_OUTPUT, "Can't save to the output folder. Check it or choose another one."),
     ("Video není dostupné. Zkus jiné veřejné video.", "This video is unavailable. Try another public video."),
     ("Služba teď ověřuje, že nejsi robot. Zkus to později nebo z jiné sítě.", "The service is checking that you're not a robot. Try later or from another network."),
