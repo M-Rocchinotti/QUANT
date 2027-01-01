@@ -27,7 +27,7 @@ pub(crate) fn probe(src: &Path, dir: &Path, cancel: &AtomicBool) -> Result<(f64,
         "-protocol_whitelist",
         "file,pipe",
         "-show_entries",
-        "format=duration:stream=codec_type",
+        "format=format_name,start_time,duration:stream=codec_type",
         "-of",
         "json",
     ])
@@ -42,6 +42,11 @@ pub(crate) fn probe(src: &Path, dir: &Path, cancel: &AtomicBool) -> Result<(f64,
         .and_then(|s| s.parse::<f64>().ok())
         .filter(|v| v.is_finite() && *v > 0.)
         .ok_or(crate::engine::UNREADABLE)?;
+    // Matroska counts from zero even when the file starts much later.
+    let format = &data["format"];
+    let start = format["start_time"].as_str().and_then(|s| s.parse::<f64>().ok()).unwrap_or(0.);
+    let matroska = format["format_name"].as_str().is_some_and(|name| name.contains("matroska"));
+    let duration = if matroska && start > 0. && start < duration { duration - start } else { duration };
     let audio = data["streams"]
         .as_array()
         .is_some_and(|s| s.iter().any(|t| t["codec_type"] == "audio"));
@@ -650,4 +655,19 @@ mod tests {
             assert!((out_duration - duration).abs() < 0.034, "{kind} exported {out_duration}s");
         }
     }
+}
+
+#[test]
+fn a_late_starting_mkv_has_its_real_length() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("part.mkv");
+    // As a part of a split recording, its times go on from the part before.
+    let made = crate::engine::hidden(Command::new(tool("ffmpeg.exe")))
+        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc=s=64x48:r=10:d=4", "-output_ts_offset", "7200"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    let (length, _) = probe(&file, tmp.path(), &AtomicBool::new(false)).unwrap();
+    assert!((length - 4.).abs() < 0.5, "{length}");
 }
