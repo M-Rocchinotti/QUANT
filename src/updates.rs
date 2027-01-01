@@ -5,6 +5,8 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct Panel {
     task: Option<(mpsc::Receiver<String>, bool)>,
     last: Option<Instant>,
+    /// The last check got no answer, so the next one comes sooner.
+    missed: bool,
     message: Option<String>,
     dismissed: String,
     transfer: Option<mpsc::Receiver<Option<tempfile::TempDir>>>,
@@ -192,22 +194,24 @@ impl Panel {
             }
             self.failed = true;
         }
+        if let Some((rx, manual)) = &self.task
+            && let Ok(tag) = rx.try_recv()
+        {
+            self.missed = version(&tag).is_none();
+            if *manual || (auto && version(&tag) > version(VERSION) && tag != self.dismissed) {
+                self.message = Some(tag)
+            }
+            self.task = None;
+        }
         if auto && self.message.is_none() {
-            let period = Duration::from_secs(86400);
+            // At the start of Windows the network may not be up yet.
+            let period = Duration::from_secs(if self.missed { 15 * 60 } else { 86400 });
             if self.last.is_none_or(|t| t.elapsed() >= period) {
                 self.check(ctx.clone(), false)
             }
             if let Some(t) = self.last {
                 ctx.request_repaint_after(period.saturating_sub(t.elapsed()));
             }
-        }
-        if let Some((rx, manual)) = &self.task
-            && let Ok(tag) = rx.try_recv()
-        {
-            if *manual || (auto && version(&tag) > version(VERSION) && tag != self.dismissed) {
-                self.message = Some(tag)
-            }
-            self.task = None;
         }
         let Some(tag) = self.message.clone() else {
             return;
@@ -292,6 +296,23 @@ fn stable_versions() {
     }
 }
 
+#[test]
+fn failed_check_is_repeated_soon() {
+    for (answer, minutes) in [("", 15), (VERSION, 24 * 60)] {
+        let ctx = Context::default();
+        // The first frames always ask for another one at once.
+        for _ in 0..3 {
+            let _ = ctx.run(RawInput::default(), |_| {});
+        }
+        let (tx, rx) = mpsc::channel();
+        tx.send(answer.to_owned()).unwrap();
+        let mut p = Panel { task: Some((rx, false)), last: Some(Instant::now()), ..Default::default() };
+        let output = ctx.run(RawInput::default(), |ctx| p.tick(ctx, true, true, false));
+        assert!(p.task.is_none() && p.message.is_none());
+        let wait = output.viewport_output[&ViewportId::ROOT].repaint_delay.as_secs();
+        assert!((minutes * 60 - 5..=minutes * 60).contains(&wait), "{answer:?}: {wait}");
+    }
+}
 #[test]
 fn update_prompt_is_localized_and_blocks_busy_install() {
     for en in [true, false] {
