@@ -153,6 +153,16 @@ fn mix_into(dst: &mut [f32], samples: &mut VecDeque<f32>, gain: f32, boost: MicG
         *value += boost.sample(sample) * gain;
     }
 }
+/// The device Windows uses now.
+fn default_id(direction: Direction) -> Option<String> {
+    let api = DeviceEnumerator::new().ok()?;
+    api.get_default_device(direction).ok()?.get_id().ok()
+}
+/// Whether "the default device" is another one than `opened` by now. An open
+/// stream stays on its device and gives silence after headphones are switched.
+fn moved(chosen: &str, opened: &str, default: impl FnOnce() -> Option<String>) -> bool {
+    chosen.is_empty() && default().is_some_and(|id| id != opened)
+}
 /// Pause between attempts to open a device that is gone.
 const RETRY: Duration = Duration::from_secs(2);
 /// One input that may disappear at any time, for example an unplugged microphone.
@@ -202,8 +212,13 @@ pub fn stream(
     let start = Instant::now();
     let mut count = 0u64;
     let mut out = [0u8; 7680];
+    let mut look = start;
     while alive.load(std::sync::atomic::Ordering::Relaxed) {
         let (system, output, mic, voice) = levels();
+        let follow = Instant::now() >= look;
+        if follow {
+            look = Instant::now() + RETRY;
+        }
         for (index, on, gain, device, direction) in [
             (0, system, output, &cfg.output_device, Direction::Render),
             (1, mic, voice, &cfg.mic_device, Direction::Capture),
@@ -211,6 +226,15 @@ pub fn stream(
             if !on {
                 inputs[index] = Source::default();
                 continue;
+            }
+            if follow
+                && inputs[index]
+                    .input
+                    .as_ref()
+                    .is_some_and(|i| moved(device, &i.id, || default_id(direction)))
+            {
+                // The step below opens the new one. Nothing was lost.
+                inputs[index] = Source::default();
             }
             // Without the device its part stays silent. The clock below keeps going.
             if inputs[index].step(
@@ -299,6 +323,16 @@ mod tests {
         assert_eq!(s.input, Some(2));
         assert!(s.step(now, || Ok(2), |_| Err("gone again".into())));
     }
+    #[test]
+    fn only_the_default_device_follows_windows() {
+        use super::moved;
+        let headset = || Some("headset".to_owned());
+        assert!(moved("", "speakers", headset));
+        assert!(!moved("", "headset", headset));
+        // A device chosen by name stays, and no default keeps the open one.
+        assert!(!moved("speakers", "speakers", || panic!("not asked")));
+        assert!(!moved("", "speakers", || None));
+    }
     /// Stops the stream after 200 ms of sound.
     struct Pipe<'a>(Vec<u8>, &'a std::sync::atomic::AtomicBool);
     impl std::io::Write for Pipe<'_> {
@@ -330,7 +364,9 @@ mod tests {
     #[ignore = "requires a Windows playback endpoint"]
     fn open_loopback_without_reading() {
         let _com = super::Com::open().unwrap();
-        let _device = super::Input::open("", wasapi::Direction::Render, 100).unwrap();
+        let device = super::Input::open("", wasapi::Direction::Render, 100).unwrap();
+        // The same device must not be opened again and again.
+        assert!(!super::moved("", &device.id, || super::default_id(wasapi::Direction::Render)));
     }
 }
 
@@ -339,7 +375,14 @@ pub fn speaker(alive: &std::sync::atomic::AtomicBool, mut send: impl FnMut(&[u8]
     let _com = Com::open()?;
     let mut device = Input::open("", Direction::Render, 100)?;
     let mut bytes = Vec::with_capacity(7680);
+    let mut look = Instant::now();
     while alive.load(std::sync::atomic::Ordering::SeqCst) {
+        if Instant::now() >= look {
+            look = Instant::now() + RETRY;
+            if moved("", &device.id, || default_id(Direction::Render)) {
+                device = Input::open("", Direction::Render, 100)?;
+            }
+        }
         device.poll()?;
         while device.samples.len() >= 3840 {
             bytes.clear();
