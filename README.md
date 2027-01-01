@@ -78,12 +78,12 @@ Select any tool name to see its window.
 Run **QUANT-Setup.exe**, then open **QUANT** from Start. Press <kbd>Ctrl</kbd> + <kbd>K</kbd> to find a tool. Select its star to pin it to **Favorites**.
 
 > [!TIP]
-> QUANT buffers clips in the background by default. To turn this off, go to **Settings → General → Auto-start clips**.
+> QUANT buffers clips in the background by default. To turn this off, go to **Settings → General → Recording and clips → Auto-start clips**.
 
 <details>
 <summary><b>How do I update QUANT?</b></summary>
 
-Save any clips you want to keep, then select **Update now** when prompted. QUANT verifies the download and closes for installation. Reopen it from Start. You can also use **Settings → General → Check now**.
+Save any clips you want to keep, then select **Update now** when prompted. QUANT verifies the download and closes for installation. Reopen it from Start. You can also use **Settings → General → Updates and about → Check now**.
 
 </details>
 

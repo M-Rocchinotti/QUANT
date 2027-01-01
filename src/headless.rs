@@ -88,10 +88,28 @@ fn tool_options_keep_the_catalog_order() {
         }
     }
 }
+/// A click opens a category and another one closes it again.
+#[test]
+fn categories_open_and_close() {
+    let mut a = mock();
+    (a.page, a.p.free_size) = ("settings".into(), false);
+    let ctx = a.a.ctx.clone();
+    let open = || ctx.data(|d| d.get_temp::<bool>(Id::new(("section", "set-window"))));
+    let (button, modifiers, pos) = (PointerButton::Primary, Modifiers::default(), pos2(300., 100.));
+    let press = |pressed| vec![eframe::egui::Event::PointerMoved(pos), eframe::egui::Event::PointerButton { pos, button, pressed, modifiers }];
+    for expected in [false, true, false] {
+        for events in if expected || open() == Some(true) { vec![press(true), press(false), vec![]] } else { vec![vec![], vec![]] } {
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(476., 300.)));
+            let _ = ctx.run(RawInput { screen_rect, events, ..Default::default() }, |ctx| a.draw(ctx));
+        }
+        assert_eq!(open(), Some(expected));
+    }
+}
 #[test]
 fn screens() {
     let mut a = mock();
     let ctx = a.a.ctx.clone();
+    ctx.data_mut(|d| d.insert_temp(Id::new("all-sections"), true));
     for en in [false, true] {
         a.p.en = en;
         a.items = catalog(en);
@@ -192,6 +210,8 @@ fn preview() {
         let mut a = mock();
         let ctx = a.a.ctx.clone();
         a.p.compact = small;
+        // Settings with every category open.
+        ctx.data_mut(|d| d.insert_temp(Id::new("all-sections"), std::env::var_os("QUANT_SECTIONS").is_some()));
         let size = if small {
             vec2(476., 300.)
         } else {
@@ -235,6 +255,7 @@ fn preview() {
             ("activity", 0),
             ("settings", 0),
             ("look", 0),
+            ("general", 0),
             ("bar-designs", 0),
             ("bar-values", 0),
             ("screenshot", 0),
@@ -430,7 +451,7 @@ fn preview() {
             .into();
             a.record.keys_page = name == "keys";
             a.record.look_page = name == "look";
-            if name == "look" {
+            if matches!(name, "look" | "general") {
                 a.page = "settings".into();
             }
             a.record.status_page = name == "activity";
@@ -632,10 +653,11 @@ fn preview() {
 #[test]
 fn colour_pickers_stay_open() {
     let (size, button) = (vec2(476., 300.), PointerButton::Primary);
-    for (place, bar) in [(pos2(448., 99.), false), (pos2(444., 77.), true), (pos2(444., 113.), true)] {
+    for (place, bar) in [(pos2(440., 143.), false), (pos2(444., 77.), true), (pos2(444., 113.), true)] {
         let mut a = mock();
         (a.page, a.record.look_page, a.p.free_size) = ("settings".into(), true, false);
         let ctx = a.a.ctx.clone();
+        ctx.data_mut(|d| d.insert_temp(Id::new("all-sections"), true));
         let modifiers = Modifiers::default();
         let press = |pressed| vec![eframe::egui::Event::PointerMoved(place), eframe::egui::Event::PointerButton { pos: place, button, pressed, modifiers }];
         for events in [vec![], vec![], press(true), press(false), vec![], vec![], vec![]] {
@@ -720,9 +742,11 @@ fn navigation_without_window() {
     click(&mut a, 52., 219.);
     assert_eq!(a.page, "settings");
     assert!(a.p.resume[1]);
-    click(&mut a, 446., 263.);
+    // The category with the clips opens first.
+    click(&mut a, 300., 196.);
+    click(&mut a, 436., 243.);
     assert!(!a.p.resume[1]);
-    click(&mut a, 202., 263.);
+    click(&mut a, 202., 243.);
     assert!(a.p.resume[1]);
     a.page = "clipping".into();
     frame(&mut a, None);
@@ -2820,6 +2844,7 @@ fn motion_never_hides_or_flashes() {
         let bottom = part(&img, 440, 40);
         assert!(bottom.pixels().any(|p| p.0[0] > 20), "gap below in frame {i}");
     }
+    ctx.data_mut(|d| d.insert_temp(Id::new(("section", "set-window")), true));
     a.go("settings");
     for _ in 0..30 {
         frame(&mut a, vec![]);
@@ -2828,7 +2853,7 @@ fn motion_never_hides_or_flashes() {
         img.pixels().map(|p| p.0.iter().map(|c| *c as u64).sum::<u64>()).sum::<u64>()
     };
     let open = light(&frame(&mut a, vec![]));
-    let at = pos2(717., 228.);
+    let at = pos2(680., 242.);
     let button = |pressed| eframe::egui::Event::PointerButton {
         pos: at,
         button: PointerButton::Primary,
