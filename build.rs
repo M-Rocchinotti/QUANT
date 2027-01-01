@@ -5,7 +5,6 @@ const _: Option<&str> = option_env!("QUANT_MAC_ENGINE_STAMP");
 
 fn main() {
     println!("cargo:rerun-if-changed=src/native/desktop.cpp");
-    println!("cargo:rerun-if-changed=src/native/surface.cpp");
     println!("cargo:rerun-if-changed=src/native/nvEncodeAPI.h");
     // Rust tracks its other embedded assets. A Mac web client edit should
     // leave the native Windows build and shared tables alone.
@@ -19,7 +18,6 @@ fn main() {
         build
             .cpp(true)
             .file("src/native/desktop.cpp")
-            .file("src/native/surface.cpp")
             .flag_if_supported("/utf-8")
             .flag_if_supported("/std:c++20")
             .flag_if_supported("/EHsc")
@@ -42,12 +40,6 @@ fn main() {
         for lib in [
             "d3d11",
             "dxgi",
-            "advapi32",
-            "shell32",
-            "uuid",
-            "user32",
-            "gdi32",
-            "gdiplus",
             "ole32",
             "mfplat",
             "mfuuid",
