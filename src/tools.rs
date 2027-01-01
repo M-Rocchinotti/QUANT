@@ -304,15 +304,17 @@ fn shared_actions(files: &[PathBuf], en: bool) -> Vec<(String, String)> {
 }
 /// Every action in sight, the ones which do not fit the selected files greyed.
 fn action_grid(ui: &mut Ui, v: &mut String, all: &[(String, String)], fit: &[(String, String)]) {
+    // Three next to each other, so all nine fit in three rows. The small window has room for two.
+    let columns = if controls::compact(ui) { 2 } else { 3 };
     // The height a button takes here, or rows would overlap.
     let height = ui.spacing().interact_size.y;
     ui.scope(|ui| {
         // Rows as close as the columns, so the fields below stay in sight.
         ui.spacing_mut().item_spacing.y = 6.;
-        for pair in all.chunks(2) {
+        for group in all.chunks(columns) {
             let row = ui.allocate_space(vec2(ui.available_width(), height)).1;
-            let width = (row.width() - 6.) / 2.;
-            for (i, (key, name)) in pair.iter().enumerate() {
+            let width = (row.width() - 6. * (columns - 1) as f32) / columns as f32;
+            for (i, (key, name)) in group.iter().enumerate() {
                 let at = Rect::from_min_size(row.min + vec2(i as f32 * (width + 6.), 0.), vec2(width, height));
                 // A child does not move the cursor, so no extra gap follows each row.
                 let mut cell = ui.new_child(eframe::egui::UiBuilder::new().max_rect(at));
