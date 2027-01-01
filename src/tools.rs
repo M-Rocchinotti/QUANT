@@ -1407,6 +1407,10 @@ impl App {
             self.isolate.ui(ui, en);
             return;
         }
+        if ty == "upscale" {
+            self.upscale.ui(ui, en, &self.p.folder);
+            return;
+        }
         if ty == "sorter" {
             self.sorter_ui(ui);
             return;

@@ -43,6 +43,7 @@ mod symbols;
 mod favorites;
 mod tools;
 mod updates;
+mod upscale;
 mod vision;
 mod voice;
 mod welcome;
@@ -625,6 +626,7 @@ struct App {
     suite: suite::Panel,
     vision: vision::Panel,
     isolate: isolate::Panel,
+    upscale: upscale::Panel,
     storage: storage::Panel,
     indicators: Arc<Mutex<overlay::Badge>>,
     voice: voice::Panel,
@@ -741,6 +743,7 @@ impl App {
             suite: Default::default(),
             vision: Default::default(),
             isolate: Default::default(),
+            upscale: Default::default(),
             storage: Default::default(),
             indicators: Default::default(),
             voice: Default::default(),
@@ -1044,6 +1047,7 @@ impl eframe::App for App {
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.voice.stop();
         self.narration.stop();
+        self.upscale.stop();
         self.connect.stop();
         self.phone.stop();
         self.mixer.stop_listening();

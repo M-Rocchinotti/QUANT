@@ -10,7 +10,7 @@ pub mod narration_core;
 pub mod search;
 #[cfg(not(target_os = "macos"))]
 pub mod netcheck;
-mod pictures;
+pub mod pictures;
 pub mod system;
 
 #[cfg(test)]

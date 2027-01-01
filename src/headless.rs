@@ -58,6 +58,7 @@ pub(super) fn mock() -> App {
         phone: Default::default(),
         vision: Default::default(),
         isolate: Default::default(),
+        upscale: Default::default(),
         storage: Default::default(),
         indicators: Default::default(),
         voice: Default::default(),
@@ -114,7 +115,7 @@ fn screens() {
     for en in [false, true] {
         a.p.en = en;
         a.items = catalog(en);
-        assert_eq!(a.items.len(), 106);
+        assert_eq!(a.items.len(), 107);
         for id in ["island", "portal", "deck", "pulse", "pocket"] {
             assert!(!a.items.iter().any(|t| t["id"] == id));
         }
@@ -351,6 +352,10 @@ fn preview() {
             ("link", 0),
             ("sorter", 0),
             ("isolate", 0),
+            ("upscale", 0),
+            ("upscaleoff", 0),
+            ("upscaleget", 0),
+            ("upscalerun", 0),
             ("rules", 0),
             ("editrule", 0),
             ("review", 0),
@@ -440,6 +445,7 @@ fn preview() {
                     | "signin"
                     | "sorter"
                     | "isolate"
+                    | "upscale" | "upscaleoff" | "upscaleget" | "upscalerun"
                     | "rules"
                     | "editrule"
                     | "review"
@@ -507,6 +513,7 @@ fn preview() {
                 "symbols" => 101,
                 "cover" => 102,
                 "isolate" => 104,
+                "upscale" | "upscaleoff" | "upscaleget" | "upscalerun" => 106,
                 "wifimic" => 73,
                 "wificam" => 74,
                 "touchpad" => 75,
@@ -544,6 +551,7 @@ fn preview() {
             a.vision.demo(&ctx, name);
             a.storage.demo(name);
             if name == "isolate" { a.isolate.demo(); }
+            if name.starts_with("upscale") { a.upscale.demo(name); }
             a.sorter.demo(name, a.p.en);
             a.tool = Default::default();
             a.display.tab = match name {
