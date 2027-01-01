@@ -8,6 +8,8 @@ const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
 struct Decoder {
     source: IMFSourceReader,
     native: Option<u64>,
+    /// How far clockwise a phone video has to be turned to stand upright.
+    turn: u32,
     last: i64,
     until: i64,
     eof: bool,
@@ -27,10 +29,10 @@ impl Decoder {
                 .SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)
                 .map_err(err)?;
             source.SetStreamSelection(VIDEO, true).map_err(err)?;
-            let native = source
-                .GetNativeMediaType(VIDEO, 0)
-                .and_then(|m| m.GetUINT64(&MF_MT_FRAME_SIZE))
-                .ok();
+            let stored = source.GetNativeMediaType(VIDEO, 0).ok();
+            let native = stored.as_ref().and_then(|m| m.GetUINT64(&MF_MT_FRAME_SIZE).ok());
+            // The reader hands out frames as they are stored, not turned.
+            let turn = stored.as_ref().and_then(|m| m.GetUINT32(&MF_MT_VIDEO_ROTATION).ok()).unwrap_or(0);
             let mt = MFCreateMediaType().map_err(err)?;
             mt.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)
                 .map_err(err)?;
@@ -40,6 +42,7 @@ impl Decoder {
             Ok(Self {
                 source,
                 native,
+                turn,
                 last: -1,
                 until: 0,
                 eof: false,
@@ -162,12 +165,33 @@ impl Decoder {
                 copy(ptr, stride);
                 buf.Unlock().map_err(err)?;
             }
-            Ok(Some(ColorImage {
+            let frame = ColorImage {
                 size: [width, height],
                 pixels,
-            }))
+            };
+            Ok(Some(turned(frame, self.turn)))
         }
     }
+}
+/// The picture turned clockwise by 90, 180 or 270 degrees.
+fn turned(img: ColorImage, degrees: u32) -> ColorImage {
+    if !matches!(degrees, 90 | 180 | 270) {
+        return img;
+    }
+    let [w, h] = img.size;
+    let size = if degrees == 180 { [w, h] } else { [h, w] };
+    let pixels = (0..w * h)
+        .map(|i| {
+            let (x, y) = (i % size[0], i / size[0]);
+            let (x, y) = match degrees {
+                90 => (y, h - 1 - x),
+                180 => (w - 1 - x, h - 1 - y),
+                _ => (w - 1 - y, x),
+            };
+            img.pixels[y * w + x]
+        })
+        .collect();
+    ColorImage { size, pixels }
 }
 pub(super) struct Frames {
     request: Option<mpsc::Sender<i64>>,
@@ -272,4 +296,47 @@ pub(super) fn check_clip(path: &Path) {
     let second = decoder.read(24_000_000).unwrap().unwrap();
     assert!(first.pixels[0].g() > 70 && second.pixels[0].g() > 70);
     assert_ne!(first.pixels[0], second.pixels[0]);
+}
+
+#[test]
+fn turned_phone_videos_stand_upright() {
+    let dir = tempfile::tempdir().unwrap();
+    let ffmpeg = |args: &[&str], name: &str| {
+        let file = dir.path().join(name);
+        let made = quant::engine::hidden(std::process::Command::new(quant::engine::tool("ffmpeg.exe")))
+            .current_dir(dir.path())
+            .args(["-v", "error", "-y"])
+            .args(args)
+            .arg(&file)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        file
+    };
+    // A different colour in each corner tells which way is up.
+    let corners = "drawbox=w=160:h=120:c=red:t=fill,drawbox=x=160:w=160:h=120:c=green:t=fill,drawbox=y=120:w=160:h=120:c=white:t=fill";
+    ffmpeg(&["-f", "lavfi", "-i", "color=blue:s=320x240:r=5:d=1", "-vf", corners, "-c:v", "libx264", "-pix_fmt", "yuv420p"], "flat.mp4");
+    unsafe {
+        let com = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
+        MFStartup(MF_VERSION, 0).unwrap();
+        for angle in ["90", "180", "270"] {
+            let video = ffmpeg(&["-display_rotation", angle, "-i", "flat.mp4", "-c", "copy"], "turned.mp4");
+            // FFmpeg turns the frame the way players show it.
+            let shown = image::open(ffmpeg(&["-i", "turned.mp4", "-frames:v", "1"], "shown.png")).unwrap().to_rgb8();
+            let mut decoder = Decoder::new(&video).unwrap();
+            let frame = decoder.read(0).unwrap().unwrap();
+            assert_eq!(frame.size, [shown.width() as usize, shown.height() as usize], "{angle}");
+            let [w, h] = frame.size;
+            for (x, y) in [(w / 4, h / 4), (w * 3 / 4, h / 4), (w / 4, h * 3 / 4), (w * 3 / 4, h * 3 / 4)] {
+                let ours = frame.pixels[y * w + x].to_array();
+                let wanted = shown.get_pixel(x as u32, y as u32).0;
+                let close = (0..3).all(|i| ours[i].abs_diff(wanted[i]) < 60);
+                assert!(close, "{angle} at {x},{y}: {ours:?} {wanted:?}");
+            }
+        }
+        MFShutdown().unwrap();
+        if com {
+            CoUninitialize()
+        }
+    }
 }
