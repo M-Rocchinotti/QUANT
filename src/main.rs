@@ -1058,6 +1058,7 @@ fn main() -> eframe::Result {
     }
     import_legacy();
     updates::clear_staged();
+    rename::recover(&dir()); // from rename.rs: takes back a rename that a crash cut off
     let mut p: Prefs = read("preferences");
     if !dir().join("preferences.json").exists() || std::env::args_os().any(|a| a == "--first-run") {
         p.toured = false;

@@ -1,13 +1,14 @@
 //! Bulk rename: new names for many files at once, with a preview. Nothing is ever
 //! overwritten, a failed run is rolled back and the last run can be undone.
 use super::{
-    controls,
+    controls, dir,
     layout::{FIELD, MUTED, RED, TEXT, green, tr},
 };
 use eframe::egui::*;
 use std::{
     collections::{HashMap, HashSet},
-    fs, io,
+    fs,
+    io::{self, Write},
     os::windows::ffi::OsStrExt,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -232,6 +233,47 @@ pub fn execute(
     }
     Ok(())
 }
+/// The steps of the running rename. It is only there after QUANT ended in the middle.
+const JOURNAL: &str = "rename-unfinished.jsonl";
+/// `execute`, with every step written down before it is made.
+fn noted(folder: &Path, moves: &[(PathBuf, PathBuf)], mut mover: impl FnMut(&Path, &Path) -> io::Result<()>) -> Result<(), Failed> {
+    let path = folder.join(JOURNAL);
+    let mut journal = fs::create_dir_all(folder)
+        .and_then(|_| fs::File::create(&path))
+        .map_err(|e| Failed { reason: e.to_string(), stuck: vec![] })?;
+    let result = execute(moves, |from, to| {
+        // Only for the case of a crash. It must not stop the way back of a failure.
+        let _ = writeln!(journal, "{}", serde_json::to_string(&(from, to))?);
+        mover(from, to)
+    });
+    drop(journal);
+    // Files that could not be put back are named to the user instead.
+    let _ = fs::remove_file(path);
+    result
+}
+/// Takes back a rename that QUANT did not finish, so no file keeps a temporary name.
+/// Nothing is replaced. What cannot be moved now stays written down for the next start.
+pub fn recover(folder: &Path) {
+    let path = folder.join(JOURNAL);
+    let Ok(text) = fs::read_to_string(&path) else { return };
+    let mut steps: Vec<&str> = text.lines().collect();
+    while let Some(line) = steps.last() {
+        // The last line may be cut, its step was then never made.
+        if let Ok((from, to)) = serde_json::from_str::<(PathBuf, PathBuf)>(line) {
+            let made = there(&to) && !there(&from);
+            // A drive that is not connected waits.
+            if (made && move_file(&to, &from).is_err()) || !from.parent().is_some_and(Path::is_dir) {
+                return;
+            }
+        }
+        steps.pop();
+        // A step that was taken back must not be taken back twice.
+        if fs::write(&path, steps.join("\n")).is_err() {
+            return;
+        }
+    }
+    let _ = fs::remove_file(path);
+}
 fn failure(f: &Failed, en: bool) -> String {
     if f.stuck.is_empty() {
         return format!("{} {}", tr(en, "Nic se nezměnilo.", "Nothing was changed."), f.reason);
@@ -296,7 +338,7 @@ impl Panel {
         if moves.is_empty() {
             return;
         }
-        match execute(&moves, move_file) {
+        match noted(&dir(), &moves, move_file) {
             Ok(()) => {
                 self.follow(&moves);
                 self.message = format!("{} {}", tr(en, "Přejmenováno:", "Renamed"), moves.len());
@@ -310,7 +352,7 @@ impl Panel {
     }
     fn undo(&mut self, en: bool) {
         let back: Vec<_> = self.last.iter().map(|(from, to)| (to.clone(), from.clone())).collect();
-        match execute(&back, move_file) {
+        match noted(&dir(), &back, move_file) {
             Ok(()) => {
                 self.follow(&back);
                 self.message = format!("{} {}", tr(en, "Vráceno zpět:", "Undone:"), back.len());
@@ -494,6 +536,35 @@ mod tests {
         let mut o = Options::default();
         change(&mut o);
         o
+    }
+    #[test]
+    fn a_rename_that_was_cut_off_is_taken_back() {
+        // A swap and a chain, cut after every possible number of steps.
+        for cut in 0..8 {
+            let (dir, files) = folder(&["a", "b", "c", "d"]);
+            let journal = dir.path().join("appdata");
+            let to = |name: &str| dir.path().join(name);
+            let moves = [(files[0].clone(), to("b")), (files[1].clone(), to("a")), (files[2].clone(), to("d")), (files[3].clone(), to("e"))];
+            let mut step = 0;
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                noted(&journal, &moves, |from, to| {
+                    assert!(step < cut, "the power of QUANT ends here");
+                    step += 1;
+                    move_file(from, to)
+                })
+            }));
+            recover(&journal);
+            fs::remove_dir_all(&journal).unwrap();
+            assert_eq!(content(dir.path()), pairs(&[("a", "a"), ("b", "b"), ("c", "c"), ("d", "d")]), "cut after {cut}");
+        }
+    }
+    #[test]
+    fn a_finished_rename_is_not_taken_back() {
+        let (dir, files) = folder(&["a"]);
+        let journal = dir.path().join("appdata");
+        noted(&journal, &[(files[0].clone(), dir.path().join("b"))], move_file).unwrap();
+        recover(&journal);
+        assert_eq!(fs::read_to_string(dir.path().join("b")).unwrap(), "a");
     }
     #[test]
     fn names_follow_the_options() {
