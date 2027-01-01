@@ -1502,5 +1502,50 @@
     "type": "quick",
     "group": "text",
     "category": "other"
+  },
+  {
+    "id": "ontop",
+    "title": "Always on top",
+    "sub": "Keep a window above the others",
+    "type": "ontop",
+    "tags": "okno navrchu pripnout vzdy nad ostatnimi window pin topmost stay above always on top",
+    "group": "utils",
+    "category": "other"
+  },
+  {
+    "id": "awake",
+    "title": "Keep awake",
+    "sub": "No sleep for as long as you want",
+    "type": "awake",
+    "tags": "spanek uspani usnout obrazovka sleep awake caffeine insomnia standby screen display",
+    "group": "utils",
+    "category": "other"
+  },
+  {
+    "id": "rename",
+    "title": "Bulk rename",
+    "sub": "New names for many files",
+    "type": "rename",
+    "tags": "prejmenovat soubory hromadne cislovani rename files batch numbering replace case powerrename",
+    "group": "utils",
+    "category": "other"
+  },
+  {
+    "id": "inuse",
+    "title": "File in use",
+    "sub": "Programs that hold a file or folder",
+    "type": "inuse",
+    "tags": "soubor pouziva zamceny nejde smazat file locked in use unlock handle process locksmith delete",
+    "group": "utils",
+    "category": "other"
+  },
+  {
+    "id": "ruler",
+    "title": "Screen ruler",
+    "sub": "Measure width and height in pixels",
+    "type": "ruler",
+    "tags": "pravitko merit pixely rozmer ruler measure pixels size distance width height",
+    "group": "utils",
+    "category": "other"
   }
 ]

@@ -102,5 +102,10 @@
   "netcheck": "speedtest latency lag connection fast geschwindigkeit verbindung leitung schnell testen",
   "paper": "pdf converter merge document umwandeln dokument zusammenfugen",
   "symbols": "special characters emoji alt codes sonderzeichen zeichen pfeile kopieren",
-  "antiscreenshare": "hide window obs discord stream invisible verstecken verbergen unsichtbar bildschirm teilen"
+  "antiscreenshare": "hide window obs discord stream invisible verstecken verbergen unsichtbar bildschirm teilen",
+  "ontop": "fenster im vordergrund anheften immer oben pin window",
+  "awake": "wach halten ruhezustand energie sparen verhindern bildschirm caffeine mouse jiggler",
+  "rename": "umbenennen dateien mehrere stapel nummerieren ersetzen",
+  "inuse": "datei gesperrt wird verwendet loschen unmoglich prozess beenden entsperren unlocker",
+  "ruler": "lineal messen bildschirm pixel abstand breite hohe"
 }

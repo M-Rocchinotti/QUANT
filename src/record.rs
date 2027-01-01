@@ -1330,6 +1330,7 @@ impl App {
                     t("Stopky: stop a skrýt", "Stopwatch: stop and hide"),
                     t("Postranní lišta", "Side bar"),
                     t("Živý překlad obrazovky", "Live screen translation"),
+                    t("Aktivní okno navrchu", "Active window on top"),
                 ]
                 .iter()
                 .enumerate()

@@ -1502,5 +1502,50 @@
     "type": "quick",
     "group": "text",
     "category": "other"
+  },
+  {
+    "id": "ontop",
+    "title": "Vždy navrchu",
+    "sub": "Okno zůstane nad ostatními",
+    "type": "ontop",
+    "tags": "okno navrchu pripnout vzdy nad ostatnimi window pin topmost stay above always on top",
+    "group": "utils",
+    "category": "other"
+  },
+  {
+    "id": "awake",
+    "title": "Neusínat",
+    "sub": "Počítač neusne, dokud chceš",
+    "type": "awake",
+    "tags": "spanek uspani usnout obrazovka sleep awake caffeine insomnia standby screen display",
+    "group": "utils",
+    "category": "other"
+  },
+  {
+    "id": "rename",
+    "title": "Hromadné přejmenování",
+    "sub": "Nové názvy pro mnoho souborů",
+    "type": "rename",
+    "tags": "prejmenovat soubory hromadne cislovani rename files batch numbering replace case powerrename",
+    "group": "utils",
+    "category": "other"
+  },
+  {
+    "id": "inuse",
+    "title": "Kdo používá soubor",
+    "sub": "Programy, které drží soubor nebo složku",
+    "type": "inuse",
+    "tags": "soubor pouziva zamceny nejde smazat file locked in use unlock handle process locksmith delete",
+    "group": "utils",
+    "category": "other"
+  },
+  {
+    "id": "ruler",
+    "title": "Pravítko na obrazovce",
+    "sub": "Změř šířku a výšku v pixelech",
+    "type": "ruler",
+    "tags": "pravitko merit pixely rozmer ruler measure pixels size distance width height",
+    "group": "utils",
+    "category": "other"
   }
 ]
