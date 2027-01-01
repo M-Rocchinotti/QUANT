@@ -465,6 +465,8 @@ struct Prefs {
     /// The stopwatch on the screen, above other windows.
     watch: stopwatch::Look,
     quit_on_close: bool,
+    /// YouTube downloads use the sign-in from Firefox.
+    firefox: bool,
     favs: HashSet<String>,
     favorite_folders: std::collections::BTreeSet<String>,
     favorite_locations: HashMap<String, String>,
@@ -520,6 +522,7 @@ impl Default for Prefs {
             watch: Default::default(),
             folder,
             quit_on_close: false,
+            firefox: false,
             favs: Default::default(),
             favorite_folders: Default::default(),
             favorite_locations: Default::default(),

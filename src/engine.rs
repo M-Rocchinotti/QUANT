@@ -13,6 +13,9 @@ use std::{
     time::Duration,
 };
 
+/// YouTube downloads use the sign-in from Firefox. Off unless the user turns it on.
+pub static FIREFOX: AtomicBool = AtomicBool::new(false);
+
 pub type Result<T> = std::result::Result<T, String>;
 pub fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -758,6 +761,10 @@ fn yt_command(job: &Job, dir: &Path, mode: download::Mode) -> Result<Command> {
         "node".into()
     });
     download::configure(&mut cmd, job, mode)?;
+    if job.kind.starts_with("yt") && FIREFOX.load(Ordering::Relaxed) {
+        // Chrome and Edge lock their cookies, so only Firefox works.
+        cmd.args(["--cookies-from-browser", "firefox"]);
+    }
     if job.kind.starts_with("instagram") || job.kind.starts_with("twitter") {
         cmd.args(["--playlist-items", "1"]);
     }
@@ -1094,6 +1101,7 @@ const ENGLISH: &[(&str, &str)] = &[
     ("Převod se nepovedl.", "The conversion failed."),
     ("Video není dostupné. Zkus jiné veřejné video.", "This video is unavailable. Try another public video."),
     ("Služba teď ověřuje, že nejsi robot. Zkus to později nebo z jiné sítě.", "The service is checking that you're not a robot. Try later or from another network."),
+    ("Firefox na tomto PC nemá žádné přihlášení. Otevři v něm YouTube a přihlas se.", "Firefox has no sign-in on this PC. Open YouTube in it and sign in."),
     ("Služba vyžaduje přihlášení. Zkus jiné veřejné video.", "The service wants a sign-in. Try another public video."),
     ("Soubor neobsahuje požadovanou stopu.", "The file doesn't have the needed track."),
     ("Příliš mnoho souborů se stejným názvem.", "Too many files with the same name."),
@@ -1116,6 +1124,10 @@ const ENGLISH: &[(&str, &str)] = &[
     ("Soubor se nepodařilo přesunout do koše.", "The file couldn't be moved to the Recycle Bin."),
     ("Koš není k dispozici.", "The Recycle Bin isn't available."),
 ];
+/// True for a shown error that a sign-in to YouTube can solve.
+pub fn wants_sign_in(shown: &str) -> bool {
+    ["nejsi robot", "not a robot", "vyžaduje přihlášení", "wants a sign-in", "Firefox"].iter().any(|t| shown.contains(t))
+}
 pub fn english(e: &str) -> String {
     let found = ENGLISH.iter().find_map(|(cs, en)| Some((en, e.strip_prefix(cs)?)));
     found.map_or(e.into(), |(en, rest)| format!("{en}{rest}"))
@@ -1219,6 +1231,9 @@ pub(crate) fn run(cmd: Command, dir: &Path, cancel: &AtomicBool) -> Result<()> {
             // Only yt-dlp talks to a service. FFmpeg repeats file names such as "Sign in.mp4".
             if report && details.contains("not a bot") {
                 return Err("Služba teď ověřuje, že nejsi robot. Zkus to později nebo z jiné sítě.".into());
+            }
+            if report && details.contains("could not find firefox cookies") {
+                return Err("Firefox na tomto PC nemá žádné přihlášení. Otevři v něm YouTube a přihlas se.".into());
             }
             if report && details.contains("video is unavailable") {
                 return Err("Video není dostupné. Zkus jiné veřejné video.".into());
