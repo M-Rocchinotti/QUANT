@@ -316,6 +316,11 @@ fn preview() {
             ("cover", 0),
             ("netrun", 0),
             ("paper", 0),
+            ("pdfpages", 0),
+            ("pdfmerge", 0),
+            ("pdflock", 0),
+            ("pdfnumber", 0),
+            ("pdfmark", 0),
             ("downloads", 0),
             ("hello", 0),
             ("updated", 0),
@@ -391,7 +396,7 @@ fn preview() {
                     | "narration"
                     | "instagramvideo"
                     | "instagramaudio"
-                    | "fit" | "voicesplit" | "reframe" | "duplicate" | "restore" | "limiter" | "downloads" | "netcheck" | "netrun" | "paper" | "symbols" | "cover"
+                    | "fit" | "voicesplit" | "reframe" | "duplicate" | "restore" | "limiter" | "downloads" | "netcheck" | "netrun" | "paper" | "pdfpages" | "pdfmerge" | "pdflock" | "pdfnumber" | "pdfmark" | "symbols" | "cover"
                     | "wifimic"
                     | "wificam"
                     | "touchpad"
@@ -474,7 +479,7 @@ fn preview() {
                 "limiter" | "downloads" => 91,
                 "screenshot" => 98,
                 "netcheck" | "netrun" => 99,
-                "paper" => 100,
+                "paper" | "pdfpages" | "pdfmerge" | "pdflock" | "pdfnumber" | "pdfmark" => 100,
                 "symbols" => 101,
                 "cover" => 102,
                 "isolate" => 104,
@@ -599,6 +604,20 @@ fn preview() {
             if name == "agree" { a.page = "assistant".into(); a.p.assistant = Default::default(); }
             if name.starts_with("account") { a.page = "assistant".into(); (a.assistant, a.p.assistant) = assistant::account_demo(name == "accounts"); }
             if name == "paper" { a.tool.files = vec!["Scan 2026.pdf".into()]; }
+            let pdf_action = match name {
+                "pdfpages" => "pdf-pages",
+                "pdfmerge" => "pdf-merge",
+                "pdflock" => "pdf-password",
+                "pdfnumber" => "pdf-number",
+                "pdfmark" => "pdf-mark",
+                _ => "",
+            };
+            if !pdf_action.is_empty() {
+                a.tool.demo(pdf_action);
+                a.p.options.insert("paper".into(), pdf_action.into());
+            } else {
+                a.p.options.remove("paper");
+            }
             for _ in 0..3 {
                 let f = ctx.run(
                     RawInput {

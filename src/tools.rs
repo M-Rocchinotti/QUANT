@@ -37,6 +37,19 @@ pub struct Form {
     pdf_dpi: u16,
     pages: String,
     angle: i32,
+    pdf: PdfForm,
+}
+/// What the PDF actions ask for, apart from the list of pages.
+#[derive(Default)]
+struct PdfForm {
+    without: String,
+    angle: String,
+    turn: String,
+    number: String,
+    mark: String,
+    lock: String,
+    password: String,
+    repeat: String,
 }
 struct Photo {
     texture: TextureHandle,
@@ -44,6 +57,27 @@ struct Photo {
     colors: Vec<[u8; 3]>,
     xy: (u32, u32),
     lens: Lens,
+}
+#[cfg(test)]
+impl Form {
+    /// Filled PDF fields for the preview pictures, some with a mistake to show its message.
+    pub fn demo(&mut self, action: &str) {
+        self.files = vec!["Scan 2026.pdf".into()];
+        match action {
+            "pdf-pages" => {
+                self.pages = "3, 1, 5-7".into();
+                self.pdf.angle = "90".into();
+                self.pdf.turn = "2;".into();
+            }
+            "pdf-merge" => self.files.extend(["Smlouva o dílo – příloha č. 2, podepsaná verze.pdf".into(), "b.pdf".into()]),
+            "pdf-password" => {
+                self.pdf.password = "abcdef".into();
+                self.pdf.repeat = "abc".into();
+            }
+            "pdf-mark" => self.pdf.mark = "KOPIE".into(),
+            _ => {}
+        }
+    }
 }
 #[derive(Default)]
 pub struct Clock {
@@ -272,19 +306,149 @@ fn shared_actions(files: &[PathBuf], en: bool) -> Vec<(String, String)> {
 }
 /// Every action in sight, the ones which do not fit the selected files greyed.
 fn action_grid(ui: &mut Ui, v: &mut String, all: &[(String, String)], fit: &[(String, String)]) {
-    let height = if controls::compact(ui) { 30. } else { 38. };
-    for pair in all.chunks(2) {
-        let row = ui.allocate_space(vec2(ui.available_width(), height)).1;
-        let width = (row.width() - 6.) / 2.;
-        for (i, (key, name)) in pair.iter().enumerate() {
-            let at = Rect::from_min_size(row.min + vec2(i as f32 * (width + 6.), 0.), vec2(width, height));
-            ui.add_enabled_ui(fit.iter().any(|(k, _)| k == key), |ui| {
-                if controls::choice(ui, at, name, v == key).clicked() {
+    // Three next to each other, so all nine fit in three rows. The small window has room for two.
+    let columns = if controls::compact(ui) { 2 } else { 3 };
+    // The height a button takes here, or rows would overlap.
+    let height = ui.spacing().interact_size.y;
+    ui.scope(|ui| {
+        // Rows as close as the columns, so the fields below stay in sight.
+        ui.spacing_mut().item_spacing.y = 6.;
+        for group in all.chunks(columns) {
+            let row = ui.allocate_space(vec2(ui.available_width(), height)).1;
+            let width = (row.width() - 6. * (columns - 1) as f32) / columns as f32;
+            for (i, (key, name)) in group.iter().enumerate() {
+                let at = Rect::from_min_size(row.min + vec2(i as f32 * (width + 6.), 0.), vec2(width, height));
+                // A child does not move the cursor, so no extra gap follows each row.
+                let mut cell = ui.new_child(eframe::egui::UiBuilder::new().max_rect(at));
+                if !fit.iter().any(|(k, _)| k == key) {
+                    cell.disable();
+                }
+                if controls::choice(&mut cell, at, name, v == key).clicked() {
                     v.clone_from(key);
                 }
-            });
+            }
         }
+    });
+}
+/// The fields of the chosen PDF action, and whether it has all it needs.
+fn pdf_fields(ui: &mut Ui, action: &str, pages: &mut String, pdf: &mut PdfForm, en: bool) -> bool {
+    let t = |cs, english| tr(en, cs, english);
+    let problem = |ui: &mut Ui, text: &str| {
+        ui.colored_label(RED, RichText::new(text).size(if controls::compact(ui) { 12. } else { 13. }));
+    };
+    let choice = |ui: &mut Ui, id: &str, label: &str, value: &mut String, list: &[(&str, &str)]| {
+        if value.is_empty() {
+            *value = list[0].0.into();
+        }
+        let list: Vec<_> = list.iter().map(|(key, name)| (key.to_string(), name.to_string())).collect();
+        choose(ui, id, label, value, &list);
+    };
+    // The count of pages is not known here, so only the way of writing is checked.
+    let written = |text: &str| text.trim().is_empty() || quant::pdf::page_ranges(text, u32::MAX).is_some();
+    let wrong_pages = t("Zapiš to např. 3, 1, 5-7.", "Write it like 3, 1, 5-7.");
+    match action {
+        "pdf-pages" => {
+            field(ui, t("Stránky v novém pořadí, např. 3, 1, 5-7", "Pages in their new order, e.g. 3, 1, 5-7"), pages);
+            if !written(pages) {
+                problem(ui, wrong_pages);
+            }
+            choice(ui, "pdf-without", "", &mut pdf.without, &[
+                ("keep", t("Jen tyhle", "Only these")),
+                ("drop", t("Všechny kromě nich", "All but these")),
+            ]);
+            choice(ui, "pdf-angle", t("Otočit doprava", "Turn to the right"), &mut pdf.angle, &[
+                ("0", "0°"), ("90", "90°"), ("180", "180°"), ("270", "270°"),
+            ]);
+            let turns = pdf.angle != "0";
+            if turns {
+                field(ui, t("Otočit jen stránky (prázdné = všechny)", "Turn only these pages (empty = all)"), &mut pdf.turn);
+                if !written(&pdf.turn) {
+                    problem(ui, wrong_pages);
+                }
+            }
+            written(pages) && (!turns || written(&pdf.turn)) && (turns || !pages.trim().is_empty())
+        }
+        "pdf-number" => {
+            choice(ui, "pdf-number", t("Dole uprostřed", "Bottom centre"), &mut pdf.number, &[
+                ("page", "1"), ("total", "1 / 12"),
+            ]);
+            true
+        }
+        "pdf-mark" => {
+            ui.label(t("Text přes každou stránku", "Text across every page"));
+            ui.add(TextEdit::singleline(&mut pdf.mark).char_limit(100)
+                .hint_text(t("např. KOPIE", "e.g. COPY"))
+                .margin(Margin::symmetric(8, 6)).desired_width(f32::INFINITY));
+            !pdf.mark.trim().is_empty()
+        }
+        "pdf-password" => {
+            choice(ui, "pdf-lock", "", &mut pdf.lock, &[
+                ("add", t("Přidat heslo", "Add a password")),
+                ("remove", t("Odebrat heslo", "Remove it")),
+            ]);
+            let add = pdf.lock == "add";
+            secret_field(ui, "pdf-password", t("Heslo", "Password"), &mut pdf.password);
+            // AES-256 in a PDF reads no more than 127 bytes.
+            let long = pdf.password.len() > 127;
+            if long {
+                problem(ui, t("Heslo je moc dlouhé.", "The password is too long."));
+            }
+            if add {
+                secret_field(ui, "pdf-repeat", t("Heslo znovu", "Password again"), &mut pdf.repeat);
+                if !pdf.repeat.is_empty() && pdf.repeat != pdf.password {
+                    problem(ui, t("Hesla se neshodují.", "The passwords differ."));
+                }
+            }
+            !pdf.password.is_empty() && !long && (!add || pdf.repeat == pdf.password)
+        }
+        _ => true,
     }
+}
+fn secret_field(ui: &mut Ui, id: &str, label: &str, value: &mut String) {
+    ui.label(label);
+    // Room from the start, so typing leaves no old copies behind.
+    value.reserve(256usize.saturating_sub(value.len()));
+    ui.add(TextEdit::singleline(value).id(Id::new(id)).password(true)
+        .margin(Margin::symmetric(8, 6)).desired_width(f32::INFINITY));
+}
+/// Forgets typed passwords, also the ones which undo in the field remembers.
+fn forget_passwords(ctx: &Context, pdf: &mut PdfForm) {
+    for text in [&mut pdf.password, &mut pdf.repeat] {
+        drop(quant::pdf::Secret::new(std::mem::take(text)));
+    }
+    ctx.data_mut(|data| {
+        for id in ["pdf-password", "pdf-repeat"] {
+            data.remove::<eframe::egui::text_edit::TextEditState>(Id::new(id));
+        }
+    });
+}
+/// The files to merge, in the order they will have. Says whether the order changed.
+fn merge_order(ui: &mut Ui, files: &mut Vec<PathBuf>, en: bool) -> bool {
+    ui.label(tr(en, "Pořadí: přetáhni soubor, nebo ho posuň ↑", "Order: drag a file, or move it up with ↑"));
+    let mut moved = None;
+    for (i, file) in files.iter().enumerate() {
+        ui.horizontal(|ui| {
+            if ui.add_enabled(i > 0, Button::new("↑")).clicked() {
+                moved = Some((i, i - 1));
+            }
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            let row = ui.dnd_drag_source(Id::new(("pdf-order", i)), i, |ui| {
+                ui.add(Label::new(format!("{}.  {name}", i + 1)).truncate().selectable(false));
+            }).response.on_hover_text(file.display().to_string());
+            if row.dnd_hover_payload::<usize>().is_some() {
+                ui.painter().rect_stroke(row.rect.expand(3.), 5, Stroke::new(1.0_f32, green()), StrokeKind::Outside);
+            }
+            if let Some(from) = row.dnd_release_payload::<usize>() {
+                moved = Some((*from, i));
+            }
+        });
+    }
+    let Some((from, to)) = moved.filter(|(from, to)| from != to && *from < files.len()) else {
+        return false;
+    };
+    let file = files.remove(from);
+    files.insert(to, file);
+    true
 }
 /// Runs every file. With more of them, each error says which file it belongs to.
 fn batch(
@@ -1975,6 +2139,7 @@ impl App {
         let fmts = if id == "mega" { shared_formats(&f.files) } else { "" };
         let mut cut = None;
         let mixed = multi && actions.is_empty() && fmts.is_empty();
+        let mut ready = true;
         if mixed {
             ui.colored_label(
                 RED,
@@ -1991,36 +2156,25 @@ impl App {
             }
             ui.label(RichText::new(tr(en, "Akce", "Action")).strong());
             action_grid(ui, option, &shared_actions(&[], en), &options);
-            if option == "pdf-pages" {
-                field(ui, tr(en, "Stránky, např. 1-3, 5", "Pages, e.g. 1-3, 5"), &mut f.pages);
+            if option != "pdf-password" && !(f.pdf.password.is_empty() && f.pdf.repeat.is_empty()) {
+                forget_passwords(ui.ctx(), &mut f.pdf);
             }
-            if option == "pdf-merge" {
-                ui.label(tr(en, "Pořadí stránek, ↑ posune soubor výš", "Page order, ↑ moves a file up"));
-                let mut up = None;
-                for (i, file) in f.files.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        if ui.add_enabled(i > 0, Button::new("↑")).clicked() {
-                            up = Some(i);
-                        }
-                        let name = file.file_name().unwrap_or_default().to_string_lossy();
-                        ui.add(Label::new(format!("{}.  {name}", i + 1)).truncate())
-                            .on_hover_text(file.display().to_string());
-                    });
-                }
-                if let Some(i) = up {
-                    f.files.swap(i - 1, i);
-                    self.paths.clear();
-                }
+            ready = pdf_fields(ui, option, &mut f.pages, &mut f.pdf, en);
+            if option == "pdf-merge" && merge_order(ui, &mut f.files, en) {
+                self.paths.clear();
             }
             if option == "compress-pdf" {
                 if f.pdf_dpi == 0 { f.pdf_dpi = 150; }
                 ui.add(Slider::new(&mut f.pdf_dpi, 72..=300).suffix(" DPI")
                     .text(tr(en, "Kvalita obrázků", "Image quality")));
             }
-            ui.horizontal_wrapped(|ui| {
+            // Only the programs which the chosen action needs.
+            if option == "to-pdf" {
                 ui.hyperlink_to("LibreOffice", "https://www.libreoffice.org/download/download-libreoffice/");
+            }
+            if option == "compress-pdf" {
                 ui.hyperlink_to("Ghostscript", "https://www.ghostscript.com/releases/gsdnld.html");
-            });
+            }
         } else if multi {
             combo(ui, tr(en, "Formát", "Format"), option, fmts);
             if f.quality.is_empty() {
@@ -2109,6 +2263,8 @@ impl App {
                 ),
             );
         } else if !(matches!(id, "frame" | "cut") && !f.files.is_empty())
+            // The other PDF actions need no extra program.
+            && !(id == "paper" && !matches!(option.as_str(), "to-pdf" | "compress-pdf"))
             && let Some(hint) = t["hint"].as_str()
         {
             ui.label(
@@ -2130,7 +2286,7 @@ impl App {
                     && (!covering || (!f.frame.areas.is_empty() && f.frame.drag.is_none()))
                     && !invalid
                     && !mixed
-                    && (option != "pdf-pages" || quant::document::page_list(&f.pages, u32::MAX).is_some())
+                    && ready
                     && (ty != "cut" || cut.is_some())
                     && if file {
                         !f.files.is_empty()
@@ -2165,11 +2321,24 @@ impl App {
             } else if id == "paper" && option == "compress-pdf" {
                 format!("compress-pdf:{}", f.pdf_dpi)
             } else if id == "paper" && option == "pdf-pages" {
-                format!("pdf-pages:{}", f.pages)
+                // The list of pages to turn is only shown with an angle.
+                let turn = if f.pdf.angle == "0" { "" } else { &f.pdf.turn };
+                format!("pdf-pages:{}:{}:{}:{turn}", f.pdf.without, f.pdf.angle, f.pages)
+            } else if id == "paper" && option == "pdf-number" {
+                format!("pdf-number:{}", f.pdf.number)
+            } else if id == "paper" && option == "pdf-mark" {
+                format!("pdf-mark:{}", f.pdf.mark)
             } else {
                 option.clone()
             };
             let output = self.p.folder.clone();
+            // Taken out of the window as soon as the work starts.
+            let secret = (kind == "paper" && option == "pdf-password").then(|| {
+                let secret = quant::pdf::Secret::new(std::mem::take(&mut f.pdf.password));
+                let add = f.pdf.lock == "add";
+                forget_passwords(ui.ctx(), &mut f.pdf);
+                (secret, add)
+            });
             let combine = f.combine_pdf;
             let paper = f.paper.clone();
             let orientation = f.orientation.clone();
@@ -2199,6 +2368,13 @@ impl App {
                     };
                 }
                 batch(sources, cancel, |source| {
+                    if let Some((secret, add)) = &secret {
+                        return quant::document::password(&source, secret, *add, &output, cancel)
+                            .map(|path| vec![path])
+                            .map_err(|e| {
+                                quant::document::explain(en, &e).map_or_else(|| record::message(en, &e), Into::into)
+                            });
+                    }
                     if image_pdf {
                         return export_pdf(&[source]);
                     }
@@ -2295,11 +2471,11 @@ mod tests {
             let list = shared_actions(&files(s), true);
             list.into_iter().map(|(key, _)| key).collect::<Vec<_>>()
         };
-        assert_eq!(actions("a.pdf b.PDF"), ["pdf-png", "ocr-pdf", "compress-pdf", "pdf-pages", "pdf-merge"]);
-        assert_eq!(actions("a.pdf"), ["pdf-png", "ocr-pdf", "compress-pdf", "pdf-pages"]);
+        assert_eq!(actions("a.pdf b.PDF"), ["pdf-png", "ocr-pdf", "compress-pdf", "pdf-pages", "pdf-merge", "pdf-password", "pdf-number", "pdf-mark"]);
+        assert_eq!(actions("a.pdf"), ["pdf-png", "ocr-pdf", "compress-pdf", "pdf-pages", "pdf-password", "pdf-number", "pdf-mark"]);
         assert_eq!(actions("a.docx b.png"), ["to-pdf"]);
         assert!(actions("a.pdf b.docx").is_empty());
-        assert_eq!(shared_actions(&[], true).len(), 6);
+        assert_eq!(shared_actions(&[], true).len(), 9);
         assert!(shared_formats(&files("a.png b.JPG")).starts_with("png jpg webp"));
         assert_eq!(shared_formats(&files("a.mp4 b.mp3")), shared_formats(&files("b.mp3")));
         assert_eq!(shared_formats(&files("b.mp3 a.mp4")), shared_formats(&files("b.mp3")));
