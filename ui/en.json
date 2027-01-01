@@ -1502,5 +1502,14 @@
     "type": "quick",
     "group": "text",
     "category": "other"
+  },
+  {
+    "id": "setup",
+    "title": "PC setup",
+    "sub": "Apps, drivers & settings in one go",
+    "type": "setup",
+    "tags": "setup install installer nastavení instalace programy apps gaming hry ovladače drivers winget power performance výkon steam discord nvidia amd windows",
+    "group": "utils",
+    "category": "other"
   }
 ]
