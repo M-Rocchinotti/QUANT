@@ -28,7 +28,8 @@ fn pretty(n: f64, en: bool) -> String {
 /// Reads a typed number. Spaces group digits, a comma or a point starts the decimals.
 fn number(text: &str) -> Option<f64> {
     let text: String = text.chars().filter(|c| !c.is_whitespace()).collect();
-    text.replace(',', ".").parse::<f64>().ok().filter(|n| n.is_finite())
+    // Results are written with a real minus sign, which can be pasted back.
+    text.replace(',', ".").replace('−', "-").parse::<f64>().ok().filter(|n| n.is_finite())
 }
 /// The answer of a percent question and up to two related values.
 /// `question`: 0 is a share of a number, 1 how large a share is, 2 a change.
@@ -500,6 +501,7 @@ mod tests {
         assert_eq!(pretty(-1234567.5, false), "−1\u{a0}234\u{a0}567,5");
         assert_eq!((pretty(999., true), pretty(0., true)), ("999".into(), "0".into()));
         assert_eq!(number(" 1 234,5 "), Some(1234.5));
+        assert_eq!(number(&pretty(-2.5, false)), Some(-2.5));
         assert!(number("x").is_none() && number("inf").is_none() && number("").is_none());
     }
     #[test]
