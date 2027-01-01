@@ -878,6 +878,17 @@ pub(crate) const OMIT_SOURCE_TAGS: [&str; 4] = ["-map_metadata", "-1", "-map_cha
 /// silent stretches, so the older two-loop coder is chosen.
 pub(crate) const AAC: [&str; 4] = ["-c:a", "aac", "-aac_coder", "twoloop"];
 
+/// FFmpeg lands late when it seeks in MPEG files (camera .mts, recorded .ts,
+/// .mpg). How many seconds earlier to seek, and then skip, to start at `at`.
+pub(crate) fn seek_lead(src: &Path, at: f64) -> f64 {
+    let ext = src.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+    // Longer than the distance between key frames of common cameras and recorders.
+    match ext.as_str() {
+        "ts" | "mts" | "m2ts" | "mpg" | "mpeg" | "vob" => at.min(15.),
+        _ => 0.,
+    }
+}
+
 fn media_command() -> Command {
     let mut cmd = Command::new(tool("ffmpeg.exe"));
     cmd.args([
@@ -936,8 +947,8 @@ fn ffmpeg(job: &Job, _dir: &Path) -> Result<Command> {
             timing = mac_media::frame_filter(&mut cmd, Path::new(&job.source), at);
         }
         #[cfg(not(target_os = "macos"))]
-        cmd.args(["-ss", &format!("{at:.3}")]);
-    } else if cfg!(target_os = "macos") {
+        cmd.args(["-ss", &format!("{:.3}", at - seek_lead(Path::new(&job.source), at))]);
+    } else if cfg!(target_os = "macos") || job.kind == "silence" {
         // Header-only files (e.g. all silence removed) are not usable media.
         cmd.args(["-abort_on", "empty_output"]);
     }
@@ -964,6 +975,11 @@ fn ffmpeg(job: &Job, _dir: &Path) -> Result<Command> {
             extras::filters(job, &mut cmd)?
         }
         "frame" => {
+            #[cfg(not(target_os = "macos"))]
+            {
+                let lead = seek_lead(Path::new(&job.source), frame_time(&job.option)?);
+                cmd.args(["-ss", &format!("{lead:.3}")]);
+            }
             #[cfg(target_os = "macos")]
             {
                 mac_media::frame_origin(&mut cmd, Path::new(&job.source));
@@ -1261,7 +1277,6 @@ pub(crate) fn run(cmd: Command, dir: &Path, cancel: &AtomicBool) -> Result<()> {
             if details.contains("matches no streams") || details.contains("Output file does not contain any stream") {
                 return Err("Soubor neobsahuje požadovanou stopu.".into());
             }
-            #[cfg(target_os = "macos")]
             if details.contains("Output file is empty") {
                 return Err("Výsledek je prázdný.".into());
             }
