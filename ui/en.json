@@ -1446,12 +1446,12 @@
     "title": "Documents & PDF",
     "sub": "Word and Excel to PDF, text from scans",
     "type": "file",
-    "tags": "word excel docx xlsx pdf convert compress image pages png jpg ocr scan text document merge split extract",
+    "tags": "word excel docx xlsx pdf convert compress image pages png jpg ocr scan text document merge split extract rotate reorder delete password lock unlock watermark page numbers",
     "group": "utils",
     "category": "other",
     "opt": "to-pdf",
     "action": "Start",
-    "hint": "Word and Excel need LibreOffice, changing a PDF needs Ghostscript. Both are free.",
+    "hint": "Word and Excel need LibreOffice, a smaller PDF needs Ghostscript. Both are free.",
     "formats": "PDF, Word, Excel, PowerPoint, images"
   },
   {
