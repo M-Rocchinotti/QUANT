@@ -465,7 +465,8 @@ fn render(
         let mut mask = false;
         match ext {
             "ico" => {
-                graph = "scale=256:256:force_original_aspect_ratio=decrease,format=rgba,pad=256:256:(ow-iw)/2:(oh-ih)/2:color=black@0";
+                // The short side of a very long picture would round to nothing.
+                graph = "scale='if(gt(iw,ih),256,max(1,round(256*iw/ih)))':'if(gt(iw,ih),max(1,round(256*ih/iw)),256)',format=rgba,pad=256:256:(ow-iw)/2:(oh-ih)/2:color=black@0";
                 c.args(["-c:v", "png", "-f", "ico"]);
             }
             #[cfg(target_os = "macos")]
@@ -1291,5 +1292,20 @@ mod tests {
                 assert!(sound && (length - 1.8).abs() < 0.1, "{length}");
             }
         }
+    }
+}
+
+#[test]
+fn a_very_long_picture_becomes_an_icon() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (w, h) in [(3000, 2), (2, 3000)] {
+        let src = tmp.path().join(format!("{w}x{h}.png"));
+        image::RgbImage::from_pixel(w, h, image::Rgb([255, 0, 0])).save(&src).unwrap();
+        let job = crate::engine::Job { kind: "mega".into(), source: src.to_string_lossy().into(), option: "ico:high".into() };
+        let out = crate::engine::process(job, &tmp.path().join("out"), &AtomicBool::new(false)).unwrap();
+        // One PNG picture after the 22 bytes of the icon headers.
+        let icon = image::load_from_memory(&std::fs::read(out).unwrap()[22..]).unwrap().to_rgba8();
+        assert_eq!(icon.dimensions(), (256, 256));
+        assert_eq!(icon.get_pixel(127, 127).0, [255, 0, 0, 255]);
     }
 }
