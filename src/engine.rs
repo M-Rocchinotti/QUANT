@@ -963,6 +963,8 @@ fn ffmpeg(job: &Job, _dir: &Path) -> Result<Command> {
                 cmd.args(["-vf", &format!("{timing},{}", mac_media::square_pixels(None))]);
             }
             cmd.args(["-map", "0:V:0", "-frames:v", "1", "-an", "-update", "1"]);
+            #[cfg(not(target_os = "macos"))]
+            cmd.args(["-vf", &format!("{}null", crate::mega::still_filters(Path::new(&job.source)))]);
         }
         "volume" => {
             let value = job
@@ -989,7 +991,11 @@ fn ffmpeg(job: &Job, _dir: &Path) -> Result<Command> {
         }
         "gif" => {
             let scale = gif_scale(640);
-            let vf = format!("fps=12,{scale},split[a][b];[a]palettegen[p];[b][p]paletteuse");
+            #[cfg(not(target_os = "macos"))]
+            let still = crate::mega::still_filters(Path::new(&job.source));
+            #[cfg(target_os = "macos")]
+            let still = "";
+            let vf = format!("{still}fps=12,{scale},split[a][b];[a]palettegen[p];[b][p]paletteuse");
             cmd.args(["-t", &job.option, "-map", "0:V:0", "-an", "-vf", &vf, "-loop", "0"]);
         }
         "cover-video" => {
