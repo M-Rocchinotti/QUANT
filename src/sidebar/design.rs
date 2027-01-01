@@ -287,7 +287,8 @@ pub fn settings_ui(ui: &mut Ui, en: bool, now: &mut Design, own: &mut Option<Des
         let cell = Rect::from_center_size(area.center(), vec2(44., 24.));
         let mut picker = ui.new_child(UiBuilder::new().id_salt(label).max_rect(cell).layout(Layout::centered_and_justified(Direction::TopDown)));
         picker.spacing_mut().interact_size = cell.size();
-        picker.color_edit_button_srgb(value);
+        // from popup.rs: the window closes every picker that is not its own
+        popup::color_button(&mut picker, label, value);
     }
     number(ui, t("Krytí (%)", "Opacity (%)"), &mut now.opacity, 30, 100);
     let mut tiles = format!("{:?}", now.tiles);
