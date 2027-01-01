@@ -170,8 +170,11 @@ pub fn filters(job: &Job, cmd: &mut Command) -> Result<()> {
                     cmd.args(["-af", &format!("atempo={r},asetpts=PTS-STARTPTS+STARTPTS/{r}")]);
                     format!("setpts=PTS/{r},{}", source_fps(1))
                 } else {
-                    cmd.args(["-af", &format!("atempo={r}")]);
-                    format!("setpts=(PTS-STARTPTS)/{r}")
+                    // Silence fills a late start, so that it gets shorter along
+                    // with the rest. The frame rate drops the extra pictures,
+                    // which would otherwise delay the ones kept.
+                    cmd.args(["-af", &format!("aresample=async=1:first_pts=0,atempo={r}")]);
+                    format!("setpts=PTS/{r},{}", source_fps(1))
                 }
             }
             "fps" => format!("fps={}", number(v, &[24, 30, 50, 60])?),
@@ -375,5 +378,35 @@ fn a_crop_counts_wide_pixels() {
         let wide = (0..w).filter(|&x| img.get_pixel(x, h / 2)[0] > 128).count() as f64;
         let high = (0..h).filter(|&y| img.get_pixel(w / 2, y)[0] > 128).count() as f64;
         assert!((wide / high - 1.).abs() < 0.04, "{kind} box {wide} by {high}");
+    }
+}
+
+#[test]
+fn speed_keeps_late_sound_and_picture_together() {
+    use std::{process::Command, sync::atomic::AtomicBool};
+    let dir = tempfile::tempdir().unwrap();
+    let ffmpeg = |args: &[&str]| {
+        let out = crate::engine::hidden(Command::new(crate::engine::tool("ffmpeg.exe")))
+            .args(["-v", "error", "-nostdin", "-y"]).args(args).current_dir(dir.path()).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        out.stdout
+    };
+    // A flash and a beep at the same moment, two seconds in. One file has its
+    // sound starting a second late, the other its picture.
+    let picture = |from: u32| format!("color=black:s=64x48:r=25:d={},drawbox=color=white:t=fill:enable='between(t,{}.99,{}.19)'", 4 - from, 1 - from, 2 - from);
+    let sound = |from: u32| format!("aevalsrc='if(between(t,{},{}.2),0.5*sin(6283*t),0)':s=48000:d={}", 2 - from, 2 - from, 4 - from);
+    for (name, video, audio) in [("sound", 0, 1), ("picture", 1, 0)] {
+        let file = format!("{name}.mkv");
+        ffmpeg(&["-itsoffset", &video.to_string(), "-f", "lavfi", "-i", &picture(video),
+            "-itsoffset", &audio.to_string(), "-f", "lavfi", "-i", &sound(audio), "-c:v", "libx264", "-c:a", "aac", &file]);
+        let job = crate::engine::Job { kind: "speed".into(), source: dir.path().join(&file).to_string_lossy().into(), option: "double".into() };
+        let out = crate::engine::process(job, &dir.path().join(name), &AtomicBool::new(false)).unwrap();
+        let out = out.to_str().unwrap();
+        // Pictures a hundredth of a second apart and sound samples.
+        let frames = ffmpeg(&["-i", out, "-map", "0:v", "-vf", "fps=100:start_time=0,scale=1:1,format=gray", "-f", "rawvideo", "-"]);
+        let samples = ffmpeg(&["-i", out, "-map", "0:a", "-af", "aresample=8000:async=1:first_pts=0", "-ac", "1", "-f", "u8", "-"]);
+        let flash = frames.iter().position(|&p| p > 128).unwrap() as f64 / 100.;
+        let beep = samples.iter().position(|&s| s.abs_diff(128) > 8).unwrap() as f64 / 8000.;
+        assert!((flash - 1.).abs() < 0.05 && (beep - 1.).abs() < 0.07, "{name}: flash {flash}, beep {beep}");
     }
 }
