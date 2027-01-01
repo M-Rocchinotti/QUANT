@@ -17,8 +17,10 @@ use std::{
 
 mod apps;
 pub mod helper;
+mod tiles;
 mod tweaks;
 use apps::{App, Card, GROUPS, Outcome, PRESETS};
+use tiles::Tile;
 use tweaks::Tweak;
 
 /// App Installer in the Microsoft Store. It brings winget.
@@ -53,6 +55,15 @@ impl Action {
             ("set", Some(key), None) => tweaks::find(key).map(Self::Set),
             ("back", Some(key), Some(old)) => Some(Self::Restore(tweaks::find(key)?, serde_json::from_str(old).ok()?)),
             _ => None,
+        }
+    }
+    fn picture(&self) -> &'static str {
+        match self {
+            Self::Install(app) => app.key,
+            Self::Drivers => "refresh",
+            Self::Set(tweak) | Self::Restore(tweak, _) => tweak.picture,
+            #[cfg(test)]
+            Self::Wait(_) => "settings",
         }
     }
     fn admin(&self) -> bool {
@@ -108,6 +119,7 @@ enum Status {
     Skipped,
 }
 struct Step {
+    picture: &'static str,
     title: String,
     status: Status,
 }
@@ -119,6 +131,8 @@ struct State {
     installed: HashSet<String>,
     on: HashSet<&'static str>,
     card: Option<Card>,
+    /// Its name, as soon as it has a driver.
+    card_name: String,
     battery: bool,
     running: bool,
     steps: Vec<Step>,
@@ -149,16 +163,18 @@ fn look(shared: &Shared) {
     let winget = apps::winget_ready();
     let installed = if winget { apps::installed() } else { Default::default() };
     let on = tweaks::all().filter(|t| t.on()).map(|t| t.key).collect();
-    let (card, battery) = (Card::find(), tweaks::has_battery());
+    let (card, card_name) = Card::find().unzip();
+    let battery = tweaks::has_battery();
     let mut state = shared.lock();
     (state.winget, state.installed, state.on, state.card, state.battery) = (winget, installed, on, card, battery);
+    state.card_name = card_name.unwrap_or_default();
     state.looked = true;
 }
 /// Works through the steps: first those with administrator rights, then the others.
 fn work(shared: &Shared, mut actions: Vec<Action>, stop: &AtomicBool, ctx: &Context, en: bool) {
     // A stable order, so that Windows asks at the start and not after an hour.
     actions.sort_by_key(|a| !a.admin());
-    let steps = actions.iter().map(|a| Step { title: a.title(en), status: Status::Waiting }).collect();
+    let steps = actions.iter().map(|a| Step { picture: a.picture(), title: a.title(en), status: Status::Waiting }).collect();
     shared.lock().steps = steps;
     ctx.request_repaint();
     let tell = |i: usize, outcome: Option<Outcome>| {
@@ -305,6 +321,9 @@ impl Panel {
             let error = tint == RED;
             ui.horizontal(|ui| {
                 ui.colored_label(tint, mark);
+                let side = if controls::compact(ui) { 16. } else { 20. };
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
+                tiles::picture(ui, step.picture, rect, Color32::WHITE);
                 ui.label(&step.title);
                 ui.colored_label(MUTED, if error { "" } else { &note });
             });
@@ -360,16 +379,10 @@ impl Panel {
             ui.add_space(if small { 4. } else { 10. });
             ui.label(RichText::new(text).strong());
         };
-        // A row with its description, or greyed out when there is nothing to do.
-        let mut row = |ui: &mut Ui, key: &'static str, label: &str, ready: Option<&str>, hint: &str| {
-            let mut on = ready.is_some() || self.chosen.contains(key);
-            let label = ready.map_or_else(|| label.to_owned(), |r| format!("{label} · {r}"));
-            let response = ui.add_enabled_ui(ready.is_none(), |ui| controls::checkbox(ui, &mut on, &label)).inner;
-            if response.changed() {
+        let mut tile = |ui: &mut Ui, key: &'static str, tile: Tile| {
+            let mut on = self.chosen.contains(key);
+            if tile.ui(ui, &mut on) {
                 if on { self.chosen.insert(key) } else { self.chosen.remove(key) };
-            }
-            if !hint.is_empty() {
-                ui.indent(key, |ui| ui.add(Label::new(RichText::new(hint).color(MUTED).size(if small { 11. } else { 12.5 })).wrap()));
             }
         };
         heading(ui, t("Ovladače", "Drivers"));
@@ -381,16 +394,24 @@ impl Panel {
                 Card::Intel => ("Intel Driver & Support Assistant", t("Najde ovladače grafiky, Wi-Fi a dalších dílů Intel.", "Finds the drivers for Intel graphics, Wi-Fi and other parts.")),
             };
             let ready = card.app().is_some_and(|a| state.installed.contains(a.package)).then_some(here);
-            row(ui, "card", label, ready, hint);
+            // So it is clear why this maker is offered.
+            let note = match state.card_name.as_str() {
+                "" => hint.to_owned(),
+                name => format!("{} {name}. {hint}", t("Nalezeno:", "Found:")),
+            };
+            tile(ui, "card", Tile { picture: card.key(), title: label, note: &note, about: "", ready });
         }
-        row(ui, "drivers", t("Ostatní ovladače z Windows Update", "Other drivers from Windows Update"), None, t(
+        let note = t(
             "Síť, zvuk, čipová sada a připojená zařízení. Bez firmwaru. Nedá se vrátit zpět.",
             "Network, sound, chipset and connected devices. Without firmware. This cannot be undone here.",
-        ));
+        );
+        let title = t("Ostatní ovladače z Windows Update", "Other drivers from Windows Update");
+        tile(ui, "drivers", Tile { picture: "refresh", title, note, about: "", ready: None });
         heading(ui, t("Nastavení Windows", "Windows settings"));
         for tweak in tweaks::all() {
             let ready = state.on.contains(tweak.key).then_some(t("zapnuto", "on"));
-            row(ui, tweak.key, tr(en, tweak.title.0, tweak.title.1), ready, tr(en, tweak.hint.0, tweak.hint.1));
+            let (title, note) = (tr(en, tweak.title.0, tweak.title.1), tr(en, tweak.hint.0, tweak.hint.1));
+            tile(ui, tweak.key, Tile { picture: tweak.picture, title, note, about: "", ready });
         }
         let back: Vec<_> = state.settings.before.iter().filter_map(|(key, old)| Some(Action::Restore(tweaks::find(key)?, old.clone()))).collect();
         let undo = !back.is_empty() && layout::action_cell(ui, t("Vrátit původní nastavení Windows", "Restore the old Windows settings"), false);
@@ -399,7 +420,9 @@ impl Panel {
             let columns = if small { 2 } else { 3 };
             ui.columns(columns, |ui| {
                 for (i, app) in group.apps.iter().enumerate() {
-                    row(&mut ui[i % columns], app.key, app.name, state.installed.contains(app.package).then_some(here), "");
+                    let ready = state.installed.contains(app.package).then_some(here);
+                    let about = tr(en, app.about.0, app.about.1);
+                    tile(&mut ui[i % columns], app.key, Tile { picture: app.key, title: app.name, note: "", about, ready });
                 }
             });
         }
@@ -453,20 +476,21 @@ impl Panel {
     pub fn demo(&mut self, tab: usize) {
         *self = Self { opened: true, ..Default::default() };
         let mut state = self.shared.lock();
-        (state.looked, state.winget, state.card) = (true, tab != 2, Some(Card::Nvidia));
+        (state.looked, state.winget, state.card) = (true, tab != 2, Some(if tab == 3 { Card::Amd } else { Card::Nvidia }));
+        state.card_name = if tab == 3 { "AMD Radeon RX 9070 XT" } else { "NVIDIA GeForce RTX 5080" }.into();
         state.installed = ["7zip.7zip", "Mozilla.Firefox"].map(str::to_owned).into();
         state.on = ["gamemode"].into();
         state.settings.before.insert("mouse".into(), serde_json::json!([6, 10, 1]));
         if tab == 1 {
             state.running = true;
-            let step = |title: &str, status| Step { title: title.into(), status };
+            let step = |picture, title: &str, status| Step { picture, title: title.into(), status };
             state.steps = vec![
-                step("Hardware GPU scheduling", Status::Ended(Outcome::Restart)),
-                step("Drivers from Windows Update", Status::Ended(Outcome::Done)),
-                step("7-Zip", Status::Ended(Outcome::Already)),
-                step("Visual C++ x64", Status::Ended(Outcome::Failed("An error text from Windows that is long enough to need a second line here (0x8A150001)".into()))),
-                step("Steam", Status::Running),
-                step("Discord", Status::Waiting),
+                step("hwinfo", "Hardware GPU scheduling", Status::Ended(Outcome::Restart)),
+                step("refresh", "Drivers from Windows Update", Status::Ended(Outcome::Done)),
+                step("7zip", "7-Zip", Status::Ended(Outcome::Already)),
+                step("vc64", "Visual C++ x64", Status::Ended(Outcome::Failed("An error text from Windows that is long enough to need a second line here (0x8A150001)".into()))),
+                step("steam", "Steam", Status::Running),
+                step("discord", "Discord", Status::Waiting),
             ];
         }
     }

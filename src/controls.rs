@@ -397,7 +397,7 @@ pub fn checkbox_at(ui: &mut Ui, rect: Rect, value: &mut bool, label: &str) -> Re
     check_mark(&child, response, rect.center(), value, label)
 }
 
-fn check_mark(
+pub fn check_mark(
     ui: &Ui,
     mut response: Response,
     center: Pos2,

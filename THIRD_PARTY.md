@@ -8,6 +8,8 @@ The MIT license in the project root covers original QUANT code. Third-party comp
 - NVIDIA's [NVENC API header](https://github.com/noqter/QUANT/blob/main/src/native/nvEncodeAPI.h) contains its permission notice at the top of the file.
 - [Cargo.lock](https://github.com/noqter/QUANT/blob/main/Cargo.lock) pins Rust dependencies. Run `cargo metadata --locked --format-version 1` for their declared licenses and upstream repositories.
 
+- The program logos of the PC setup in [ui/apps.json](https://github.com/noqter/QUANT/blob/main/ui/apps.json) come from [Dashboard Icons](https://github.com/homarr-labs/dashboard-icons) (Apache 2.0), [Devicon](https://github.com/devicons/devicon) (MIT) and [Simple Icons 9.0.0](https://github.com/simple-icons/simple-icons/tree/9.0.0) (CC0), some on a new background. The [notices](https://github.com/noqter/QUANT/blob/main/tools/app-icons-LICENSE.txt) are in the tools directory. The logos are trademarks of their owners and only show which program is meant.
+
 ## Runtime components
 
 The Windows package includes license files in the tools directory for FFmpeg, Node.js, yt-dlp, ONNX Runtime and nnnoiseless. Copies are in the [source repository](https://github.com/noqter/QUANT/tree/main/tools). The Microsoft Visual C++ runtime, U-2-Net model and other third-party files remain subject to their own terms.

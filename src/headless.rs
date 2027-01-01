@@ -320,6 +320,7 @@ fn preview() {
             ("sorter", 0),
             ("isolate", 0),
             ("setup", 0),
+            ("setupamd", 0),
             ("setuprun", 0),
             ("setupstore", 0),
             ("rules", 0),
@@ -409,6 +410,7 @@ fn preview() {
                     | "sorter"
                     | "isolate"
                     | "setup"
+                    | "setupamd"
                     | "setuprun"
                     | "setupstore"
                     | "rules"
@@ -478,7 +480,7 @@ fn preview() {
                 "symbols" => 101,
                 "cover" => 102,
                 "isolate" => 104,
-                "setup" | "setuprun" | "setupstore" => 106,
+                "setup" | "setuprun" | "setupstore" | "setupamd" => 106,
                 "wifimic" => 73,
                 "wificam" => 74,
                 "touchpad" => 75,
@@ -516,7 +518,7 @@ fn preview() {
             a.vision.demo(&ctx, name);
             a.storage.demo(name);
             if name == "isolate" { a.isolate.demo(); }
-            if let Some(tab) = ["setup", "setuprun", "setupstore"].iter().position(|n| *n == name) { a.setup.demo(tab); }
+            if let Some(tab) = ["setup", "setuprun", "setupstore", "setupamd"].iter().position(|n| *n == name) { a.setup.demo(tab); }
             a.sorter.demo(name, a.p.en);
             a.tool = Default::default();
             a.display.tab = match name {
