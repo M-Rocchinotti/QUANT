@@ -104,6 +104,7 @@ fn terminal(error: &str) -> bool {
         "login required",
         "sign in",
         "nejsi robot",
+        "firefox",
         "přihlášení",
         "prihlášení",
         "prihlaseni",
@@ -210,6 +211,20 @@ pub(super) fn fetch(job: &Job, root: &Path, cancel: &AtomicBool) -> Result<PathB
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_youtube_gets_the_firefox_sign_in_when_wanted() {
+        let asks = |kind: &str, source: &str| {
+            let job = Job { kind: kind.into(), source: source.into(), option: "192".into() };
+            let cmd = yt_command(&job, Path::new("."), Mode::Preferred).unwrap();
+            cmd.get_args().any(|a| a == "--cookies-from-browser")
+        };
+        let youtube = "https://youtu.be/abcdefghijk";
+        assert!(!asks("ytaudio", youtube));
+        FIREFOX.store(true, Ordering::Relaxed);
+        let (own, other) = (asks("ytaudio", youtube), asks("kickaudio", "https://kick.com/name/videos/00000000-0000-0000-0000-000000000000"));
+        FIREFOX.store(false, Ordering::Relaxed);
+        assert!(own && !other);
+    }
     #[test]
     fn fallback_is_isolated_and_stops_at_success() {
         let root = tempfile::tempdir().unwrap();
