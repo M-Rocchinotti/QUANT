@@ -657,7 +657,11 @@ impl App {
         let account = accounts::find(&settings.service);
         let connected = account.is_none_or(|s| accounts::get(s.id).is_some());
         if !connected {
-            // Without the account there is nothing to ask yet.
+            // Without the account there is nothing to ask yet. Says why, if the
+            // sign-in was lost while the last question was on its way.
+            if !panel.failed.is_empty() {
+                ui.colored_label(RED, &panel.failed);
+            }
             Self::assistant_service(ui, panel, settings, en);
             return;
         }
@@ -807,12 +811,15 @@ impl App {
             );
         } else if let Some(service) = accounts::find(&settings.service) {
             let model = settings.models.entry(service.id.into()).or_default();
-            if panel.form.ui(ui, service, model, en) && service.id == "chatgpt" {
-                let text = t(
-                    "Připojeno. Otázky teď čerpají tvůj plán ChatGPT. Spotřebu spravuješ v nastavení ChatGPT.",
-                    "Connected. Questions now use your ChatGPT plan. You manage the usage in the ChatGPT settings.",
-                );
-                panel.chat.push(Message { user: false, text: text.into() });
+            if panel.form.ui(ui, service, model, en) {
+                panel.failed.clear();
+                if service.id == "chatgpt" {
+                    let text = t(
+                        "Připojeno. Otázky teď čerpají tvůj plán ChatGPT. Spotřebu spravuješ v nastavení ChatGPT.",
+                        "Connected. Questions now use your ChatGPT plan. You manage the usage in the ChatGPT settings.",
+                    );
+                    panel.chat.push(Message { user: false, text: text.into() });
+                }
             }
             controls::hint(
                 ui,
@@ -972,6 +979,21 @@ fn a_failed_question_can_be_sent_again() {
     let mut p = Panel { chat: vec![Message { user: true, text: "Hi".into() }], ..Default::default() };
     p.receive(Reply { error: "busy".into(), ..Default::default() }, &items, &sample(), "free", true);
     assert!(p.chat.is_empty() && p.question == "Hi" && !p.failed.is_empty());
+}
+#[test]
+fn a_lost_sign_in_is_explained_next_to_the_form() {
+    let mut app = headless::mock();
+    (app.page, app.items, app.p.en) = ("assistant".into(), catalog(true), true);
+    // No test connects this account, as after a sign-in that has ended.
+    app.p.assistant = Settings { service: "grok".into(), ..Default::default() };
+    app.assistant.chat.push(Message { user: true, text: "Hi".into() });
+    app.assistant.receive(Reply { error: "signin".into(), ..Default::default() }, &app.items, &sample(), "grok", true);
+    let ctx = app.a.ctx.clone();
+    let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(950., 630.))), ..Default::default() };
+    ctx.run(input.clone(), |ctx| app.draw(ctx));
+    let frame = ctx.run(input, |ctx| app.draw(ctx));
+    let why = accounts::reason("signin", true);
+    assert!(frame.shapes.iter().any(|s| matches!(&s.shape, eframe::egui::Shape::Text(t) if t.galley.text() == why)));
 }
 #[test]
 fn lines_are_set_up_in_the_chat() {
