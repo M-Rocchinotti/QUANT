@@ -469,6 +469,25 @@ fn fingerprint(p: &Path, dir: &Path, cancel: &AtomicBool) -> Result<Option<Print
         duration,
     }))
 }
+/// Names the file on its disk. All hard links of one file give the same.
+fn identity(path: &Path) -> Option<(u64, u64)> {
+    let file = fs::File::open(path).ok()?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+        let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+        (ok != 0 && index != 0).then_some((info.dwVolumeSerialNumber.into(), index))
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = file.metadata().ok()?;
+        Some((meta.dev(), meta.ino()))
+    }
+}
 pub fn duplicates(root: &Path, near: bool, cancel: &AtomicBool) -> Result<Scan> {
     use std::collections::{BTreeMap, HashMap};
     // Reparse points and offline (cloud-only) files are not scanned on Windows;
@@ -537,6 +556,9 @@ pub fn duplicates(root: &Path, near: bool, cancel: &AtomicBool) -> Result<Scan> 
         for mut group in exact.into_values() {
             check(cancel)?;
             group.sort();
+            // Another name of the same file is no copy: deleting it frees nothing.
+            let mut seen = std::collections::HashSet::new();
+            group.retain(|p| identity(p).is_none_or(|id| seen.insert(id)));
             let p = group[0].clone();
             if group.len() > 1 {
                 report.groups.push((true, group));
@@ -583,6 +605,18 @@ mod tests {
         let result = duplicates(p, false, &AtomicBool::new(false)).unwrap();
         fs::remove_dir_all(dotted).unwrap();
         assert_eq!((result.checked, result.groups.len()), (2, 0), "{:?}", result.groups);
+    }
+    #[test]
+    fn hard_links_of_one_file_are_not_copies() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        fs::write(p.join("one"), b"identical").unwrap();
+        fs::hard_link(p.join("one"), p.join("two")).unwrap();
+        let groups = || duplicates(p, false, &AtomicBool::new(false)).unwrap().groups;
+        assert!(groups().is_empty(), "{:?}", groups());
+        // A real copy next to them is still found, once.
+        fs::write(p.join("three"), b"identical").unwrap();
+        assert_eq!(groups()[0].1.len(), 2);
     }
     #[test]
     fn copies() {
