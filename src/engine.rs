@@ -2182,6 +2182,10 @@ fn a_thumbnail_keeps_the_colours_of_hd_and_hdr_video() {
         ("hd", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "bt709", "bt709", "bt709"),
         ("hdr", pq, "smpte2084", "bt2020", "bt2020nc"),
     ] {
+        // Only the bundled FFmpeg of Windows is sure to map HDR.
+        if name == "hdr" && !cfg!(windows) {
+            continue;
+        }
         let file = tmp.path().join(format!("{name}.mp4"));
         let made = hidden(Command::new(tool("ffmpeg.exe")))
             .args(["-v", "error", "-f", "lavfi", "-i", "color=c=0xC02020:s=320x180:d=2:r=10,format=gbrp", "-vf", filter])
