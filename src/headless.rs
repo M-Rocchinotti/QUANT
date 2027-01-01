@@ -3461,3 +3461,68 @@ fn percent_questions_fit_a_narrow_window() {
         }
     }
 }
+/// An impatient person: what the window shows while a job runs, after a double click,
+/// after going to another tool and after the source is gone. QUANT_RUSH=<folder>
+#[test]
+fn impatient() {
+    let Ok(folder) = std::env::var("QUANT_RUSH").map(PathBuf::from) else { return };
+    let out = folder.join("rush");
+    let _ = fs::remove_dir_all(&out);
+    fs::create_dir_all(&out).unwrap();
+    let mut a = mock();
+    a.p.en = true;
+    a.p.folder = out.clone();
+    a.items = catalog(true);
+    let ctx = a.a.ctx.clone();
+    let size = vec2(965., 659.);
+    let mut tex = HashMap::new();
+    let mut frame = |a: &mut App, events: Vec<eframe::egui::Event>, drop: Option<&Path>, shot: &str| -> Vec<(String, Pos2)> {
+        let dropped_files = drop.iter().map(|p| eframe::egui::DroppedFile { path: Some(p.to_path_buf()), ..Default::default() }).collect();
+        let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), events, dropped_files, ..Default::default() };
+        a.events();
+        let shown = ctx.run(input, |ctx| a.draw(ctx));
+        let texts = shown.shapes.iter().filter_map(|s| match &s.shape {
+            Shape::Text(t) if t.pos.x > 200. && !t.galley.text().trim().is_empty() => Some((t.galley.text().to_owned(), t.visual_bounding_rect().center())),
+            _ => None,
+        }).collect();
+        let image = raster(&ctx, shown, size, &mut tex);
+        if !shot.is_empty() {
+            image.save(folder.join(format!("rush-{shot}.png"))).unwrap();
+        }
+        texts
+    };
+    let words = |t: &[(String, Pos2)]| t.iter().map(|(t, _)| t.clone()).collect::<Vec<_>>().join(" | ");
+    let open = |a: &mut App, id: &str| {
+        let i = a.items.iter().position(|t| t["id"] == id).unwrap();
+        a.open_tool(i);
+    };
+    let file = folder.join("long/lang.mp4");
+    open(&mut a, "compress");
+    frame(&mut a, vec![], None, "");
+    frame(&mut a, vec![], Some(&file), "");
+    frame(&mut a, vec![], None, "");
+    let texts = frame(&mut a, vec![], None, "ready");
+    println!("READY {}", words(&texts));
+    let at = texts.iter().rev().find(|(t, _)| t == "Compress video").unwrap().1;
+    // A double click.
+    for pressed in [true, false, true, false] {
+        frame(&mut a, press(at, pressed), None, "");
+    }
+    std::thread::sleep(Duration::from_millis(1500));
+    let shown = words(&frame(&mut a, vec![], None, "busy"));
+    println!("BUSY {} {shown}", a.busy);
+    // On to another tool while the first one works.
+    open(&mut a, "mute");
+    frame(&mut a, vec![], None, "");
+    frame(&mut a, vec![], Some(&folder.join("in/handy hochkant.mov")), "");
+    frame(&mut a, vec![], None, "");
+    let shown = words(&frame(&mut a, vec![], None, "other"));
+    println!("OTHER TOOL busy {} {shown}", a.busy);
+    let begin = Instant::now();
+    while a.busy && begin.elapsed() < Duration::from_secs(60) {
+        std::thread::sleep(Duration::from_millis(50));
+        frame(&mut a, vec![], None, "");
+    }
+    println!("FINISHED after {:?} {}", begin.elapsed(), words(&frame(&mut a, vec![], None, "after")));
+    println!("FILES {:?}", a.paths);
+}
