@@ -1879,7 +1879,8 @@ pub fn thumbnail(file: &Path, cache: &Path) -> Result<PathBuf> {
                 "-frames:v",
                 "1",
                 "-vf",
-                "scale=480:270:force_original_aspect_ratio=decrease",
+                // Square pixels first: a JPEG viewer does not stretch wide ones.
+                "scale='if(gt(sar,0),iw*sar,iw)':ih,setsar=1,scale=480:270:force_original_aspect_ratio=decrease",
                 "-q:v",
                 "4",
                 "-update",
@@ -2159,4 +2160,18 @@ fn a_video_with_a_very_long_name_can_be_trimmed() {
     let long = src.with_file_name(format!("{}.mp4", "a".repeat(246)));
     fs::rename(&src, &long).unwrap();
     assert!(trim(&long, 1., 2.).unwrap().is_file());
+}
+
+#[test]
+fn a_thumbnail_of_wide_pixels_is_not_squeezed() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("camcorder.mp4");
+    let made = hidden(Command::new(tool("ffmpeg.exe")))
+        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1440x1080:r=10:d=2", "-vf", "setsar=4/3", "-c:v", "libx264"])
+        .arg(&src)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let thumb = thumbnail(&src, &dir.path().join("cache")).unwrap();
+    assert_eq!(image::image_dimensions(thumb).unwrap(), (480, 270));
 }
