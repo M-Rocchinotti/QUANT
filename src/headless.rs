@@ -58,6 +58,7 @@ pub(super) fn mock() -> App {
         vision: Default::default(),
         isolate: Default::default(),
         vpn: Default::default(),
+        setup: Default::default(),
         storage: Default::default(),
         indicators: Default::default(),
         voice: Default::default(),
@@ -96,7 +97,7 @@ fn screens() {
     for en in [false, true] {
         a.p.en = en;
         a.items = catalog(en);
-        assert_eq!(a.items.len(), 107);
+        assert_eq!(a.items.len(), 108);
         for id in ["island", "portal", "deck", "pulse", "pocket"] {
             assert!(!a.items.iter().any(|t| t["id"] == id));
         }
@@ -324,6 +325,9 @@ fn preview() {
             ("vpnproxy", 0),
             ("vpnstart", 0),
             ("vpnform", 0),
+            ("setup", 0),
+            ("setuprun", 0),
+            ("setupstore", 0),
             ("rules", 0),
             ("editrule", 0),
             ("review", 0),
@@ -415,6 +419,9 @@ fn preview() {
                     | "vpnproxy"
                     | "vpnstart"
                     | "vpnform"
+                    | "setup"
+                    | "setuprun"
+                    | "setupstore"
                     | "rules"
                     | "editrule"
                     | "review"
@@ -483,6 +490,7 @@ fn preview() {
                 "cover" => 102,
                 "isolate" => 104,
                 "vpn" | "vpnown" | "vpnproxy" | "vpnstart" | "vpnform" => 106,
+                "setup" | "setuprun" | "setupstore" => 107,
                 "wifimic" => 73,
                 "wificam" => 74,
                 "touchpad" => 75,
@@ -521,6 +529,7 @@ fn preview() {
             a.storage.demo(name);
             if name == "isolate" { a.isolate.demo(); }
             if let Some(tab) = ["vpn", "vpnown", "vpnproxy", "vpnstart", "vpnform"].iter().position(|n| *n == name) { a.vpn.demo(tab); }
+            if let Some(tab) = ["setup", "setuprun", "setupstore"].iter().position(|n| *n == name) { a.setup.demo(tab); }
             a.sorter.demo(name, a.p.en);
             a.tool = Default::default();
             a.display.tab = match name {

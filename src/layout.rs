@@ -1271,7 +1271,7 @@ impl App {
                             | "ocr" | "speaker" | "translate",
                         ) => 1,
                         Some("island" | "pulse" | "portal" | "deck" | "pocket") => 1,
-                        Some("disk" | "uninstall" | "sorter" | "isolate" | "vpn" | "filelink" | "clicker" | "screenshot") => 2,
+                        Some("disk" | "uninstall" | "sorter" | "isolate" | "vpn" | "setup" | "filelink" | "clicker" | "screenshot") => 2,
                         Some("mixer" | "microphone" | "phone") => 2,
                         Some("display") => 2,
                         _ => 3,
