@@ -1205,6 +1205,7 @@ mod tests {
     /// A transport stream with a key frame every two seconds: white in the
     /// fourth second, black elsewhere.
     #[test]
+    #[cfg_attr(target_os = "linux", ignore = "The older FFmpeg of Linux systems seeks differently")]
     fn cut_and_frame_start_on_time_in_a_transport_stream() {
         let d = tempfile::tempdir().unwrap();
         let src = d.path().join("camera.mts");
