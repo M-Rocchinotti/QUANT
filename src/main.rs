@@ -162,10 +162,27 @@ fn write(name: &str, value: &impl Serialize) -> Result<()> {
     write_to(&dir(), name, value)
 }
 fn write_to(d: &Path, name: &str, value: &impl Serialize) -> Result<()> {
+    let target = d.join(format!("{name}.json"));
+    if let Some((_, why)) = UNREAD.lock().unwrap().iter().find(|(path, _)| *path == target) {
+        return Err(format!("{}: {why}", target.display()));
+    }
     fs::create_dir_all(d).map_err(err)?;
-    let tmp = d.join(format!("{name}.new"));
-    fs::write(&tmp, serde_json::to_vec_pretty(value).map_err(err)?).map_err(err)?;
-    fs::rename(tmp, d.join(format!("{name}.json"))).map_err(err)
+    let data = serde_json::to_vec_pretty(value).map_err(err)?;
+    // A name of its own, so two savers never write into one file.
+    static SAVES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let tmp = d.join(format!("{name}.{}-{}.new", std::process::id(), SAVES.fetch_add(1, SeqCst)));
+    let save = || {
+        let mut file = fs::File::create(&tmp)?;
+        std::io::Write::write_all(&mut file, &data)?;
+        // Without this a power cut can leave an empty file under the final name.
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp, &target)
+    };
+    save().map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        err(e)
+    })
 }
 // One-time import for existing installations. Never overwrite an existing profile.
 fn import_legacy() {
@@ -190,7 +207,7 @@ fn import_legacy() {
         }
     }
 }
-fn read<T: serde::de::DeserializeOwned + Default>(name: &str) -> T {
+fn read<T: serde::de::DeserializeOwned + Serialize + Default>(name: &str) -> T {
     let path = dir().join(format!("{name}.json"));
     let path = if path.exists() {
         path
@@ -199,10 +216,113 @@ fn read<T: serde::de::DeserializeOwned + Default>(name: &str) -> T {
             .with_file_name("cz.vectra.native")
             .join(format!("{name}.json"))
     };
+    read_file(&path)
+}
+/// Settings files that are there but could not be read, with the reason. The app runs
+/// with the defaults then, and saving them would replace what the user had.
+static UNREAD: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
+/// A backup or an antivirus program may hold a file for a moment.
+fn read_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
+    for _ in 0..10 {
+        match fs::read(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => std::thread::sleep(Duration::from_millis(50)),
+            result => return result,
+        }
+    }
     fs::read(path)
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+}
+/// A damaged file keeps everything that still reads, and a copy of it stays
+/// beside it, because the next change overwrites the file.
+fn read_file<T: serde::de::DeserializeOwned + Serialize + Default>(path: &Path) -> T {
+    let bytes = read_bytes(path);
+    let mut unread = UNREAD.lock().unwrap();
+    unread.retain(|(known, _)| known != path);
+    let bytes = match bytes {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                unread.push((path.to_owned(), err(e)));
+            }
+            return T::default();
+        }
+    };
+    drop(unread);
+    // Notepad and PowerShell put a byte order mark in front of the text.
+    let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+    if let Ok(value) = serde_json::from_slice(text) {
+        return value;
+    }
+    let _ = fs::copy(path, path.with_extension("broken.json"));
+    let Ok(mut good) = serde_json::to_value(T::default()) else {
+        return T::default();
+    };
+    if let Ok(file) = serde_json::from_slice::<V>(text) {
+        salvage(&mut good, "", file, &|v| T::deserialize(v).is_ok());
+    }
+    serde_json::from_value(good).unwrap_or_default()
+}
+/// Moves one value of the file into `good` if the whole still reads with it.
+/// Objects and lists that do not are taken apart.
+fn salvage(good: &mut V, at: &str, value: V, reads: &dyn Fn(&V) -> bool) {
+    let Some(slot) = good.pointer_mut(at) else {
+        return;
+    };
+    let old = std::mem::replace(slot, value.clone());
+    if reads(good) {
+        return;
+    }
+    let Some(slot) = good.pointer_mut(at) else {
+        return;
+    };
+    *slot = old;
+    let child = |key: &str| format!("{at}/{}", key.replace('~', "~0").replace('/', "~1"));
+    match value {
+        V::Object(map) => {
+            for (key, value) in map {
+                if let Some(V::Object(slot)) = good.pointer_mut(at) {
+                    let added = !slot.contains_key(&key);
+                    if added {
+                        slot.insert(key.clone(), V::Null);
+                    }
+                    salvage(good, &child(&key), value, reads);
+                    // A new map entry that did not read leaves no empty one.
+                    if added
+                        && let Some(V::Object(slot)) = good.pointer_mut(at)
+                        && slot.get(&key) == Some(&V::Null)
+                    {
+                        slot.remove(&key);
+                    }
+                }
+            }
+        }
+        V::Array(list) => {
+            let Some(V::Array(slot)) = good.pointer_mut(at) else {
+                return;
+            };
+            let defaults = std::mem::take(slot);
+            if reads(good) {
+                // A list of any length: keep the entries that read.
+                for value in list {
+                    let Some(V::Array(slot)) = good.pointer_mut(at) else {
+                        return;
+                    };
+                    slot.push(value);
+                    if !reads(good)
+                        && let Some(V::Array(slot)) = good.pointer_mut(at)
+                    {
+                        slot.pop();
+                    }
+                }
+            } else if let Some(V::Array(slot)) = good.pointer_mut(at) {
+                // A fixed number of entries: replace them one by one.
+                *slot = defaults;
+                for (i, value) in list.into_iter().enumerate() {
+                    salvage(good, &child(&i.to_string()), value, reads);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 struct Keys;
 thread_local! {static REG:std::cell::RefCell<(Option<GlobalHotKeyManager>,Vec<HotKey>)>=std::cell::RefCell::new((GlobalHotKeyManager::new().ok(),vec![]));}
@@ -455,6 +575,8 @@ struct App {
     tray: Option<tray_icon::TrayIcon>,
     p: Prefs,
     last: Prefs,
+    /// The settings that could not be saved, and when.
+    unsaved: Option<(Prefs, Instant)>,
     page: String,
     selected: usize,
     search: String,
@@ -569,6 +691,7 @@ impl App {
         let mut app = Self {
             items: catalog(p.en),
             last: p.clone(),
+            unsaved: None,
             p,
             rx,
             a,
@@ -772,7 +895,7 @@ impl App {
             return;
         }
         self.suite.persist_paths(&mut self.p.suite);
-        if self.p != self.last {
+        if self.p != self.last && !self.waiting() {
             self.configure_indicators();
             if self.p.en != self.last.en
                 && let Some(tray) = &self.tray
@@ -780,10 +903,25 @@ impl App {
             {
                 tray.set_menu(Some(Box::new(menu)));
             }
-            match write("preferences", &self.p) {
-                Ok(_) => self.last = self.p.clone(),
-                Err(e) => self.notice = e,
+            // A dragged slider changes the value in every frame. Save it once, at the end.
+            if self.a.ctx.input(|i| i.pointer.any_down()) && !self.a.quit.load(SeqCst) {
+                return;
             }
+            self.save(|p| write("preferences", p));
+        }
+    }
+    /// A failed save of these settings was a moment ago.
+    fn waiting(&self) -> bool {
+        !self.a.quit.load(SeqCst) && self.unsaved.as_ref().is_some_and(|(p, at)| *p == self.p && at.elapsed() < Duration::from_secs(5))
+    }
+    /// A file that cannot be written, such as a read-only one, is not tried in every frame.
+    fn save(&mut self, write: impl FnOnce(&Prefs) -> Result<()>) {
+        if self.waiting() {
+            return;
+        }
+        match write(&self.p) {
+            Ok(_) => (self.last, self.unsaved) = (self.p.clone(), None),
+            Err(e) => (self.unsaved, self.notice) = (Some((self.p.clone(), Instant::now())), e),
         }
     }
 }
@@ -994,6 +1132,63 @@ fn other_windows_named_quant_are_not_quant() {
         DestroyWindow(other);
     }
 }
+#[test]
+fn one_unreadable_setting_does_not_reset_the_others() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("preferences.json");
+    let json = r#"{"en":true,"compact":"yes","favs":["mixer",7,"clicker"],
+        "notes":{"mixer":"loud","ocr":null},"look":{"order":"newer","corner":2},
+        "positions":[[10.0,20.0],[null,null]],"resume":[true,false]}"#;
+    let text = ["\u{feff}", json].concat();
+    fs::write(&path, &text).unwrap();
+    let p: Prefs = read_file(&path);
+    assert!(p.en && p.compact);
+    assert_eq!(p.favs, HashSet::from(["mixer".into(), "clicker".into()]));
+    assert_eq!(p.notes, HashMap::from([("mixer".into(), "loud".into())]));
+    assert_eq!((p.look.corner, p.positions, p.resume), (2, [Some([10., 20.]), None], [true, false]));
+    assert_eq!(fs::read_to_string(folder.path().join("preferences.broken.json")).unwrap(), text);
+}
+#[test]
+fn settings_that_could_not_be_read_are_not_overwritten() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("intent.json");
+    fs::write(&path, b"[true,true]").unwrap();
+    // Another program, such as a backup, holds the file while QUANT starts.
+    let lock = fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+    assert_eq!(read_file::<[bool; 2]>(&path), [false, false]);
+    drop(lock);
+    assert!(write_to(folder.path(), "intent", &[false, true]).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"[true,true]");
+    // After the next read that works, saving works again.
+    assert_eq!(read_file::<[bool; 2]>(&path), [true, true]);
+    write_to(folder.path(), "intent", &[false, true]).unwrap();
+}
+#[test]
+fn a_file_that_is_held_for_a_moment_is_still_read() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("intent.json");
+    fs::write(&path, b"[true,true]").unwrap();
+    let lock = fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        drop(lock);
+    });
+    assert_eq!(read_file::<[bool; 2]>(&path), [true, true]);
+    release.join().unwrap();
+}
+#[test]
+fn a_byte_order_mark_or_a_cut_file_is_handled() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("intent.json");
+    fs::write(&path, b"\xef\xbb\xbf[true,false]").unwrap();
+    assert_eq!(read_file::<[bool; 2]>(&path), [true, false]);
+    assert!(!folder.path().join("intent.broken.json").exists());
+    fs::write(&path, b"[tr").unwrap();
+    assert_eq!(read_file::<[bool; 2]>(&path), [false, false]);
+    assert_eq!(fs::read(folder.path().join("intent.broken.json")).unwrap(), b"[tr");
+}
 fn main() -> eframe::Result {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--limiter")) {
         std::process::exit(limiter::worker());
@@ -1085,3 +1280,47 @@ fn main() -> eframe::Result {
 
 #[cfg(test)]
 mod headless;
+#[test]
+fn two_savers_never_leave_half_a_file() {
+    let folder = tempfile::tempdir().unwrap();
+    let d = folder.path();
+    write_to(d, "s", &vec![1u32]).unwrap();
+    std::thread::scope(|scope| {
+        let writers = [10, 20000].map(|n| scope.spawn(move || (0..200).filter(|_| write_to(d, "s", &vec![7u32; n]).is_err()).count()));
+        let mut half = 0;
+        while !writers.iter().all(|w| w.is_finished()) {
+            if let Ok(bytes) = fs::read(d.join("s.json")) {
+                half += serde_json::from_slice::<Vec<u32>>(&bytes).is_err() as usize;
+            }
+        }
+        assert_eq!((half, writers.map(|w| w.join().unwrap())), (0, [0, 0]));
+    });
+    // Nothing is left behind, not even after a save that failed.
+    let path = d.join("s.json");
+    let mut permissions = fs::metadata(&path).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&path, permissions.clone()).unwrap();
+    assert!(write_to(d, "s", &vec![3u32]).is_err());
+    assert_eq!(fs::read_dir(d).unwrap().count(), 1);
+    permissions.set_readonly(false);
+    fs::set_permissions(&path, permissions).unwrap();
+}
+#[test]
+fn a_save_that_fails_is_not_repeated_in_every_frame() {
+    let mut app = headless::mock();
+    app.p.en = !app.p.en;
+    let mut writes = 0;
+    let mut frames = |app: &mut App| {
+        for _ in 0..100 {
+            app.save(|_| {
+                writes += 1;
+                Err("denied".into())
+            });
+        }
+        writes
+    };
+    assert_eq!(frames(&mut app), 1);
+    // Another change is tried at once.
+    app.p.en = !app.p.en;
+    assert_eq!(frames(&mut app), 2);
+}

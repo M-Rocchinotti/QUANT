@@ -18,6 +18,7 @@ pub(super) fn mock() -> App {
     App {
         items: catalog(false),
         last: p.clone(),
+        unsaved: None,
         p,
         rx,
         a,
@@ -669,6 +670,22 @@ fn a_long_library_scrolls_to_its_last_file() {
         assert!(seen.contains(&"Clip 499.mp4".to_owned()), "{seen:?}");
         assert!(!seen.contains(&"Clip 000.mp4".to_owned()));
     }
+}
+#[test]
+fn a_held_slider_is_saved_after_the_release() {
+    let mut a = mock();
+    let ctx = a.a.ctx.clone();
+    let press = eframe::egui::Event::PointerButton {
+        pos: pos2(1., 1.),
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Default::default(),
+    };
+    let input = RawInput { events: vec![press], ..Default::default() };
+    let _ = ctx.run(input, |_| {});
+    a.p.look.corner = 3;
+    a.persist();
+    assert!(a.p != a.last, "written while the button is still down");
 }
 #[test]
 fn navigation_without_window() {
