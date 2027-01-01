@@ -206,6 +206,35 @@ pub fn cut(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> Result<Pat
     render(job, ext, preset, Some(Cut { parts, height, sound, rate }), dir, stem, cancel)
 }
 
+/// The character set of a subtitle file which is not Unicode, such as the
+/// Windows-1250 of older Czech subtitles. FFmpeg would refuse to read it.
+fn subtitle_charset(src: &Path) -> Option<String> {
+    let mut data = Vec::new();
+    let file = fs::File::open(src).ok()?;
+    std::io::Read::read_to_end(&mut std::io::Read::take(file, 16_000_000), &mut data).ok()?;
+    let marked = [&[0xFF, 0xFE][..], &[0xFE, 0xFF], &[0xEF, 0xBB, 0xBF]]
+        .iter()
+        .any(|mark| data.starts_with(mark));
+    (!marked && std::str::from_utf8(&data).is_err()).then(|| format!("CP{}", code_page()))
+}
+/// The code page Windows uses for such text on this PC.
+#[cfg(windows)]
+fn code_page() -> u32 {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetACP() -> u32;
+    }
+    // SAFETY: takes nothing and only returns a number.
+    match unsafe { GetACP() } {
+        page @ (874 | 932 | 936 | 949 | 950 | 1250..=1258) => page,
+        _ => 1252,
+    }
+}
+#[cfg(not(windows))]
+fn code_page() -> u32 {
+    1250
+}
+
 pub fn convert(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> Result<PathBuf> {
     let (ext, preset) = job.option.split_once(':').ok_or("Neplatná volba.")?;
     render(job, ext, preset, None, dir, stem, cancel)
@@ -300,6 +329,11 @@ fn render(
             } else {
                 c.args(["-ss", &format!("{start:.3}"), "-to", &format!("{end:.3}")]);
             }
+        }
+        if SUBS_INPUT.contains(&suffix.as_str())
+            && let Some(page) = subtitle_charset(src)
+        {
+            c.args(["-sub_charenc", &page]);
         }
         c.args(crate::engine::media_input_options(src)).arg("-i").arg(src);
     }
@@ -1009,5 +1043,19 @@ mod tests {
         assert!(failed.is_empty());
         assert_eq!(n, 114);
         assert!(video.exists() && subs.exists() && photo.exists());
+    }
+    #[test]
+    fn subtitles_in_a_windows_code_page_convert() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("film.srt");
+        // "Caf\xe9" as Windows writes it, the same letter in CP1250 and CP1252.
+        fs::write(&src, b"1\r\n00:00:00,500 --> 00:00:01,500\r\nCaf\xe9\r\n").unwrap();
+        let job = Job {
+            kind: "mega".into(),
+            source: src.to_string_lossy().into(),
+            option: "vtt:normal".into(),
+        };
+        let file = convert(&job, d.path(), "film", &AtomicBool::new(false)).unwrap();
+        assert!(fs::read_to_string(file).unwrap().contains("Caf\u{e9}"));
     }
 }
