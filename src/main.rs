@@ -162,6 +162,10 @@ fn write(name: &str, value: &impl Serialize) -> Result<()> {
     write_to(&dir(), name, value)
 }
 fn write_to(d: &Path, name: &str, value: &impl Serialize) -> Result<()> {
+    let target = d.join(format!("{name}.json"));
+    if let Some((_, why)) = UNREAD.lock().unwrap().iter().find(|(path, _)| *path == target) {
+        return Err(format!("{}: {why}", target.display()));
+    }
     fs::create_dir_all(d).map_err(err)?;
     let tmp = d.join(format!("{name}.new"));
     let mut file = fs::File::create(&tmp).map_err(err)?;
@@ -170,7 +174,7 @@ fn write_to(d: &Path, name: &str, value: &impl Serialize) -> Result<()> {
     // Without this a power cut can leave an empty file under the final name.
     file.sync_all().map_err(err)?;
     drop(file);
-    fs::rename(tmp, d.join(format!("{name}.json"))).map_err(err)
+    fs::rename(tmp, target).map_err(err)
 }
 // One-time import for existing installations. Never overwrite an existing profile.
 fn import_legacy() {
@@ -206,12 +210,35 @@ fn read<T: serde::de::DeserializeOwned + Serialize + Default>(name: &str) -> T {
     };
     read_file(&path)
 }
+/// Settings files that are there but could not be read, with the reason. The app runs
+/// with the defaults then, and saving them would replace what the user had.
+static UNREAD: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
+/// A backup or an antivirus program may hold a file for a moment.
+fn read_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
+    for _ in 0..10 {
+        match fs::read(path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => std::thread::sleep(Duration::from_millis(50)),
+            result => return result,
+        }
+    }
+    fs::read(path)
+}
 /// A damaged file keeps everything that still reads, and a copy of it stays
 /// beside it, because the next change overwrites the file.
 fn read_file<T: serde::de::DeserializeOwned + Serialize + Default>(path: &Path) -> T {
-    let Ok(bytes) = fs::read(path) else {
-        return T::default();
+    let bytes = read_bytes(path);
+    let mut unread = UNREAD.lock().unwrap();
+    unread.retain(|(known, _)| known != path);
+    let bytes = match bytes {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                unread.push((path.to_owned(), err(e)));
+            }
+            return T::default();
+        }
     };
+    drop(unread);
     // Notepad and PowerShell put a byte order mark in front of the text.
     let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
     if let Ok(value) = serde_json::from_slice(text) {
@@ -1097,6 +1124,36 @@ fn one_unreadable_setting_does_not_reset_the_others() {
     assert_eq!(p.notes, HashMap::from([("mixer".into(), "loud".into())]));
     assert_eq!((p.look.corner, p.positions, p.resume), (2, [Some([10., 20.]), None], [true, false]));
     assert_eq!(fs::read_to_string(folder.path().join("preferences.broken.json")).unwrap(), text);
+}
+#[test]
+fn settings_that_could_not_be_read_are_not_overwritten() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("intent.json");
+    fs::write(&path, b"[true,true]").unwrap();
+    // Another program, such as a backup, holds the file while QUANT starts.
+    let lock = fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+    assert_eq!(read_file::<[bool; 2]>(&path), [false, false]);
+    drop(lock);
+    assert!(write_to(folder.path(), "intent", &[false, true]).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"[true,true]");
+    // After the next read that works, saving works again.
+    assert_eq!(read_file::<[bool; 2]>(&path), [true, true]);
+    write_to(folder.path(), "intent", &[false, true]).unwrap();
+}
+#[test]
+fn a_file_that_is_held_for_a_moment_is_still_read() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("intent.json");
+    fs::write(&path, b"[true,true]").unwrap();
+    let lock = fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        drop(lock);
+    });
+    assert_eq!(read_file::<[bool; 2]>(&path), [true, true]);
+    release.join().unwrap();
 }
 #[test]
 fn a_byte_order_mark_or_a_cut_file_is_handled() {
