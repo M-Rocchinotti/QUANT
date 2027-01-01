@@ -20,6 +20,8 @@ use windows_sys::Win32::{
 const LIMIT: usize = 2000;
 /// Folders that are opened while looking for those files.
 const FOLDERS: usize = 10_000;
+/// The Restart Manager takes no path of this length. One would fail the whole search.
+const LONG: usize = 260;
 /// Programs of Windows that must keep running.
 const SYSTEM: [&str; 12] = [
     "csrss.exe", "wininit.exe", "winlogon.exe", "services.exe", "lsass.exe", "smss.exe",
@@ -57,6 +59,8 @@ pub struct Found {
     users: Vec<User>,
     /// The folder has more files than were checked.
     limited: bool,
+    /// Files whose path is too long to be checked.
+    long: usize,
 }
 
 /// Files below `folder`, the nearest ones first. Links are not followed.
@@ -179,18 +183,24 @@ fn user(info: &RM_PROCESS_INFO) -> User {
 }
 /// Programs that use a file, or any of the first files of a folder.
 pub fn find(path: &Path) -> Result<Found, String> {
-    let (files, limited) = if path.is_dir() {
+    let (mut files, limited) = if path.is_dir() {
         files(path, LIMIT)
     } else if path.is_file() {
         (vec![path.to_owned()], false)
     } else {
         return Err("gone".into());
     };
+    let all = files.len();
+    files.retain(|f| f.as_os_str().encode_wide().count() < LONG);
+    let long = all - files.len();
+    if long > 0 && path.is_file() {
+        return Err("long".into());
+    }
     if files.is_empty() {
-        return Ok(Found { users: vec![], limited });
+        return Ok(Found { users: vec![], limited, long });
     }
     let list = holders(&files).map_err(|code| std::io::Error::from_raw_os_error(code as i32).to_string())?;
-    Ok(Found { users: list.iter().map(user).collect(), limited })
+    Ok(Found { users: list.iter().map(user).collect(), limited, long })
 }
 /// Ends one program, after checking again that it is still the same and may be ended.
 fn end(user: &User) -> Result<(), String> {
@@ -210,6 +220,7 @@ fn end(user: &User) -> Result<(), String> {
 fn reason(error: &str, en: bool) -> String {
     match error {
         "gone" => tr(en, "Soubor ani složka už neexistuje.", "The file or folder no longer exists.").into(),
+        "long" => tr(en, "Cesta k souboru je moc dlouhá, Windows ho takhle zkontrolovat neumí.", "The path of the file is too long for Windows to check it.").into(),
         "changed" => tr(en, "Program se mezitím změnil. Seznam je obnovený.", "The program changed in the meantime. The list is refreshed.").into(),
         "running" => tr(en, "Program ještě neskončil.", "The program has not ended yet.").into(),
         other => other.into(),
@@ -279,6 +290,10 @@ impl Panel {
                     t("Vyber menší složku nebo soubor.", "Choose a smaller folder or one file."),
                 ),
             );
+        }
+        if found.long > 0 {
+            let note = t("Soubory s moc dlouhou cestou zkontrolovat nejde:", "Files with a path too long to check:");
+            controls::hint(ui, &format!("{note} {}", found.long));
         }
         if found.users.is_empty() {
             ui.colored_label(green(), t("Žádný program ho nepoužívá.", "No program is using it."));
@@ -411,6 +426,7 @@ impl Panel {
                     user(77, "Service tool", "tool.exe", Some(Keep::Rights)),
                 ],
                 limited: false,
+                long: 0,
             }),
             ask: Some(4120),
             ..Default::default()
@@ -440,6 +456,18 @@ mod tests {
         drop(held);
         assert!(find(&path).unwrap().users.is_empty());
         assert_eq!(find(&dir.path().join("none")).unwrap_err(), "gone");
+    }
+    #[test]
+    fn one_long_path_does_not_stop_the_folder_search() {
+        let dir = tempfile::tempdir().unwrap();
+        let near = dir.path().join("held.txt");
+        let far = dir.path().join("l".repeat(150)).join("m".repeat(150));
+        fs::create_dir(far.parent().unwrap()).unwrap();
+        fs::write(&far, "x").unwrap();
+        let _held = fs::File::create(&near).unwrap();
+        let found = find(dir.path()).unwrap();
+        assert!(found.users.iter().any(|u| u.pid == std::process::id()));
+        assert_eq!(find(&far).unwrap_err(), "long");
     }
     #[test]
     fn a_program_of_the_test_can_be_ended() {
