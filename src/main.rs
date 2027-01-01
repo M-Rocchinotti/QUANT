@@ -37,6 +37,7 @@ mod stopwatch;
 mod desktop;
 mod sidebar;
 mod symbols;
+mod favorites;
 mod tools;
 mod updates;
 mod vision;

@@ -537,6 +537,13 @@ impl App {
         let recording = state.recording;
         let mut pill = None;
         let mut labels = vec![];
+        let dropdown = self.has_favorites();
+        // From favorites.rs: the small arrow at the end of the Favorites row.
+        let arrow = |p: &Painter, id: &str, rect: Rect, color| {
+            if id == "favorites" && dropdown {
+                favorites::chevron(p, rect.right_center() - vec2(if small { 13. } else { 16. }, 0.), color);
+            }
+        };
         if active {
             let label = if recording {
                 format!("REC  {}", overlay::elapsed(state.elapsed))
@@ -658,10 +665,13 @@ impl App {
                 label,
                 controls::font(if small || r.width() < 150. { 12.7 } else { 14. }, on),
                 color,
-                rect.right() - x - 3.,
+                rect.right() - x - if id == "favorites" && dropdown { 22. } else { 3. },
             );
             let tint = if id == "capture" { RED } else { color };
             labels.push((rect, id, center, tint, pos2(x, py - galley.size().y * 0.5), galley));
+            if id == "favorites" && dropdown {
+                self.favorites_menu(ui, rect, small);
+            }
             if res.clicked() {
                 match id {
                     "folder" => self.open_output(),
@@ -681,6 +691,7 @@ impl App {
             if !solid(*rect) {
                 self.icon(ui.painter(), id, *center, size, *tint);
                 ui.painter().galley(*at, galley.clone(), *tint);
+                arrow(ui.painter(), id, *rect, *tint);
             }
         }
         if let Some((pill, shown)) = pill {
@@ -693,6 +704,7 @@ impl App {
                 if rect.intersects(pill) {
                     self.icon(&p, id, center, size, ink);
                     p.galley_with_override_text_color(at, galley, ink);
+                    arrow(&p, id, rect, ink);
                 }
             }
         }
