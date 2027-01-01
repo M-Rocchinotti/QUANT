@@ -17,6 +17,10 @@ pub fn options(ext: &str, en: bool) -> Vec<(String, String)> {
             ["pdf-png", "Stránky jako obrázky", "Pages to images"],
             ["ocr-pdf", "Přečíst text ze skenu", "Read text from a scan"],
             ["compress-pdf", "Zmenšit PDF", "Make the PDF smaller"],
+            #[cfg(windows)]
+            ["pdf-pages", "Vybrat stránky", "Take out pages"],
+            #[cfg(windows)]
+            ["pdf-merge", "Spojit PDF", "Merge PDFs"],
         ],
         _ => &[["to-pdf", "Převést do PDF", "Convert to PDF"]],
     };
@@ -56,6 +60,10 @@ pub fn explain(en: bool, e: &str) -> Option<&'static str> {
             "Tohle PDF už menší nebude.",
             "This PDF can't get any smaller.",
         ),
+        "paper-range" => (
+            "Stránky zapiš jako 1-3, 5 a musí v PDF být.",
+            "Write the pages as 1-3, 5. They must exist in the PDF.",
+        ),
         "paper-wrong" => (
             "Tahle akce pro tenhle soubor nejde.",
             "This action doesn't work with this file.",
@@ -92,6 +100,79 @@ fn file_url(path: &Path) -> String {
         }
     }
     url
+}
+
+/// Pages written as "1-3, 5", as ranges in the order of the document.
+pub fn page_list(text: &str, count: u32) -> Option<Vec<(u32, u32)>> {
+    let page = |s: &str| s.trim().parse().ok().filter(|n| (1..=count).contains(n));
+    let mut list = text
+        .split(',')
+        .map(|part| {
+            let (from, to) = part.split_once('-').unwrap_or((part, part));
+            let (from, to) = (page(from)?, page(to)?);
+            (from <= to).then_some((from, to))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    list.sort();
+    // A page which is named twice is taken once.
+    list.dedup_by(|next, last| {
+        let joins = next.0 <= last.1;
+        if joins {
+            last.1 = last.1.max(next.1);
+        }
+        joins
+    });
+    Some(list)
+}
+
+/// Ghostscript writing a new PDF `name` in `dir`. The inputs are still missing.
+fn writer(dir: &Path, name: &str) -> Result<Command> {
+    let mut cmd = command(if cfg!(windows) { "gswin64c" } else { "gs" }, "paper-gs")?;
+    // Without this, Ghostscript may turn pages by the direction of their text.
+    cmd.args(["-q", "-sDEVICE=pdfwrite", "-dAutoRotatePages=/None", "-dNOPAUSE", "-dBATCH", "-dSAFER"])
+        .arg(format!("-sOutputFile={name}"))
+        .current_dir(dir);
+    Ok(cmd)
+}
+
+/// Joins PDFs into one, in the given order. An error says which file it is about.
+pub fn merge(
+    sources: &[String],
+    output: &Path,
+    cancel: &AtomicBool,
+) -> std::result::Result<PathBuf, (Option<String>, String)> {
+    let all = |e: String| (None, e);
+    if sources.len() < 2 {
+        return Err(all("paper-wrong".into()));
+    }
+    let docs = output.join(crate::engine::subfolder("merged.pdf"));
+    fs::create_dir_all(&docs).map_err(|e| all(err(e)))?;
+    let temp = crate::engine::workdir_in(&docs).map_err(all)?;
+    let mut total = 0;
+    for source in sources {
+        crate::engine::check(cancel).map_err(all)?;
+        let path = Path::new(source);
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+        let pdf = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+        if !pdf || !path.is_absolute() || !path.is_file() {
+            return Err((name, "paper-wrong".into()));
+        }
+        total += pages::count(path).map_err(|e| (name, e))?;
+    }
+    let stem: String = Path::new(&sources[0]).file_stem().unwrap_or_default()
+        .to_string_lossy().chars().take(80).collect();
+    // Ghostscript reads % in the output name as a page number.
+    let joined = temp.path().join("joined.pdf");
+    let mut cmd = writer(temp.path(), "joined.pdf").map_err(all)?;
+    cmd.args(sources);
+    run(cmd, temp.path(), cancel).map_err(all)?;
+    // Ghostscript can skip a damaged page and still report success.
+    if pages::count(&joined).map_err(all)? != total {
+        return Err(all("paper-open".into()));
+    }
+    let dest = temp.path().join(format!("{stem} - merged.pdf"));
+    fs::rename(joined, &dest).map_err(|e| all(err(e)))?;
+    crate::engine::publish(&dest, &docs).map_err(all)
 }
 
 /// The result is one file, or a folder when a PDF has a file for every page.
@@ -138,6 +219,21 @@ pub fn process(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> Result
                 .join("\n");
             let dest = dir.join(format!("{stem} - OCR.txt"));
             fs::write(&dest, text).map_err(err)?;
+            Ok(dest)
+        }
+        (action, "pdf") if action.starts_with("pdf-pages:") => {
+            let list = page_list(&action["pdf-pages:".len()..], pages::count(src)?).ok_or("paper-range")?;
+            let wanted: u32 = list.iter().map(|(from, to)| to - from + 1).sum();
+            let list: Vec<_> = list.iter().map(|(from, to)| format!("{from}-{to}")).collect();
+            let picked = dir.join("picked.pdf");
+            let mut cmd = writer(dir, "picked.pdf")?;
+            cmd.arg(format!("-sPageList={}", list.join(","))).arg(src);
+            run(cmd, dir, cancel)?;
+            if pages::count(&picked)? != wanted {
+                return Err("paper-open".into());
+            }
+            let dest = dir.join(format!("{stem} - pages.pdf"));
+            fs::rename(picked, &dest).map_err(err)?;
             Ok(dest)
         }
         (action, "pdf") if action == "compress-pdf" || action.starts_with("compress-pdf:") => {
@@ -217,6 +313,9 @@ mod pages {
         }
         Ok(text.join("\n"))
     }
+    pub fn count(src: &Path) -> Result<u32> {
+        open(src).and_then(|pdf| pdf.PageCount()).map_err(|_| "paper-open".into())
+    }
     pub fn images(src: &Path, out: &Path, stem: &str, _: &Path, cancel: &AtomicBool) -> Result<()> {
         let pdf = open(src).map_err(|_| "paper-open")?;
         let count = pdf.PageCount().map_err(err)?;
@@ -245,6 +344,13 @@ mod pages {
 mod pages {
     use super::*;
 
+    pub fn count(src: &Path) -> Result<u32> {
+        let out = command("pdfinfo", "paper-poppler")?.arg(src).output().map_err(err)?;
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .find_map(|line| line.strip_prefix("Pages:")?.trim().parse().ok())
+            .ok_or_else(|| "paper-open".into())
+    }
     pub fn images(src: &Path, out: &Path, stem: &str, dir: &Path, cancel: &AtomicBool) -> Result<()> {
         let mut cmd = command("pdftoppm", "paper-poppler")?;
         cmd.args(["-png", "-scale-to", "2400"])
@@ -374,6 +480,46 @@ mod tests {
         let made = process(&job, d.path(), "a", &AtomicBool::new(false));
         assert_eq!(made.unwrap_err(), "paper-wrong");
         assert_eq!(file_url(Path::new("C:\\a b\\ž")), "file:///C:/a%20b/%C5%BE");
-        assert_eq!(options("pdf", true).len(), 3);
+        assert_eq!(options("pdf", true).len(), if cfg!(windows) { 5 } else { 3 });
+    }
+    #[test]
+    fn page_lists() {
+        assert_eq!(page_list("1-3, 5", 9), Some(vec![(1, 3), (5, 5)]));
+        assert_eq!(page_list("5,1 - 3,2-4", 9), Some(vec![(1, 4), (5, 5)]));
+        for text in ["", "0", "10", "3-1", "1-", "-3", "1,,2", "a", "1;2", "1-2-3"] {
+            assert_eq!(page_list(text, 9), None, "{text:?}");
+        }
+    }
+    #[test]
+    fn take_out_pages_and_merge() {
+        let d = tempfile::tempdir().unwrap();
+        let (first, second) = (d.path().join("žluť 100%d.pdf"), d.path().join("b c.pdf"));
+        sample(&first, &["One", "Two", "Three", "Four"]);
+        sample(&second, &["Five"]);
+        assert_eq!(pages::count(&first).unwrap(), 4);
+        let job = |option: &str| Job { kind: "paper".into(), source: first.display().to_string(), option: option.into() };
+        let beyond = process(&job("pdf-pages:2-5"), d.path(), "a", &AtomicBool::new(false));
+        assert_eq!(beyond.unwrap_err(), "paper-range");
+        if let Ok(files) = go(&first, "pdf-pages:4,1-2", d.path()) {
+            assert!(files[0].ends_with("Documents/žluť 100%d - pages.pdf"), "{files:?}");
+            assert_eq!(pages::count(&files[0]).unwrap(), 3);
+        }
+
+        let broken = d.path().join("broken.pdf");
+        fs::write(&broken, "not a PDF").unwrap();
+        let list = |paths: &[&PathBuf]| paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>();
+        let stop = AtomicBool::new(false);
+        let (name, error) = merge(&list(&[&first, &broken]), d.path(), &stop).unwrap_err();
+        assert_eq!((name.as_deref(), error.as_str()), (Some("broken.pdf"), "paper-open"));
+        assert!(merge(&list(&[&first]), d.path(), &stop).is_err());
+        assert!(merge(&list(&[&first, &second]), d.path(), &AtomicBool::new(true)).is_err());
+        match merge(&list(&[&second, &first]), d.path(), &stop) {
+            Ok(file) => {
+                assert!(file.ends_with("Documents/b c - merged.pdf"), "{file:?}");
+                assert_eq!(pages::count(&file).unwrap(), 5);
+            }
+            // QUANT_DOCS says that every program has to be there.
+            Err((_, e)) => assert!(e == "paper-gs" && std::env::var_os("QUANT_DOCS").is_none(), "{e}"),
+        }
     }
 }
