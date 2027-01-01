@@ -24,6 +24,7 @@ use windows_sys::Win32::{
     System::{LibraryLoader::GetModuleHandleW, SystemInformation::GetLocalTime},
     UI::{
         Input::KeyboardAndMouse::{GetAsyncKeyState, VK_CONTROL, VK_MENU, VK_SHIFT},
+        Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
         WindowsAndMessaging::*,
     },
 };
@@ -941,6 +942,37 @@ pub fn shutdown(h: &Hub) {
             return;
         }
         thread::sleep(Duration::from_millis(50));
+    }
+}
+/// Windows ends QUANT right after it reports a shutdown or sign-out. A running
+/// recording would stay an unfinished file, so it is saved inside that message.
+pub fn finish_on_session_end(hwnd: isize, hub: &Hub) {
+    let data = Box::into_raw(Box::new(hub.clone()));
+    unsafe {
+        if SetWindowSubclass(hwnd as _, Some(session_end), 2, data as usize) == 0 {
+            drop(Box::from_raw(data));
+        }
+    }
+}
+unsafe extern "system" fn session_end(
+    h: windows_sys::Win32::Foundation::HWND,
+    msg: u32,
+    w: WPARAM,
+    l: LPARAM,
+    id: usize,
+    data: usize,
+) -> LRESULT {
+    unsafe {
+        match msg {
+            // Zero means that the shutdown was called off.
+            WM_ENDSESSION if w != 0 => shutdown(&*(data as *const Hub)),
+            WM_NCDESTROY => {
+                RemoveWindowSubclass(h, Some(session_end), id);
+                drop(Box::from_raw(data as *mut Hub));
+            }
+            _ => {}
+        }
+        DefSubclassProc(h, msg, w, l)
     }
 }
 pub fn shortcut(app: &AppHandle, event: global_hotkey::GlobalHotKeyEvent) {
@@ -2346,6 +2378,39 @@ mod tests {
             pressed_name(K::Exclamationmark, Some(K::Num1), |k| k == 49),
             Some("1".into())
         );
+    }
+    #[test]
+    fn a_shutdown_of_windows_finishes_the_recording_first() {
+        let hub = Hub::default();
+        hub.0.lock().unwrap().running = true;
+        // The capture thread: it ends once it is told to stop.
+        let capture = hub.clone();
+        let worker = thread::spawn(move || {
+            for _ in 0..500 {
+                let mut s = capture.0.lock().unwrap();
+                if s.stopping {
+                    s.running = false;
+                    return;
+                }
+                drop(s);
+                thread::sleep(Duration::from_millis(10));
+            }
+        });
+        let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
+        unsafe {
+            let window = CreateWindowExW(
+                0, class.as_ptr(), std::ptr::null(), WS_POPUP, 0, 0, 0, 0,
+                std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null(),
+            );
+            finish_on_session_end(window as isize, &hub);
+            SendMessageW(window, WM_ENDSESSION, 0, 0);
+            assert!(!hub.view().stopping);
+            SendMessageW(window, WM_ENDSESSION, 1, 0);
+            // Nothing may be left to do when the message returns.
+            assert!(!hub.view().running);
+            DestroyWindow(window);
+        }
+        worker.join().unwrap();
     }
     #[test]
     fn validate_options() {

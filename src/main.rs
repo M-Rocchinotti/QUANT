@@ -581,6 +581,7 @@ impl App {
         let tray = tray(&a, p.en).ok();
         let h = a.clone();
         GlobalHotKeyEvent::set_event_handler(Some(move |ev| capture::shortcut(&h, ev)));
+        capture::finish_on_session_end(hwnd, &a.hub);
         let folder = p.folder.clone();
         std::thread::spawn(move || engine::tidy(&folder));
         let mut app = Self {
