@@ -1,12 +1,13 @@
 //! The side bar: a small handle on the edge of the screen. A click or a shortcut
 //! opens a small grid of chosen tools above all windows, also while QUANT is in the tray.
+//! On request the tools stay visible all the time, as a strip or in the middle as a grid.
 use super::*;
-use desktop::{drawing, main_display, paint, scale_at, wide, write_on};
+use desktop::{drawing, main_display, paint, scale_at, write_on};
 use layout::tr;
 use std::ptr::{null, null_mut};
 use windows_sys::Win32::{
     Foundation::HWND,
-    Graphics::Gdi::DT_SINGLELINE,
+    Graphics::Gdi::{DT_SINGLELINE, DT_WORDBREAK, GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromPoint},
     System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
     UI::{
         Input::KeyboardAndMouse::{GetAsyncKeyState, ReleaseCapture, SetCapture, VK_ESCAPE, VK_LBUTTON, VK_RBUTTON},
@@ -27,6 +28,62 @@ const PAD: i32 = 12;
 const NAME: i32 = 30;
 /// Squares next to each other. A very long list gets more.
 const COLUMNS: usize = 3;
+/// A drop this close to an edge sticks to it.
+const SNAP: i32 = 60;
+
+/// Edge of the screen that holds the bar.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Side {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+/// The fixed places in the settings. They also fit after a change of the resolution.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+enum Spot {
+    TopLeft,
+    Top,
+    TopRight,
+    Left,
+    Right,
+    BottomLeft,
+    Bottom,
+    BottomRight,
+}
+impl Spot {
+    const ALL: [(Self, &str, &str); 8] = [
+        (Self::TopLeft, "Nahoře vlevo", "Top left"),
+        (Self::Top, "Nahoře uprostřed", "Top middle"),
+        (Self::TopRight, "Nahoře vpravo", "Top right"),
+        (Self::Left, "Vlevo", "Left"),
+        (Self::Right, "Vpravo", "Right"),
+        (Self::BottomLeft, "Dole vlevo", "Bottom left"),
+        (Self::Bottom, "Dole uprostřed", "Bottom middle"),
+        (Self::BottomRight, "Dole vpravo", "Bottom right"),
+    ];
+    fn side(self) -> Side {
+        match self {
+            Self::Left => Side::Left,
+            Self::Right => Side::Right,
+            Self::TopLeft | Self::Top | Self::TopRight => Side::Top,
+            _ => Side::Bottom,
+        }
+    }
+    fn point(self, r: RECT) -> [i32; 2] {
+        let x = match self {
+            Self::TopLeft | Self::Left | Self::BottomLeft => r.left,
+            Self::Top | Self::Bottom => (r.left + r.right) / 2,
+            _ => r.right,
+        };
+        let y = match self.side() {
+            Side::Top => r.top,
+            Side::Bottom => r.bottom,
+            _ => (r.top + r.bottom) / 2,
+        };
+        [x, y]
+    }
+}
 
 /// The bar keeps its own file, as the main window does nothing while it is hidden.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
@@ -34,8 +91,11 @@ const COLUMNS: usize = 3;
 struct Settings {
     on: bool,
     tools: Vec<String>,
-    /// Middle of the handle on the screen. The nearer side edge counts.
+    /// Where the mouse dropped the bar. With a fixed place only its display counts.
     at: Option<[i32; 2]>,
+    spot: Option<Spot>,
+    /// The tools stay visible, without a handle.
+    always: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -43,7 +103,7 @@ impl Default for Settings {
             "screenshot", "capture", "clipping", "ocr", "translate", "finder", "mixer", "microphone", "watch",
             "clicker", "clipboard",
         ];
-        Self { on: false, tools: tools.map(str::to_owned).to_vec(), at: None }
+        Self { on: false, tools: tools.map(str::to_owned).to_vec(), at: None, spot: None, always: false }
     }
 }
 struct Shared {
@@ -88,7 +148,11 @@ pub fn configure(app: &AppHandle, en: bool) {
     shared.en = en;
     wake(app, &mut shared, false);
 }
-/// The shortcut. It also works while the handle is switched off.
+pub fn redraw(app: &AppHandle) {
+    wake(app, &mut SHARED.lock().unwrap(), false);
+}
+/// The shortcut. It also works while the handle is switched off. Tools that are
+/// always visible hide with it and come back.
 pub fn toggle(app: &AppHandle) {
     wake(app, &mut SHARED.lock().unwrap(), true);
 }
@@ -106,7 +170,8 @@ pub fn set(app: &AppHandle, id: &str, add: bool) -> Result<()> {
     })
 }
 pub fn switch_ui(ui: &mut Ui, app: &AppHandle, en: bool) -> Result<()> {
-    let mut on = SHARED.lock().unwrap().settings().on;
+    let now = SHARED.lock().unwrap().settings().clone();
+    let mut on = now.on;
     let hint = tr(
         en,
         "Úchyt na kraji obrazovky s tvými nástroji. Přetáhni ho, kam chceš. Nástroj přidáš pravým tlačítkem.",
@@ -115,16 +180,101 @@ pub fn switch_ui(ui: &mut Ui, app: &AppHandle, en: bool) -> Result<()> {
     if controls::setting(ui, &mut on, tr(en, "Postranní lišta", "Side bar"), hint, false) {
         return change(app, |s| s.on = on);
     }
+    if !on {
+        return Ok(());
+    }
+    let mut always = now.always;
+    let hint = tr(
+        en,
+        "Nástroje zůstanou na obrazovce a nesbalí se do úchytu. Zkratka lišty je schová a zase ukáže.",
+        "The tools stay on the screen and do not fold into the handle. The shortcut of the bar hides and shows them.",
+    );
+    if controls::setting(ui, &mut always, tr(en, "Vždy viditelná", "Always visible"), hint, false) {
+        return change(app, |s| s.always = always);
+    }
+    let name = |s: Spot| format!("{s:?}");
+    let mut choices: Vec<_> = Spot::ALL.map(|(s, cs, english)| (name(s), tr(en, cs, english).to_owned())).to_vec();
+    // Without a choice the bar is on the right.
+    let mut picked = match (now.spot, now.at) {
+        (Some(spot), _) => name(spot),
+        (None, None) => name(Spot::Right),
+        _ => {
+            choices.push((String::new(), tr(en, "Vlastní (přetažená)", "Custom (dragged)").into()));
+            String::new()
+        }
+    };
+    let before = picked.clone();
+    controls::dropdown(ui, "side-bar-place", tr(en, "Umístění lišty", "Place of the bar"), &mut picked, &choices);
+    if picked != before {
+        let spot = Spot::ALL.iter().map(|s| s.0).find(|s| name(*s) == picked);
+        return change(app, |s| s.spot = spot);
+    }
     Ok(())
 }
 
-/// Display and side for a handle at this point.
-fn edge(at: Option<[i32; 2]>, screens: &[RECT]) -> (RECT, bool, i32) {
-    let main = main_display(screens);
-    let Some([x, y]) = at else { return (main, false, (main.top + main.bottom) / 2) };
-    let on = screens.iter().find(|r| x >= r.left && x < r.right && y >= r.top && y < r.bottom);
-    let r = on.copied().unwrap_or(main);
-    (r, x < (r.left + r.right) / 2, y)
+/// The display with this point, or the main one.
+fn display(at: Option<[i32; 2]>, screens: &[RECT]) -> RECT {
+    let on = |r: &&RECT| at.is_some_and(|[x, y]| x >= r.left && x < r.right && y >= r.top && y < r.bottom);
+    screens.iter().find(on).copied().unwrap_or(main_display(screens))
+}
+/// A display without its taskbar.
+fn work_area(r: RECT) -> RECT {
+    let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+    let middle = POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 };
+    let known = unsafe { GetMonitorInfoW(MonitorFromPoint(middle, MONITOR_DEFAULTTONEAREST), &mut info) } != 0;
+    if known { info.rcWork } else { r }
+}
+/// The nearest edge and how far away it is.
+fn nearest([x, y]: [i32; 2], r: RECT) -> (Side, i32) {
+    let all = [(Side::Left, x - r.left), (Side::Right, r.right - x), (Side::Top, y - r.top), (Side::Bottom, r.bottom - y)];
+    all.into_iter().min_by_key(|s| s.1).unwrap()
+}
+/// Edge and middle of the bar in an area. Without an edge it floats in the open.
+fn home(s: &Settings, area: RECT, snap: i32) -> (Option<Side>, [i32; 2]) {
+    if let Some(spot) = s.spot {
+        return (Some(spot.side()), spot.point(area));
+    }
+    let Some(at) = s.at else { return (Some(Side::Right), Spot::Right.point(area)) };
+    let (side, distance) = nearest(at, area);
+    let side = if distance <= snap {
+        Some(side)
+    } else if s.on && s.always {
+        None
+    } else {
+        // A handle never floats. Older settings also meant the nearer one of these two.
+        Some(if at[0] < (area.left + area.right) / 2 { Side::Left } else { Side::Right })
+    };
+    (side, at)
+}
+/// Top left corner of a window on its edge and inside the area.
+fn corner(side: Option<Side>, [x, y]: [i32; 2], r: RECT, (w, h): (i32, i32), gap: i32) -> POINT {
+    let inside = |middle: i32, size: i32, from: i32, to: i32| (middle - size / 2).min(to - size - gap).max(from + gap);
+    let (left, top) = (r.left + gap, r.top + gap);
+    let (right, bottom) = (r.right - w - gap, r.bottom - h - gap);
+    POINT {
+        x: match side {
+            Some(Side::Left) => left,
+            Some(Side::Right) => right,
+            _ => inside(x, w, r.left, r.right),
+        },
+        y: match side {
+            Some(Side::Top) => top,
+            Some(Side::Bottom) => bottom,
+            _ => inside(y, h, r.top, r.bottom),
+        },
+    }
+}
+/// Columns and rows of a strip along an edge. It wraps when it gets too long.
+fn strip(count: usize, side: Side, area: RECT, scale: f32) -> (usize, usize) {
+    let step = ((SQUARE + GAP) as f32 * scale) as i32;
+    let fit = |length: i32, extra: i32| ((length * 9 / 10 - (extra as f32 * scale) as i32) / step.max(1)).max(1) as usize;
+    if matches!(side, Side::Left | Side::Right) {
+        let columns = count.div_ceil(fit(area.bottom - area.top, PAD + NAME));
+        (columns, count.div_ceil(columns))
+    } else {
+        let rows = count.div_ceil(fit(area.right - area.left, 2 * PAD));
+        (count.div_ceil(rows), rows)
+    }
 }
 /// Columns and rows for all squares, so that they fit on the display.
 fn grid(count: usize, height: i32, scale: f32) -> (usize, usize) {
@@ -142,7 +292,10 @@ fn render(shapes: String, (w, h): (i32, i32), scale: f32) -> Option<Vec<u8>> {
     let tree = resvg::usvg::Tree::from_str(&xml, &Default::default()).ok()?;
     let mut map = resvg::tiny_skia::Pixmap::new(w as u32, h as u32)?;
     resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut map.as_mut());
-    Some(map.data().chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect())
+    Some(bgra(&map))
+}
+fn bgra(map: &resvg::tiny_skia::Pixmap) -> Vec<u8> {
+    map.data().chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect()
 }
 /// Whether a mouse button is down anywhere on the screen.
 fn mouse_down() -> bool {
@@ -152,6 +305,14 @@ fn mouse_down() -> bool {
 fn new_click(held: &mut bool, down: bool) -> bool {
     !std::mem::replace(held, down) && down
 }
+/// Lays premultiplied pixels over others.
+fn over(out: &mut [u8], top: &[u8]) {
+    for (under, over) in out.chunks_exact_mut(4).zip(top.chunks_exact(4)) {
+        for (u, o) in under.iter_mut().zip(over) {
+            *u = (u32::from(*o) + u32::from(*u) * (255 - u32::from(over[3])) / 255).min(255) as u8;
+        }
+    }
+}
 struct Bar {
     window: HWND,
     app: AppHandle,
@@ -159,8 +320,12 @@ struct Bar {
     settings: Settings,
     scale: f32,
     open: bool,
+    /// The shortcut put the tools away that are always visible.
+    hidden: bool,
+    /// Version of the own pictures in `plain`.
+    pictures: u32,
     hover: Option<usize>,
-    /// Mouse and window position when the button went down on the handle.
+    /// Mouse and window position when the button went down on the bar.
     from: Option<(POINT, POINT)>,
     moved: bool,
     /// Shape of the list: columns and rows.
@@ -198,7 +363,7 @@ impl Bar {
             desktop::hide_and_layer(window);
             let mut bar = Box::new(Self {
                 window, app: app.clone(), en, settings, scale: 1.,
-                open: false, hover: None, from: None, moved: false, shape: (1, 1),
+                open: false, hidden: false, pictures: own_pictures::version(), hover: None, from: None, moved: false, shape: (1, 1),
                 plain: None, pressed: None, held: false, before: null_mut(),
             });
             SetWindowLongPtrW(window, GWLP_USERDATA, &mut *bar as *mut Self as isize);
@@ -211,43 +376,58 @@ impl Bar {
     fn ids(&self) -> impl Iterator<Item = &str> {
         self.settings.tools.iter().map(String::as_str).chain([MORE])
     }
+    /// The tools are always visible instead of a handle.
+    fn pinned(&self) -> bool {
+        self.settings.on && self.settings.always
+    }
+    /// The window shows the tools now, and not the handle.
+    fn listed(&self) -> bool {
+        self.open || self.pinned()
+    }
     fn draw(&mut self) {
-        // The mouse holds the handle. It gets its place when it is released.
+        // The mouse holds the bar. It gets its place when it is released.
         if self.from.is_some() && self.moved {
             return;
         }
-        let (screen, left, middle) = edge(self.settings.at, &monitors());
-        let scale = scale_at(POINT { x: (screen.left + screen.right) / 2, y: (screen.top + screen.bottom) / 2 });
+        let area = work_area(display(self.settings.at, &monitors()));
+        let scale = scale_at(POINT { x: (area.left + area.right) / 2, y: (area.top + area.bottom) / 2 });
         if self.scale != scale {
             (self.scale, self.plain) = (scale, None);
         }
-        let image = if self.open { self.list(screen.bottom - screen.top) } else { self.handle(left) };
+        let (side, at) = home(&self.settings, area, self.px(SNAP));
+        let image = if self.listed() { self.list(side, area) } else { self.handle(side.unwrap_or(Side::Right)) };
         let Some((w, h, pixels)) = image else { return };
-        let gap = if self.open { self.px(GAP) } else { 0 };
-        let x = if left { screen.left + gap } else { screen.right - w - gap };
-        let y = (middle - h / 2).clamp(screen.top, (screen.bottom - h).max(screen.top));
-        paint(self.window, w, h, &pixels, Some(POINT { x, y }));
-        unsafe { ShowWindow(self.window, if self.open || self.settings.on { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
+        let gap = if self.listed() { self.px(GAP) } else { 0 };
+        paint(self.window, w, h, &pixels, Some(corner(side, at, area, (w, h), gap)));
+        let shown = self.open || self.settings.on && !(self.settings.always && self.hidden);
+        unsafe { ShowWindow(self.window, if shown { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
     }
-    fn handle(&self, left: bool) -> Option<(i32, i32, Vec<u8>)> {
+    fn handle(&self, side: Side) -> Option<(i32, i32, Vec<u8>)> {
+        let first = matches!(side, Side::Left | Side::Top);
+        let flat = matches!(side, Side::Top | Side::Bottom);
         let (w, h) = (self.px(HANDLE.0), self.px(HANDLE.1));
         // A slim pill on the edge. It grows a little under the mouse.
         let wide = if self.hover.is_some() { 14. } else { 9. };
         let opacity = if self.hover.is_some() { 0.98 } else { 0.8 };
         // The outer half of the pill lies outside the window.
-        let start = if left { -12.5 } else { 14.5 - wide };
-        let line = if left { wide / 2. - 1.5 } else { 14. - wide / 2. - 1.5 };
+        let start = if first { -12.5 } else { 14.5 - wide };
+        let line = if first { wide / 2. - 1.5 } else { 14. - wide / 2. - 1.5 };
         let shape = format!(
             r##"<rect x="{start}" y=".5" width="{}" height="83" rx="8" fill="#151518" fill-opacity="{opacity}" stroke="#fff" stroke-opacity=".18"/><rect x="{line}" y="26" width="3" height="32" rx="1.5" fill="#62ebac"/>"##,
             wide + 12.,
         );
+        if flat {
+            // The same pill on its side.
+            let turned = format!(r#"<g transform="matrix(0 1 1 0 0 0)">{shape}</g>"#);
+            return Some((h, w, render(turned, (h, w), self.scale)?));
+        }
         Some((w, h, render(shape, (w, h), self.scale)?))
     }
-    fn list(&mut self, height: i32) -> Option<(i32, i32, Vec<u8>)> {
+    fn list(&mut self, side: Option<Side>, area: RECT) -> Option<(i32, i32, Vec<u8>)> {
         let (w, h, mut out) = match &self.plain {
             Some(plain) => plain.clone(),
             None => {
-                let plain = self.plain_list(height)?;
+                let plain = self.plain_list(side, area)?;
                 self.plain.insert(plain).clone()
             }
         };
@@ -255,9 +435,11 @@ impl Bar {
             self.add_square(&mut out, w, i, true);
         }
         let name = self.name(self.hover);
-        let side = self.px(PAD);
-        let area = RECT { left: side, top: h - self.px(NAME), right: w - side, bottom: h };
-        write_on(&mut out, (w, h), area, &name, 12. * self.scale, DT_SINGLELINE)?;
+        // A single column has room for two short lines.
+        let narrow = self.shape.0 == 1;
+        let (margin, size, lines) = if narrow { (3, 10.5, DT_WORDBREAK) } else { (PAD, 12., DT_SINGLELINE) };
+        let area = RECT { left: self.px(margin), top: h - self.px(NAME), right: w - self.px(margin), bottom: h };
+        write_on(&mut out, (w, h), area, &name, size * self.scale, lines)?;
         Some((w, h, out))
     }
     /// The line below the squares. The first nine tools also have a number key.
@@ -268,11 +450,15 @@ impl Bar {
             Some(title) => title,
             None => tr(self.en, "Všechny nástroje", "All tools"),
         };
-        if i < 9 { format!("{}  ·  {title}", i + 1) } else { title.into() }
+        // The keys need the focus, which tools that are always visible never take.
+        if i < 9 && self.open { format!("{}  ·  {title}", i + 1) } else { title.into() }
     }
-    fn plain_list(&mut self, height: i32) -> Option<(i32, i32, Vec<u8>)> {
+    fn plain_list(&mut self, side: Option<Side>, area: RECT) -> Option<(i32, i32, Vec<u8>)> {
         let count = self.ids().count();
-        self.shape = grid(count, height, self.scale);
+        self.shape = match side {
+            Some(side) if self.pinned() => strip(count, side, area, self.scale),
+            _ => grid(count, area.bottom - area.top, self.scale),
+        };
         let (columns, rows) = self.shape;
         let (pad, gap, square) = (self.px(PAD), self.px(GAP), self.px(SQUARE));
         let w = 2 * pad + columns as i32 * (square + gap) - gap;
@@ -290,24 +476,32 @@ impl Bar {
     }
     /// Draws one square over the picture of the list, which is `w` pixels wide.
     fn add_square(&self, out: &mut [u8], w: i32, i: usize, lit: bool) {
-        let Some(shapes) = self.ids().nth(i).and_then(drawing) else { return };
+        let Some(id) = self.ids().nth(i) else { return };
+        let Some(mut shapes) = drawing(id) else { return };
         // The same white mark as in the menu of the window.
         let (fill, ink, accent) = if lit { ("#ecebf1", "#0b0b0e", "#0b0b0e") } else { ("#17171b", "#dcdce3", "#62ebac") };
         let side = self.px(SQUARE);
+        let own = own_pictures::get(id);
+        if own.is_some() {
+            shapes.clear();
+        }
         let picture = format!(
             r##"<rect x=".5" y=".5" width="{0}" height="{0}" rx="11" fill="{fill}" stroke="#fff" stroke-opacity=".08"/><g transform="translate(14 14)" color="{accent}" fill="none" stroke="{ink}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{shapes}</g>"##,
             SQUARE - 1,
         );
-        let Some(pixels) = render(picture, (side, side), self.scale) else { return };
+        let Some(mut pixels) = render(picture, (side, side), self.scale) else { return };
+        if let Some(own) = own {
+            // The mark around an own picture is a white frame.
+            let edge = self.px(if lit { 3 } else { 0 }) as f32;
+            let Some(mut map) = resvg::tiny_skia::Pixmap::new(side as u32, side as u32) else { return };
+            let _ = own_pictures::draw(&mut map, &own, (edge, edge), side as f32 - 2. * edge, 11. * self.scale - edge);
+            over(&mut pixels, &bgra(&map));
+        }
         let (pad, step) = (self.px(PAD), side + self.px(GAP));
         let (x, y) = (pad + (i % self.shape.0) as i32 * step, pad + (i / self.shape.0) as i32 * step);
         for (row, line) in pixels.chunks_exact(side as usize * 4).enumerate() {
             let start = (((y + row as i32) * w + x) * 4) as usize;
-            for (under, over) in out[start..start + line.len()].chunks_exact_mut(4).zip(line.chunks_exact(4)) {
-                for (u, o) in under.iter_mut().zip(over) {
-                    *u = (u32::from(*o) + u32::from(*u) * (255 - u32::from(over[3])) / 255).min(255) as u8;
-                }
-            }
+            over(&mut out[start..start + line.len()], line);
         }
     }
     /// The tile under a point inside the list.
@@ -348,9 +542,32 @@ impl Bar {
             }
         }
     }
+    /// The shortcut: opens the list, or puts the visible tools away and back.
+    fn toggle(&mut self) {
+        if !self.pinned() {
+            return self.show(!self.open);
+        }
+        if self.from.take().is_some() {
+            unsafe { ReleaseCapture() };
+        }
+        self.hidden = !self.hidden;
+        self.draw();
+    }
+    /// Takes new settings. An open list turns into tools that are always visible.
+    fn adopt(&mut self, settings: Settings, en: bool) {
+        let always = self.settings.always;
+        (self.settings, self.en, self.plain, self.pictures) = (settings, en, None, own_pictures::version());
+        if always != self.settings.always {
+            self.hidden = false;
+        }
+        if self.pinned() {
+            self.show(false);
+        }
+        self.draw();
+    }
     fn choose(&mut self, i: usize) {
         let Some(id) = self.ids().nth(i).map(str::to_owned) else { return };
-        if !matches!(id.as_str(), "capture" | "clipping" | "screenshot") {
+        if self.open && !matches!(id.as_str(), "capture" | "clipping" | "screenshot") {
             // QUANT itself comes to the front.
             self.before = null_mut();
         }
@@ -361,11 +578,35 @@ impl Bar {
             desktop::act(&self.app, &id);
         }
     }
+    /// The place to remember after a drag: on the edge near the mouse, or the
+    /// middle of tools that float in the open.
+    fn dropped(&self, mouse: [i32; 2], r: RECT) -> [i32; 2] {
+        let area = work_area(display(Some(mouse), &monitors()));
+        let (side, distance) = nearest(mouse, area);
+        if self.pinned() && distance > self.px(SNAP) {
+            return [(r.left + r.right) / 2, (r.top + r.bottom) / 2];
+        }
+        let [x, y] = mouse;
+        match side {
+            Side::Left => [area.left, y],
+            Side::Right => [area.right - 1, y],
+            Side::Top => [x, area.top],
+            Side::Bottom => [x, area.bottom - 1],
+        }
+    }
     fn save(&self, work: impl FnOnce(&mut Settings)) {
         if let Err(e) = change(&self.app, work) {
             let _ = self.app.emit("capture-warning", e);
         }
     }
+}
+/// A line of the menu on the right mouse button.
+#[derive(Clone, Copy)]
+enum Line {
+    Picture,
+    Original,
+    Remove,
+    Always(bool),
 }
 unsafe extern "system" fn bar_proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
     unsafe {
@@ -421,7 +662,7 @@ unsafe extern "system" fn bar_proc(h: HWND, msg: u32, w: usize, l: isize) -> isi
                     }
                     return 0;
                 }
-                let hover = if bar.open { bar.hit(x, y) } else { Some(0) };
+                let hover = if bar.listed() { bar.hit(x, y) } else { Some(0) };
                 if bar.hover != hover {
                     bar.hover = hover;
                     bar.draw();
@@ -434,6 +675,9 @@ unsafe extern "system" fn bar_proc(h: HWND, msg: u32, w: usize, l: isize) -> isi
                 return 0;
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if !bar.open => {
+                if bar.pinned() {
+                    bar.pressed = bar.hit(x, y);
+                }
                 let mut r = RECT::default();
                 GetWindowRect(h, &mut r);
                 bar.from = Some((at, POINT { x: r.left, y: r.top }));
@@ -450,10 +694,18 @@ unsafe extern "system" fn bar_proc(h: HWND, msg: u32, w: usize, l: isize) -> isi
             }
             WM_LBUTTONUP if bar.from.take().is_some() => {
                 ReleaseCapture();
+                let pressed = bar.pressed.take();
                 if bar.moved {
-                    bar.settings.at = Some([at.x, at.y]);
-                    bar.save(|s| s.at = Some([at.x, at.y]));
+                    let mut r = RECT::default();
+                    GetWindowRect(h, &mut r);
+                    let place = bar.dropped([at.x, at.y], r);
+                    (bar.settings.at, bar.settings.spot, bar.plain) = (Some(place), None, None);
+                    bar.save(|s| (s.at, s.spot) = (Some(place), None));
                     bar.draw();
+                } else if bar.pinned() {
+                    if let Some(i) = bar.hit(x, y).filter(|i| pressed == Some(*i)) {
+                        bar.choose(i);
+                    }
                 } else {
                     bar.show(true);
                 }
@@ -466,24 +718,56 @@ unsafe extern "system" fn bar_proc(h: HWND, msg: u32, w: usize, l: isize) -> isi
                 }
             }
             WM_RBUTTONUP => {
-                let chosen = bar.open.then(|| bar.hit(x, y)).flatten().and_then(|i| bar.settings.tools.get(i).cloned());
-                let Some(id) = chosen else { return 0 };
-                let label = wide(tr(bar.en, "Odebrat z lišty", "Remove from side bar"));
+                // Not in the middle of a drag.
+                if bar.from.is_some() {
+                    return 0;
+                }
+                let en = bar.en;
+                let id = bar.listed().then(|| bar.hit(x, y)).flatten().and_then(|i| bar.settings.tools.get(i).cloned());
+                let mut lines = Vec::new();
+                if let Some(id) = &id {
+                    lines.push((Line::Picture, tr(en, "Vlastní obrázek…", "Own picture…")));
+                    if own_pictures::get(id).is_some() {
+                        lines.push((Line::Original, tr(en, "Původní ikona", "Original icon")));
+                    }
+                    lines.push((Line::Remove, tr(en, "Odebrat z lišty", "Remove from side bar")));
+                }
+                lines.push(if bar.pinned() {
+                    (Line::Always(false), tr(en, "Sbalit do úchytu", "Fold into the handle"))
+                } else {
+                    (Line::Always(true), tr(en, "Vždy viditelná", "Always visible"))
+                });
                 // The menu reaches over the edge of the list. A click there is not one elsewhere.
                 KillTimer(h, 1);
                 // It also handles other messages of this window, so nothing is borrowed meanwhile.
-                let remove = desktop::popup_menu(h, &[&label]) == 1;
+                let before = GetForegroundWindow();
+                let chosen = desktop::popup_menu(h, &lines.iter().map(|l| l.1).collect::<Vec<_>>());
                 let bar = &mut *data;
-                if remove {
-                    bar.save(|s| s.tools.retain(|t| *t != id));
+                let line = usize::try_from(chosen - 1).ok().and_then(|i| lines.get(i));
+                match (line.map(|l| l.0), id) {
+                    (Some(Line::Picture), Some(id)) => own_pictures::choose(&bar.app, &id, en),
+                    (Some(Line::Original), Some(id)) => own_pictures::reset(&bar.app, &id),
+                    (Some(Line::Remove), Some(id)) => bar.save(|s| s.tools.retain(|t| *t != id)),
+                    // Also for a list that the shortcut opened while the bar was off.
+                    (Some(Line::Always(always)), _) => bar.save(|s| (s.always, s.on) = (always, true)),
+                    _ => {}
                 }
-                if bar.open {
+                // The menu took the focus from the program below.
+                if !bar.open && !before.is_null() && GetForegroundWindow() == h {
+                    SetForegroundWindow(before);
+                }
+                if bar.open || bar.hover.is_some() {
                     bar.held = mouse_down();
                     SetTimer(h, 1, 40, None);
                 }
                 return 0;
             }
             WM_DISPLAYCHANGE => {
+                bar.plain = None;
+                bar.draw();
+            }
+            // The taskbar moved or changed its size.
+            WM_SETTINGCHANGE if w == SPI_SETWORKAREA as usize => {
                 bar.plain = None;
                 bar.draw();
             }
@@ -517,11 +801,11 @@ fn run(app: AppHandle, open: bool) {
             return;
         };
         bar.draw();
-        bar.show(open);
+        // The first shortcut opens the list. Tools that are always visible are there already.
+        bar.show(open && !bar.pinned());
         while !app.quit.load(SeqCst) && GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             if msg.hwnd.is_null() && msg.message == TOGGLE {
-                let open = !bar.open;
-                bar.show(open);
+                bar.toggle();
             }
             DispatchMessageW(&msg);
             // Changes arrive as messages without a window. Mouse moves need no look.
@@ -532,9 +816,8 @@ fn run(app: AppHandle, open: bool) {
                 let mut shared = SHARED.lock().unwrap();
                 (shared.settings().clone(), shared.en)
             };
-            if bar.settings != settings || bar.en != en {
-                (bar.settings, bar.en, bar.plain) = (settings, en, None);
-                bar.draw();
+            if bar.settings != settings || bar.en != en || bar.pictures != own_pictures::version() {
+                bar.adopt(settings, en);
             }
         }
         SetWindowLongPtrW(bar.window, GWLP_USERDATA, 0);
@@ -546,15 +829,45 @@ fn run(app: AppHandle, open: bool) {
 fn the_nearer_edge_is_used() {
     let r = |left, right| RECT { left, top: 0, right, bottom: 1000 };
     let screens = [r(1000, 3000), r(0, 1000)];
-    let at = |p| {
-        let (screen, left, y) = edge(p, &screens);
-        (screen.left, left, y)
+    let place = |at, always| {
+        let screen = display(at, &screens);
+        let (side, [_, y]) = home(&Settings { on: true, at, always, ..Default::default() }, screen, SNAP);
+        (screen.left, side, y)
     };
-    assert_eq!(at(None), (0, false, 500));
-    assert_eq!(at(Some([10, 90])), (0, true, 90));
-    assert_eq!(at(Some([2900, 90])), (1000, false, 90));
+    let at = |p| place(p, false);
+    assert_eq!(at(None), (0, Some(Side::Right), 500));
+    assert_eq!(at(Some([10, 90])), (0, Some(Side::Left), 90));
+    assert_eq!(at(Some([2900, 90])), (1000, Some(Side::Right), 90));
+    assert_eq!(at(Some([500, 5])), (0, Some(Side::Top), 5));
+    assert_eq!(at(Some([500, 990])), (0, Some(Side::Bottom), 990));
+    // A handle in the open goes to the side, visible tools stay there.
+    assert_eq!(at(Some([300, 400])), (0, Some(Side::Left), 400));
+    assert_eq!(place(Some([300, 400]), true), (0, None, 400));
     // The display with the handle is gone.
-    assert_eq!(at(Some([9000, 90])), (0, false, 90));
+    assert_eq!(at(Some([9000, 90])), (0, Some(Side::Right), 90));
+}
+#[test]
+fn every_place_is_inside_the_screen() {
+    let area = RECT { left: 100, top: 50, right: 2020, bottom: 1090 };
+    let find = |spot: Spot, size| {
+        let (side, at) = home(&Settings { spot: Some(spot), ..Default::default() }, area, SNAP);
+        let p = corner(side, at, area, size, 6);
+        (p.x, p.y)
+    };
+    let all = Spot::ALL.map(|s| find(s.0, (400, 100)));
+    let (left, middle, right, top, bottom) = (106, 860, 1614, 56, 984);
+    assert_eq!(all, [(left, top), (middle, top), (right, top), (left, 520), (right, 520), (left, bottom), (middle, bottom), (right, bottom)]);
+    // A strip follows its edge and wraps when it is too long.
+    assert_eq!(strip(12, Side::Top, area, 1.), (12, 1));
+    assert_eq!(strip(12, Side::Right, area, 1.), (1, 12));
+    assert_eq!(strip(12, Side::Left, area, 1.5), (2, 6));
+    assert_eq!(strip(60, Side::Bottom, area, 1.), (20, 3));
+}
+/// Settings of an older QUANT keep their tools and their place.
+#[test]
+fn older_settings_still_work() {
+    let old: Settings = serde_json::from_str(r#"{"on":true,"tools":["ocr"],"at":[5,300]}"#).unwrap();
+    assert_eq!(old, Settings { on: true, tools: vec!["ocr".into()], at: Some([5, 300]), spot: None, always: false });
 }
 #[test]
 fn every_press_is_a_new_click() {
@@ -570,6 +883,8 @@ fn many_tools_use_more_columns() {
     assert_eq!(grid(100, 1080, 1.), (7, 15));
     assert_eq!(grid(5, 80, 2.), (5, 1));
 }
+#[cfg(test)]
+const FULL: RECT = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
 /// Every square is drawn and found again at its place. `QUANT_TILES` saves the picture.
 #[test]
 fn squares_are_where_the_mouse_finds_them() {
@@ -577,7 +892,7 @@ fn squares_are_where_the_mouse_finds_them() {
     let mut bar = Bar::create(&app, Settings::default(), true).unwrap();
     for scale in [1., 1.5] {
         (bar.scale, bar.plain, bar.hover) = (scale, None, None);
-        let (w, h, plain) = bar.list(1080).unwrap();
+        let (w, h, plain) = bar.list(None, FULL).unwrap();
         let count = bar.ids().count();
         assert_eq!((count, bar.shape), (12, (3, 4)));
         for i in 0..count {
@@ -585,7 +900,7 @@ fn squares_are_where_the_mouse_finds_them() {
             let (x, y) = (at(i % 3), at(i / 3));
             assert_eq!(bar.hit(x, y), Some(i));
             bar.hover = Some(i);
-            let lit = bar.list(1080).unwrap().2;
+            let lit = bar.list(None, FULL).unwrap().2;
             let pixel = ((y * w + x) * 4) as usize;
             assert!(plain[pixel] < 60 && lit[pixel] > 200, "{i}");
         }
@@ -593,7 +908,7 @@ fn squares_are_where_the_mouse_finds_them() {
         assert_eq!(bar.hit(w / 2, h - 3), None);
         if let Some(folder) = std::env::var_os("QUANT_TILES") {
             bar.hover = Some(4);
-            let (w, h, mut pixels) = bar.list(1080).unwrap();
+            let (w, h, mut pixels) = bar.list(None, FULL).unwrap();
             pixels.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
             image::RgbaImage::from_raw(w as u32, h as u32, pixels).unwrap().save(Path::new(&folder).join(format!("bar-{scale}.png"))).unwrap();
         }
@@ -609,7 +924,7 @@ fn side_bar_on_screen() {
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetCapture;
     let (tx, rx) = mpsc::channel();
     let app = AppHandle { tx, ..headless::mock().a };
-    let settings = Settings { on: true, tools: ["ocr", "watch", "mixer"].map(str::to_owned).to_vec(), at: None };
+    let settings = Settings { on: true, tools: ["ocr", "watch", "mixer"].map(str::to_owned).to_vec(), ..Default::default() };
     SHARED.lock().unwrap().settings = Some(settings.clone());
     let mut bar = Bar::create(&app, settings, true).unwrap();
     let wait = |ms| {
@@ -694,7 +1009,7 @@ fn side_bar_cost() {
     let objects = || unsafe { GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS) };
     for count in [5, 40] {
         let tools = catalog(true).iter().take(count).map(|v| v["id"].as_str().unwrap().to_owned()).collect();
-        let mut bar = Bar::create(&app, Settings { on: true, tools, at: None }, true).unwrap();
+        let mut bar = Bar::create(&app, Settings { on: true, tools, ..Default::default() }, true).unwrap();
         bar.open = true;
         bar.draw();
         let (before, start) = (objects(), Instant::now());
@@ -752,4 +1067,74 @@ fn one_unreadable_value_keeps_the_rest_of_the_bar() {
     let s = load(folder.path());
     assert_eq!((s.on, s.tools, s.at), (true, vec!["ocr".to_owned()], None));
     assert_eq!(fs::read_to_string(folder.path().join("sidebar.broken.json")).unwrap(), text);
+}
+/// Tools that are always visible: every place, a click, a drag, the shortcut and an
+/// own picture on the real screen. `QUANT_TILES` saves the pictures.
+#[test]
+#[ignore = "Shows the side bar on the screen for a moment"]
+fn visible_tools_on_screen() {
+    let (tx, rx) = mpsc::channel();
+    let app = AppHandle { tx, ..headless::mock().a };
+    let settings = Settings { on: true, always: true, ..Default::default() };
+    SHARED.lock().unwrap().settings = Some(settings.clone());
+    let colours = image::RgbaImage::from_fn(256, 256, |x, y| image::Rgba([x as u8, y as u8, 160, 255]));
+    own_pictures::keep("ocr", Some(colours));
+    let mut bar = Bar::create(&app, settings.clone(), true).unwrap();
+    let place = |bar: &Bar| {
+        let mut r = RECT::default();
+        unsafe { GetWindowRect(bar.window, &mut r) };
+        r
+    };
+    let shown = |bar: &Bar| unsafe { IsWindowVisible(bar.window) } != 0;
+    let opened = || rx.try_iter().filter(|(id, _)| *id == "open-tool").map(|(_, v)| v).collect::<Vec<_>>();
+    let area = work_area(main_display(&monitors()));
+    for (spot, ..) in Spot::ALL {
+        for always in [true, false] {
+            bar.adopt(Settings { spot: Some(spot), always, ..settings.clone() }, true);
+            let r = place(&bar);
+            assert!(shown(&bar) && r.left >= area.left && r.top >= area.top && r.right <= area.right && r.bottom <= area.bottom, "{spot:?}");
+            let flat = r.right - r.left > r.bottom - r.top;
+            assert_eq!(flat, matches!(spot.side(), Side::Top | Side::Bottom), "{spot:?}");
+            if let Some(folder) = std::env::var_os("QUANT_TILES") {
+                bar.hover = always.then_some(3);
+                let image = if always { bar.list(Some(spot.side()), area) } else { bar.handle(spot.side()) };
+                let (w, h, mut pixels) = image.unwrap();
+                pixels.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
+                let name = format!("{spot:?}-{always}.png");
+                image::RgbaImage::from_raw(w as u32, h as u32, pixels).unwrap().save(Path::new(&folder).join(name)).unwrap();
+                bar.hover = None;
+            }
+        }
+    }
+    bar.adopt(Settings { spot: Some(Spot::Top), ..settings.clone() }, true);
+    let step = bar.px(SQUARE) + bar.px(GAP);
+    let point = ((bar.px(PAD + 20) << 16) | (bar.px(PAD + 20) + 3 * step)) as isize;
+    let send = |bar: &Bar, msg| unsafe { SendMessageW(bar.window, msg, 0, point) };
+    send(&bar, WM_LBUTTONDOWN);
+    send(&bar, WM_LBUTTONUP);
+    // The tool opens and the tools stay.
+    assert_eq!(opened(), [json!("ocr")]);
+    assert!(shown(&bar) && !bar.open);
+    bar.toggle();
+    assert!(!shown(&bar));
+    bar.toggle();
+    assert!(shown(&bar));
+    // A drag opens nothing, forgets the fixed place and stays inside the screen.
+    send(&bar, WM_LBUTTONDOWN);
+    bar.moved = true;
+    send(&bar, WM_LBUTTONUP);
+    assert!(opened().is_empty() && bar.settings.spot.is_none() && bar.settings.at.is_some());
+    // Dropped in the open: the place of the window counts, and it becomes a grid.
+    let middle = [(area.left + area.right) / 2, (area.top + area.bottom) / 2];
+    let r = RECT { left: middle[0] - 50, top: middle[1] - 50, right: middle[0] + 50, bottom: middle[1] + 50 };
+    assert_eq!(bar.dropped(middle, r), middle);
+    bar.adopt(Settings { at: Some(middle), ..settings }, true);
+    let r = place(&bar);
+    assert!(((r.left + r.right) / 2 - middle[0]).abs() < 2 && ((r.top + r.bottom) / 2 - middle[1]).abs() < 2);
+    assert_eq!(bar.shape, (3, 4));
+    // At the edge it sticks to the edge.
+    assert_eq!(bar.dropped([middle[0], area.top + 9], r), [middle[0], area.top]);
+    own_pictures::keep("ocr", None);
+    unsafe { SetWindowLongPtrW(bar.window, GWLP_USERDATA, 0) };
+    unsafe { DestroyWindow(bar.window) };
 }

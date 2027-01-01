@@ -36,6 +36,7 @@ mod tabs;
 mod stopwatch;
 mod desktop;
 mod sidebar;
+mod own_pictures;
 mod symbols;
 mod tools;
 mod updates;
