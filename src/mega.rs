@@ -206,6 +206,82 @@ pub fn cut(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> Result<Pat
     render(job, ext, preset, Some(Cut { parts, height, sound, rate }), dir, stem, cancel)
 }
 
+/// The character set of a subtitle file which is not Unicode, such as the
+/// Windows-1250 of older Czech subtitles. FFmpeg would refuse to read it.
+fn subtitle_charset(src: &Path) -> Option<String> {
+    let mut data = Vec::new();
+    let file = fs::File::open(src).ok()?;
+    std::io::Read::read_to_end(&mut std::io::Read::take(file, 16_000_000), &mut data).ok()?;
+    let marked = [&[0xFF, 0xFE][..], &[0xFE, 0xFF], &[0xEF, 0xBB, 0xBF]]
+        .iter()
+        .any(|mark| data.starts_with(mark));
+    (!marked && std::str::from_utf8(&data).is_err()).then(|| format!("CP{}", code_page()))
+}
+/// The code page Windows uses for such text on this PC.
+#[cfg(windows)]
+fn code_page() -> u32 {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetACP() -> u32;
+    }
+    // SAFETY: takes nothing and only returns a number.
+    match unsafe { GetACP() } {
+        page @ (874 | 932 | 936 | 949 | 950 | 1250..=1258) => page,
+        _ => 1252,
+    }
+}
+#[cfg(not(windows))]
+fn code_page() -> u32 {
+    1250
+}
+
+/// Filters a video frame needs to look right as a still picture or a GIF.
+/// Stretched pixels become square and HDR is mapped to the normal range.
+pub(crate) fn still_filters(src: &Path) -> String {
+    let square = "scale='if(gt(sar,1),iw*sar,iw)':'if(between(sar,0.001,0.999),ih/sar,ih)',setsar=1,";
+    let transfer = probe_lines(src, &["-select_streams", "V:0", "-show_entries", "stream=color_transfer"]);
+    // Only the bundled FFmpeg is sure to have zscale.
+    let hdr = cfg!(windows)
+        && transfer.iter().any(|line| line.contains("smpte2084") || line.contains("arib-std-b67"));
+    let tone = if hdr {
+        "zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=mobius:param=0.9:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p,"
+    } else {
+        ""
+    };
+    format!("{tone}{square}")
+}
+/// Where the picture of an image file is: the start of a filter graph, and
+/// whether it has transparency. An icon holds several sizes, of which the
+/// largest counts, and AVIF keeps transparency as a second stream.
+fn picture_source(src: &Path, suffix: &str) -> (String, bool) {
+    let streams: Vec<(u64, String)> =
+        probe_lines(src, &["-select_streams", "v", "-show_entries", "stream=width,height,pix_fmt"])
+            .iter()
+            .filter_map(|line| {
+                let mut field = line.strip_prefix("stream,")?.split(',');
+                let (w, h) = (field.next()?.parse::<u64>().ok()?, field.next()?.parse::<u64>().ok()?);
+                Some((w * h, field.next()?.to_owned()))
+            })
+            .collect();
+    if suffix == "avif"
+        && let [(size, _), (mask_size, mask), ..] = &streams[..]
+        && size == mask_size
+        && mask.starts_with("gray")
+    {
+        return ("[0:v:0][0:v:1]alphamerge,".into(), true);
+    }
+    let alpha = |pix: &str| {
+        ["yuva", "gbrap", "ya", "pal8"].iter().any(|p| pix.starts_with(p))
+            || ["rgba", "bgra", "argb", "abgr"].iter().any(|p| pix.contains(p))
+    };
+    let best = if suffix == "ico" {
+        (0..streams.len()).max_by_key(|&i| (streams[i].0, alpha(&streams[i].1))).unwrap_or(0)
+    } else {
+        0
+    };
+    (format!("[0:v:{best}]"), streams.get(best).is_some_and(|(_, pix)| alpha(pix)))
+}
+
 pub fn convert(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> Result<PathBuf> {
     let (ext, preset) = job.option.split_once(':').ok_or("Neplatná volba.")?;
     render(job, ext, preset, None, dir, stem, cancel)
@@ -239,6 +315,8 @@ fn join(parts: &[[f64; 2]], sound: bool, rate: Option<&str>) -> String {
     let tail = if sound { "a=1[v][a]" } else { "a=0[v]" };
     format!("{chains}{order}concat=n={}:v=1:{tail}", parts.len())
 }
+/// JPEG and PPM have no transparency, it would turn black.
+const FLATTEN: &str = "format=rgba,split[a][b];[a]lutrgb=r=255:g=255:b=255:a=255[white];[white][b]overlay=format=rgb";
 fn render(
     job: &Job,
     ext: &str,
@@ -301,6 +379,11 @@ fn render(
                 c.args(["-ss", &format!("{start:.3}"), "-to", &format!("{end:.3}")]);
             }
         }
+        if SUBS_INPUT.contains(&suffix.as_str())
+            && let Some(page) = subtitle_charset(src)
+        {
+            c.args(["-sub_charenc", &page]);
+        }
         c.args(crate::engine::media_input_options(src)).arg("-i").arg(src);
     }
     // Several parts are joined first, then they go the way of a single video.
@@ -345,19 +428,29 @@ fn render(
             }
         }
     } else if IMAGE.contains(&ext) {
-        c.args(["-map", "0:v:0", "-an", "-frames:v", "1"]);
+        c.args(["-an", "-frames:v", "1"]);
+        let (mut head, alpha) = picture_source(src, &suffix);
+        // A frame of a video, not a picture file with its print resolution.
+        if !IMAGE_INPUT.contains(&suffix.as_str()) && suffix != "gif" {
+            head += &still_filters(src);
+        }
+        let mut graph = "null";
+        let mut mask = false;
         match ext {
             "ico" => {
-                c.args(["-vf","scale=256:256:force_original_aspect_ratio=decrease,format=rgba,pad=256:256:(ow-iw)/2:(oh-ih)/2:color=black@0","-c:v","png","-f","ico"]);
+                graph = "scale=256:256:force_original_aspect_ratio=decrease,format=rgba,pad=256:256:(ow-iw)/2:(oh-ih)/2:color=black@0";
+                c.args(["-c:v", "png", "-f", "ico"]);
             }
             #[cfg(target_os = "macos")]
             "avif" if mac_media::needs_imageio(src) => {
+                c.args(["-map", "0:v:0"]);
                 mac_media::imageio_avif(c, dir, &dest, q, cancel)?;
                 return Ok(dest);
             }
             #[cfg(target_os = "macos")]
             "avif" if !mac_media::has_encoder("libaom-av1") => {
                 c.args([
+                    "-map", "0:v:0",
                     "-c:v", "libsvtav1", "-pix_fmt", "yuv420p",
                     "-preset", "8", "-crf", ["38", "26", "15"][q],
                 ]);
@@ -377,12 +470,19 @@ fn render(
                     "-crf",
                     ["38", "26", "15"][q],
                 ]);
+                if alpha {
+                    graph = "format=rgba,split[c][a];[a]alphaextract,setparams=colorspace=bt709:range=pc[mask];[c]format=gbrp";
+                    mask = true;
+                }
+            }
+            "ppm" => {
+                // No transparency here either.
+                graph = FLATTEN;
+                c.args(["-f", "image2", "-update", "1"]);
             }
             "jpg" | "pdf" => {
-                // JPEG has no transparency, it would turn black.
+                graph = FLATTEN;
                 c.args([
-                    "-vf",
-                    "format=rgba,split[a][b];[a]lutrgb=r=255:g=255:b=255:a=255[white];[white][b]overlay=format=rgb",
                     "-c:v",
                     "mjpeg",
                     "-q:v",
@@ -397,6 +497,7 @@ fn render(
             }
             #[cfg(target_os = "macos")]
             "webp" if !mac_media::has_encoder("libwebp") => {
+                c.args(["-map", "0:v:0"]);
                 mac_media::lossless_webp(c, dir, &dest, cancel)?;
                 return Ok(dest);
             }
@@ -410,10 +511,15 @@ fn render(
                 c.args(["-f", "image2", "-update", "1"]);
             }
         }
+        c.args(["-filter_complex", &format!("{head}{graph}[out]"), "-map", "[out]"]);
+        if mask {
+            c.args(["-map", "[mask]"]);
+        }
     } else if ext == "gif" {
         let (fps, width) = [(10, 480), (15, 720), (20, 960)][q];
         let scale = crate::engine::gif_scale(width);
-        let vf = format!("fps={fps},{scale},split[a][b];[a]palettegen=stats_mode=single[p];[b][p]paletteuse=new=1");
+        let still = if suffix == "gif" { String::new() } else { still_filters(src) };
+        let vf = format!("{still}fps={fps},{scale},split[a][b];[a]palettegen=stats_mode=single[p];[b][p]paletteuse=new=1");
         match joined {
             Some(join) => c.args(["-filter_complex", &format!("{join};[v]{vf}[out]"), "-map", "[out]"]),
             None => c.args(["-map", "0:V:0", "-an", "-vf", &vf]),
@@ -1011,5 +1117,76 @@ mod tests {
         assert!(failed.is_empty());
         assert_eq!(n, 114);
         assert!(video.exists() && subs.exists() && photo.exists());
+    }
+    #[test]
+    fn subtitles_in_a_windows_code_page_convert() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("film.srt");
+        // "Caf\xe9" as Windows writes it, the same letter in CP1250 and CP1252.
+        fs::write(&src, b"1\r\n00:00:00,500 --> 00:00:01,500\r\nCaf\xe9\r\n").unwrap();
+        let job = Job {
+            kind: "mega".into(),
+            source: src.to_string_lossy().into(),
+            option: "vtt:normal".into(),
+        };
+        let file = convert(&job, d.path(), "film", &AtomicBool::new(false)).unwrap();
+        assert!(fs::read_to_string(file).unwrap().contains("Caf\u{e9}"));
+    }
+    #[test]
+    fn pictures_keep_size_transparency_and_colour() {
+        let d = tempfile::tempdir().unwrap();
+        let stop = AtomicBool::new(false);
+        let make = |args: &str, name: &str| {
+            let file = d.path().join(name);
+            let made = hidden(Command::new(tool("ffmpeg.exe")))
+                .args(["-v", "error"])
+                .args(args.split(' '))
+                .arg(&file)
+                .status()
+                .unwrap();
+            assert!(made.success(), "{name}");
+            file
+        };
+        let to = |src: &Path, ext: &str| {
+            let job = Job {
+                kind: "mega".into(),
+                source: src.to_string_lossy().into(),
+                option: format!("{ext}:high"),
+            };
+            convert(&job, d.path(), &src.file_name().unwrap().to_string_lossy(), &stop).unwrap()
+        };
+        let pixel = |file: &Path, x: u32| {
+            let img = image::open(file).unwrap().to_rgba8();
+            (img.width(), img.get_pixel(img.width() * x / 4, img.height() / 2).0)
+        };
+        // An icon with the small size first.
+        let icon = make("-f lavfi -i color=red:s=16x16:d=1 -f lavfi -i color=red:s=64x64:d=1 -map 0 -map 1 -frames:v 1 -c:v png -pix_fmt rgba -f ico", "two.ico");
+        assert_eq!(pixel(&to(&icon, "png"), 1).0, 64);
+
+        // Black hidden below full transparency on the right.
+        let logo = d.path().join("logo.png");
+        image::RgbaImage::from_fn(64, 64, |x, _| {
+            image::Rgba(if x < 32 { [255, 0, 0, 255] } else { [0; 4] })
+        })
+        .save(&logo)
+        .unwrap();
+        let ppm = fs::read(to(&logo, "ppm")).unwrap();
+        assert!(ppm[ppm.len() - 3..].iter().all(|v| *v > 250));
+        let avif = to(&logo, "avif");
+        assert_eq!(pixel(&to(&avif, "png"), 3).1[3], 0);
+
+        // Anamorphic video becomes a picture as wide as it plays.
+        let wide = make("-f lavfi -i color=red:s=64x64:d=1 -vf setsar=2 -c:v libx264", "wide.mp4");
+        assert_eq!(pixel(&to(&wide, "png"), 1).0, 128);
+
+        // HDR made from a plain red keeps its colour instead of turning pale.
+        #[cfg(windows)]
+        {
+            let hdr = make("-f lavfi -i color=0xC03030:s=64x64:d=1 -vf format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709,zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt2020,zscale=t=smpte2084:m=bt2020nc:r=tv:npl=203,format=yuv420p10le -c:v libx265 -x265-params log-level=error", "hdr.mp4");
+            for ext in ["png", "gif"] {
+                let [r, g, _, _] = pixel(&to(&hdr, ext), 1).1;
+                assert!(r > 170 && g < 80, "{ext} {r} {g}");
+            }
+        }
     }
 }
