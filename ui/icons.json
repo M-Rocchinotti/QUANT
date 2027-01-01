@@ -147,5 +147,10 @@
   "twitteraudio": "<path d=\"M2 10v4m4-8v12m4-15v18m4-14v10m4-12v14m4-9v4\"/>",
   "symbols": "<rect x=\"3\" y=\"3\" width=\"7\" height=\"7\" rx=\"1.5\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\" rx=\"1.5\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"1.5\"/><rect x=\"14\" y=\"14\" width=\"7\" height=\"7\" rx=\"1.5\"/>",
   "antiscreenshare": "<rect x=\"2\" y=\"4\" width=\"20\" height=\"13\" rx=\"2\"/><path d=\"M8 21h8M12 17v4M4 20 20 4\"/>",
-  "cut": "<circle cx=\"6\" cy=\"6\" r=\"3\"/><circle cx=\"6\" cy=\"18\" r=\"3\"/><path d=\"M8.5 7.8 20 16M8.5 16.2 20 8\"/>"
+  "cut": "<circle cx=\"6\" cy=\"6\" r=\"3\"/><circle cx=\"6\" cy=\"18\" r=\"3\"/><path d=\"M8.5 7.8 20 16M8.5 16.2 20 8\"/>",
+  "ontop": "<path d=\"M12 17v5M8 3h8l-1 6 3 3v2H6v-2l3-3z\"/>",
+  "awake": "<path d=\"M5 9h11v5a5 5 0 0 1-5 5h-1a5 5 0 0 1-5-5zM16 10h1a3 3 0 0 1 0 6h-1M8 2v3m4-3v3M4 22h14\"/>",
+  "rename": "<path d=\"M3 7h9M3 17h9M3 7v10m13-13v16m-2-16h4m-4 16h4M19 8h2v8h-2\"/>",
+  "inuse": "<path d=\"M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h4M13 3l5 5v3M13 3v5h5\"/><rect x=\"13\" y=\"16\" width=\"8\" height=\"6\" rx=\"1\"/><path d=\"M15 16v-1.5a2 2 0 0 1 4 0V16\"/>",
+  "ruler": "<path d=\"M3 16 16 3l5 5L8 21zM7 12l2 2m1-5 2 2m1-5 2 2\"/>"
 }

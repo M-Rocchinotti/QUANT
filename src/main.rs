@@ -1,5 +1,6 @@
 mod accounts;
 mod assistant;
+mod awake;
 mod dictation;
 mod capture;
 mod clicker;
@@ -32,6 +33,10 @@ mod sound;
 mod isolate;
 mod vpn;
 mod setup;
+mod inuse;
+mod ontop;
+mod rename;
+mod ruler;
 mod storage;
 mod suite;
 mod tabs;
@@ -498,6 +503,11 @@ struct App {
     isolate: isolate::Panel,
     vpn: vpn::Panel,
     setup: setup::Panel,
+    ontop: ontop::Panel,
+    awake: awake::Panel,
+    rename: rename::Panel,
+    inuse: inuse::Panel,
+    ruler: ruler::Panel,
     storage: storage::Panel,
     indicators: Arc<Mutex<overlay::Badge>>,
     voice: voice::Panel,
@@ -614,6 +624,11 @@ impl App {
             isolate: Default::default(),
             vpn: Default::default(),
             setup: Default::default(),
+            ontop: Default::default(),
+            awake: Default::default(),
+            rename: Default::default(),
+            inuse: Default::default(),
+            ruler: Default::default(),
             storage: Default::default(),
             indicators: Default::default(),
             voice: Default::default(),
@@ -771,6 +786,7 @@ impl App {
         desktop::configure(&self.a, self.p.en);
         sidebar::configure(&self.a, self.p.en);
         shot::configure(&self.p.shot, self.p.record.sounds, self.p.en);
+        ontop::configure(self.p.en);
         mixer::router::configure(&self.a, &self.p.lines);
     }
     fn persist(&mut self) {
@@ -886,7 +902,10 @@ impl eframe::App for App {
                 || self.storage.recycling()
                 || self.connect.active()
                 || self.narration.recording()
-                || self.sorter.working();
+                || self.sorter.working()
+                // An update would unpin windows and let the PC sleep.
+                || ontop::active()
+                || awake::active();
             self.updates
                 .tick(ctx, self.p.en, self.p.check_updates, busy);
             if self.updates.installing {
@@ -911,6 +930,8 @@ impl eframe::App for App {
         self.a.quit.store(true, SeqCst);
         clicker::click_stop();
         cover::hide();
+        ontop::release();
+        awake::stop();
         self.cancel.store(true, SeqCst);
         self.tabs.cancel();
         capture::shutdown(&self.a.hub);

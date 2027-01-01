@@ -1,6 +1,6 @@
 # QUANT 1.27.0
 
-QUANT je sada 108 nástrojů pro Windows x64. Spusť **QUANT.exe** vedle složky **tools**.
+QUANT je sada 113 nástrojů pro Windows x64. Spusť **QUANT.exe** vedle složky **tools**.
 
 ## Stažení
 
@@ -105,6 +105,33 @@ Po dokončení průvodce zvol **Zkontrolovat znovu**. Po zmizení aplikace ze se
 4. Karta **Moje VPN** přidá vlastní server SSTP nebo L2TP/IPsec. Heslo se ukládá zašifrované. VPN z nastavení Windows, například IKEv2, se ukážou samy.
 5. Karta **Proxy** nastaví HTTP nebo SOCKS4 proxy ve Windows. Nejdřív se vyzkouší. Po vypnutí se vrátí původní nastavení.
 6. Zapnutá je vždy jen jedna možnost. Ukončení QUANTu ji vypne.
+
+## Vždy navrchu
+
+1. V seznamu otevřených oken přepni to, které má zůstat nad ostatními.
+2. Zkratka **Přepnout aktivní okno** dělá totéž s oknem, se kterým právě pracuješ. Nastavíš ji v nástroji nebo v **Nastavení → Zkratky**, výchozí je prázdná.
+3. Okna programů spuštěných jako správce to mohou odmítnout. QUANT to napíše.
+4. Ukončením QUANTu se všechna jím připnutá okna odepnou.
+
+## Neusínat
+
+Vyber dobu (bez limitu, 30 minut, 1, 2 nebo 4 hodiny) a klikni na **Zapnout**. Volba **Nechat zapnutou i obrazovku** brání i zhasnutí displeje. Plán napájení se nemění. Uspání z nabídky Start a zavření víka fungují dál. Ukončením QUANTu to skončí.
+
+## Hromadné přejmenování
+
+1. Přidej soubory tlačítkem nebo je přetáhni do okna.
+2. Zadej, co hledat a čím nahradit, velikost písmen a číslování. Hledá se přesný text včetně velikosti písmen. Přípona zůstane, dokud nevypneš **Neměnit příponu**.
+3. Náhled ukazuje starý a nový název. Červené řádky (obsazený, neplatný nebo vyhrazený název, dva stejné) spuštění zablokují.
+4. **Přejmenovat** nikdy nic nepřepíše. Když některý soubor nejde přejmenovat, vrátí se všechny na původní názvy.
+5. **Vrátit zpět** obnoví názvy z posledního přejmenování, dokud QUANT běží.
+
+## Kdo používá soubor
+
+Vyber nebo přetáhni soubor či složku a uvidíš programy, které je mají otevřené. U složky se kontroluje nejvýš 2000 souborů a program, který má otevřenou jen samotnou složku, v seznamu není. **Ukončit program** se nejdřív zeptá, neuložená práce se ztratí. Součásti Windows, služby, programy spuštěné jako správce a samotný QUANT ukončit nejde.
+
+## Pravítko na obrazovce
+
+**Měřit na obrazovce** zmrazí plochu. Tažením změříš šířku × výšku v pixelech, se **Shift** zůstane čára vodorovná nebo svislá. Kliknutí zkopíruje poslední rozměr, Esc nebo pravé tlačítko pravítko zavře.
 
 ## Sdílení odkazem
 
