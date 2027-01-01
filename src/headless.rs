@@ -235,6 +235,8 @@ fn preview() {
             ("activity", 0),
             ("settings", 0),
             ("look", 0),
+            ("bar-designs", 0),
+            ("bar-values", 0),
             ("screenshot", 0),
             ("tool", 0),
             ("file", 0),
@@ -604,6 +606,11 @@ fn preview() {
                         ..Default::default()
                     },
                     |ctx| {
+                        // from sidebar/design.rs: far down on the page of the look
+                        if name.starts_with("bar-") {
+                            CentralPanel::default().show(ctx, |ui| sidebar::design::demo(ui, a.p.en, name == "bar-values"));
+                            return;
+                        }
                         a.draw(ctx);
                         if name == "updated" {
                             a.updates.tick(ctx, a.p.en, false, false);

@@ -207,11 +207,11 @@ pub fn tile(id: &str, title: &str, scale: f32, opacity: f32) -> Option<(i32, i32
     let mut out: Vec<u8> = map.data().chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
     let side = (5. * scale) as i32;
     let area = RECT { left: side, top: (48. * scale) as i32, right: w - side, bottom: h - side };
-    write_on(&mut out, (w, h), area, title, 11. * scale, DT_WORDBREAK)?;
+    write_on(&mut out, (w, h), area, title, 11. * scale, DT_WORDBREAK, [255; 3])?;
     Some((w, h, out))
 }
-/// Writes white text in the middle of an area of a premultiplied BGRA picture.
-pub fn write_on(out: &mut [u8], (w, h): (i32, i32), mut area: RECT, text: &str, size: f32, flags: u32) -> Option<()> {
+/// Writes text in the middle of an area of a premultiplied BGRA picture.
+pub fn write_on(out: &mut [u8], (w, h): (i32, i32), mut area: RECT, text: &str, size: f32, flags: u32, [red, green, blue]: [u8; 3]) -> Option<()> {
     unsafe {
         // GDI has no transparency. White text on black gives the coverage instead.
         let dc = CreateCompatibleDC(null_mut());
@@ -240,8 +240,8 @@ pub fn write_on(out: &mut [u8], (w, h): (i32, i32), mut area: RECT, text: &str, 
         let mask = std::slice::from_raw_parts(bits.cast::<u8>(), out.len());
         for (p, m) in out.chunks_exact_mut(4).zip(mask.chunks_exact(4)) {
             let cover = u32::from(m[1]);
-            for v in p {
-                *v = (cover + u32::from(*v) * (255 - cover) / 255) as u8;
+            for (v, ink) in p.iter_mut().zip([blue, green, red, 255]) {
+                *v = (u32::from(ink) * cover / 255 + u32::from(*v) * (255 - cover) / 255) as u8;
             }
         }
         SelectObject(dc, plain);
