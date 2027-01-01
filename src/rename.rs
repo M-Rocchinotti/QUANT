@@ -173,7 +173,7 @@ fn moves(items: &[Item]) -> Vec<(PathBuf, PathBuf)> {
 }
 
 /// Renames a file and fails when the new name is taken, unlike `fs::rename`.
-fn move_file(from: &Path, to: &Path) -> io::Result<()> {
+pub(super) fn move_file(from: &Path, to: &Path) -> io::Result<()> {
     // The long form also takes paths over 260 characters.
     let wide = |path: &Path| -> io::Result<Vec<u16>> {
         let full = std::path::absolute(path)?.into_os_string();
