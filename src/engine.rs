@@ -1934,7 +1934,9 @@ pub fn trim(file: &Path, start: f64, end: f64) -> Result<PathBuf> {
     let tmp = workdir_in(folder)?;
     let out = tmp.path().join(format!("{stem} (výřez).{ext}"));
     let mut cmd = copy_interval(file, start, end);
-    cmd.arg(&out);
+    // Camera and phone videos have data tracks (timecode, GPS) which an MP4
+    // refuses to copy.
+    cmd.args(["-map", "-0:d?"]).arg(&out);
     run(cmd, tmp.path(), &AtomicBool::new(false))?;
     publish(&out, folder)
 }
@@ -2126,4 +2128,19 @@ fn a_turned_photo_is_previewed_upright() {
     fs::write(&photo, data).unwrap();
     let shown = open_picture(&photo).unwrap();
     assert_eq!((shown.width(), shown.height()), (32, 64));
+}
+
+#[test]
+fn a_video_with_a_timecode_track_can_be_trimmed() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("camera.mp4");
+    let made = hidden(Command::new(tool("ffmpeg.exe")))
+        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=64x64:r=10:d=3", "-c:v", "libx264", "-g", "10"])
+        .args(["-timecode", "00:00:00:00"])
+        .arg(&src)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let out = trim(&src, 1., 2.).unwrap();
+    assert!(fs::metadata(out).unwrap().len() > 0);
 }
