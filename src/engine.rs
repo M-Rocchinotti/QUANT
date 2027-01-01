@@ -1893,7 +1893,8 @@ pub fn trim(file: &Path, start: f64, end: f64) -> Result<PathBuf> {
     }
     let folder = file.parent().ok_or("Soubor není dostupný.")?;
     let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("mp4");
-    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+    // Shortened as in the other tools, or a very long name gets too long to save.
+    let stem: String = file.file_stem().unwrap_or_default().to_string_lossy().chars().take(80).collect();
     let tmp = workdir_in(folder)?;
     let out = tmp.path().join(format!("{stem} (výřez).{ext}"));
     let mut cmd = copy_interval(file, start, end);
@@ -2087,4 +2088,19 @@ fn a_video_with_a_timecode_track_can_be_trimmed() {
     assert!(made.success());
     let out = trim(&src, 1., 2.).unwrap();
     assert!(fs::metadata(out).unwrap().len() > 0);
+}
+
+#[test]
+fn a_video_with_a_very_long_name_can_be_trimmed() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("long.mp4");
+    let made = hidden(Command::new(tool("ffmpeg.exe")))
+        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=64x64:r=10:d=3", "-c:v", "libx264", "-g", "10"])
+        .arg(&src)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let long = src.with_file_name(format!("{}.mp4", "a".repeat(246)));
+    fs::rename(&src, &long).unwrap();
+    assert!(trim(&long, 1., 2.).unwrap().is_file());
 }
