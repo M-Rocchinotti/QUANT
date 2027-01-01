@@ -124,7 +124,7 @@ pub(crate) fn video(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> R
         #[cfg(target_os = "macos")]
         let crop = crate::extras::geometry("vcrop", "tall")?;
         #[cfg(not(target_os = "macos"))]
-        let crop = "crop@follow=w='trunc(min(iw,ih*9/16)/2)*2':h='trunc(min(ih,iw*16/9)/2)*2'";
+        let crop = "crop@follow=w='trunc(min(iw,ih*9/16/sar)/2)*2':h='trunc(min(ih,iw*sar*16/9)/2)*2'";
         let vf = format!("{prefix}{crop},scale=1080:1920:flags=bicubic,setsar=1");
         let mut c = ff(src, dir);
         c.args([

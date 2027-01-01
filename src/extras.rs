@@ -43,7 +43,8 @@ pub(crate) fn geometry(kind: &str, v: &str) -> Result<String> {
                     "crop@follow=w='min(iw,max(2,round(ih*{a}/{b}/sar/2)*2))':h='min(ih,max(2,round(iw*sar*{b}/{a}/2)*2))'"
                 ))
             } else {
-                Ok(format!("crop='min(iw,ih*{a}/{b})':'min(ih,iw*{b}/{a})'"))
+                // The asked shape is the one on screen, so wide pixels count.
+                Ok(format!("crop='min(iw,ih*{a}/{b}/sar)':'min(ih,iw*sar*{b}/{a})'"))
             }
         }
         _ => Err("Neplatná volba.".into()),
@@ -338,4 +339,41 @@ fn removing_all_the_sound_is_an_error() {
     let job = crate::engine::Job { kind: "silence".into(), source: src.to_string_lossy().into(), option: "40".into() };
     let error = crate::engine::process(job, dir.path(), &std::sync::atomic::AtomicBool::new(false)).unwrap_err();
     assert!(error.starts_with("Po odstran"), "{error}");
+}
+
+#[test]
+fn a_crop_counts_wide_pixels() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("camcorder.mp4");
+    // A box which looks square on screen: 90 wide pixels of 4:3 by 120.
+    let made = crate::engine::hidden(std::process::Command::new(crate::engine::tool("ffmpeg.exe")))
+        .args(["-v", "error", "-f", "lavfi", "-i", "color=black:s=480x360:r=5:d=1", "-vf"])
+        .arg("drawbox=x=195:y=120:w=90:h=120:color=white:t=fill,setsar=4/3")
+        .args(["-c:v", "libx264"])
+        .arg(&src)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    for (kind, option, wanted) in [("vcrop", "square", 1.), ("reframe", "center", 9. / 16.)] {
+        let job = crate::engine::Job { kind: kind.into(), source: src.to_string_lossy().into(), option: option.into() };
+        let file = crate::engine::process(job, dir.path(), &stop).unwrap();
+        // The first frame as it is shown, with square pixels.
+        let shot = dir.path().join(format!("{kind}.png"));
+        let made = crate::engine::hidden(std::process::Command::new(crate::engine::tool("ffmpeg.exe")))
+            .args(["-v", "error", "-i"])
+            .arg(file)
+            .args(["-vf", "scale=iw*sar:ih", "-frames:v", "1"])
+            .arg(&shot)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let img = image::open(shot).unwrap().to_luma8();
+        let shape = f64::from(img.width()) / f64::from(img.height());
+        assert!((shape - wanted).abs() < 0.02, "{kind} {shape}");
+        let (w, h) = img.dimensions();
+        let wide = (0..w).filter(|&x| img.get_pixel(x, h / 2)[0] > 128).count() as f64;
+        let high = (0..h).filter(|&y| img.get_pixel(w / 2, y)[0] > 128).count() as f64;
+        assert!((wide / high - 1.).abs() < 0.04, "{kind} box {wide} by {high}");
+    }
 }
