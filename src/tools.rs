@@ -498,6 +498,7 @@ fn studio(ui: &mut Ui, id: &str, f: &mut Form, en: bool) {
         // One strip from dark to light. A click copies a shade.
         let strip = ui.allocate_space(vec2(ui.available_width(), if small { 84. } else { 190. })).1;
         let width = strip.width() / 11.;
+        let mut codes = Vec::new();
         for i in -5..=5 {
             let color = c[0].map(|x| {
                 (x as f32 + (if i < 0 { 0. } else { 255. } - x as f32) * (i as f32).abs() / 6.) as u8
@@ -515,18 +516,24 @@ fn studio(ui: &mut Ui, id: &str, f: &mut Form, en: bool) {
                 se: if i == 5 { 10 } else { 0 },
             };
             ui.painter().rect_filled(shade.expand2(vec2(0., 3. * over)), corners, paint(color));
-            ui.painter().text(
-                // Narrow shades have their codes on two levels, side by side they would touch.
-                shade.center_bottom() - vec2(0., if width > 52. { 18. } else if i % 2 == 0 { 12. } else { 27. }),
-                Align2::CENTER_CENTER,
-                &hex(color)[1..],
+            let code = ui.painter().layout_no_wrap(
+                hex(color)[1..].into(),
                 controls::font(if small { 9.5 } else { 11.5 }, true),
                 if lum(color) > 0.18 { BG } else { TEXT },
             );
+            // Narrow shades have their codes on two levels, side by side they would touch.
+            let up = if width > 52. { 18. } else if i % 2 == 0 { 12. } else { 27. };
+            let half = code.size().x / 2.;
+            let x = shade.center().x.clamp(strip.left() + half + 3., strip.right() - half - 3.);
+            codes.push((pos2(x, strip.bottom() - up) - code.size() / 2., code));
             controls::tooltip(&response, &hex(color));
             if response.clicked() {
                 copy_value(ui, copy_id, hex(color))
             }
+        }
+        // Drawn last, or the next shade would cover the end of a code.
+        for (at, code) in codes {
+            ui.painter().galley(at, code, TEXT);
         }
         controls::hint(ui, tr(en, "Kliknutím zkopíruješ odstín.", "Click a shade to copy it."));
     } else {
