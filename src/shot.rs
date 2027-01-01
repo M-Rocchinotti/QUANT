@@ -48,11 +48,11 @@ pub fn configure(s: &Settings, sounds: bool, en: bool) {
 }
 
 /// A frozen copy of the whole virtual desktop, 32-bit BGRA, top row first.
-struct Frozen {
-    area: RECT,
-    pixels: Vec<u8>,
+pub(super) struct Frozen {
+    pub(super) area: RECT,
+    pub(super) pixels: Vec<u8>,
 }
-fn freeze() -> Result<Frozen> {
+pub(super) fn freeze() -> Result<Frozen> {
     unsafe {
         let (x, y) = (
             GetSystemMetrics(SM_XVIRTUALSCREEN),
@@ -329,7 +329,7 @@ impl Drop for Overlay {
         }
     }
 }
-fn monitor_at(p: POINT) -> RECT {
+pub(super) fn monitor_at(p: POINT) -> RECT {
     let all = monitors();
     all.iter()
         .find(|r| contains(r, p))

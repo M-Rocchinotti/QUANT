@@ -1411,6 +1411,27 @@ impl App {
             self.upscale.ui(ui, en, &self.p.folder);
             return;
         }
+        if ty == "ontop" {
+            self.key_row(ui, tr(en, "Přepnout aktivní okno", "Switch the active window"), 12);
+            self.ontop.ui(ui, en, self.a.hwnd != 0);
+            return;
+        }
+        if ty == "awake" {
+            self.awake.ui(ui, en);
+            return;
+        }
+        if ty == "rename" {
+            self.rename.ui(ui, en);
+            return;
+        }
+        if ty == "inuse" {
+            self.inuse.ui(ui, en);
+            return;
+        }
+        if ty == "ruler" {
+            self.ruler.ui(ui, en, &self.a);
+            return;
+        }
         if ty == "sorter" {
             self.sorter_ui(ui);
             return;

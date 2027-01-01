@@ -1354,12 +1354,13 @@ impl App {
                     t("Stopky: stop a skrýt", "Stopwatch: stop and hide"),
                     t("Postranní lišta", "Side bar"),
                     t("Živý překlad obrazovky", "Live screen translation"),
+                    t("Aktivní okno navrchu", "Active window on top"),
                 ];
                 // The keys of a category stay readable while it is closed.
                 let groups: [(&str, &str, &[usize]); 4] = [
                     ("keys-quant", t("QUANT a lišta", "QUANT and side bar"), &[3, 10]),
                     ("keys-record", t("Nahrávání a klipy", "Recording and clips"), &[0, 1, 2]),
-                    ("keys-screen", t("Obrazovka a text", "Screen and text"), &[4, 5, 11]),
+                    ("keys-screen", t("Obrazovka a text", "Screen and text"), &[4, 5, 11, 12]),
                     ("keys-watch", t("Stopky", "Stopwatch"), &[6, 7, 8, 9]),
                 ];
                 for (key, title, list) in groups {
