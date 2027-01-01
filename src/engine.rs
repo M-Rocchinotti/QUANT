@@ -931,7 +931,7 @@ fn ffmpeg(job: &Job, _dir: &Path) -> Result<Command> {
         }
         #[cfg(not(target_os = "macos"))]
         cmd.args(["-ss", &format!("{:.3}", at - seek_lead(Path::new(&job.source), at))]);
-    } else if cfg!(target_os = "macos") {
+    } else if cfg!(target_os = "macos") || job.kind == "silence" {
         // Header-only files (e.g. all silence removed) are not usable media.
         cmd.args(["-abort_on", "empty_output"]);
     }
@@ -1245,7 +1245,6 @@ pub(crate) fn run(cmd: Command, dir: &Path, cancel: &AtomicBool) -> Result<()> {
             if details.contains("matches no streams") || details.contains("Output file does not contain any stream") {
                 return Err("Soubor neobsahuje požadovanou stopu.".into());
             }
-            #[cfg(target_os = "macos")]
             if details.contains("Output file is empty") {
                 return Err("Výsledek je prázdný.".into());
             }
