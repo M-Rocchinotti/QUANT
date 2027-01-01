@@ -25,10 +25,33 @@ fn pretty(n: f64, en: bool) -> String {
     let point = if en { "." } else { "," };
     if rest.is_empty() { format!("{sign}{out}") } else { format!("{sign}{out}{point}{rest}") }
 }
-/// Reads a typed number. Spaces group digits, a comma or a point starts the decimals.
-fn number(text: &str) -> Option<f64> {
-    let text: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+/// Reads a typed number, also one which this page wrote itself. Spaces and
+/// apostrophes group digits. A comma or a point starts the decimals, except for
+/// the comma in an English 1,000.
+fn number(text: &str, en: bool) -> Option<f64> {
+    let text: String = text.chars().filter(|c| !c.is_whitespace()).map(|c| if c == '−' { '-' } else { c }).collect();
+    let text = if text.contains(|c: char| c.is_ascii_digit()) { text.replace(['\'', '’'], "") } else { text };
+    // With both marks in the text, the first one groups the thousands.
+    let group = match (text.rfind(','), text.rfind('.')) {
+        (Some(comma), Some(point)) => Some(if comma < point { ',' } else { '.' }),
+        (Some(_), None) if en && grouped(&text, ',') => Some(','),
+        _ => None,
+    };
+    let text = match group {
+        Some(mark) if grouped(text.rsplit_once(if mark == ',' { '.' } else { ',' }).map_or(&text[..], |t| t.0), mark) => text.replace(mark, ""),
+        Some(_) => return None,
+        None => text,
+    };
     text.replace(',', ".").parse::<f64>().ok().filter(|n| n.is_finite())
+}
+/// Groups of three digits after a first group that does not start with zero.
+fn grouped(text: &str, mark: char) -> bool {
+    let mut groups = text.trim_start_matches(['-', '+']).split(mark);
+    let first = groups.next().unwrap_or("");
+    (1..4).contains(&first.len())
+        && !first.starts_with('0')
+        && std::iter::once(first).chain(groups.clone()).all(|g| g.bytes().all(|b| b.is_ascii_digit()))
+        && groups.all(|g| g.len() == 3)
 }
 /// The answer of a percent question and up to two related values.
 /// `question`: 0 is a share of a number, 1 how large a share is, 2 a change.
@@ -37,6 +60,9 @@ fn percent(question: usize, first: f64, second: f64, en: bool) -> Option<(String
     Some(match question {
         0 => {
             let part = first * second / 100.;
+            if !(second + part).is_finite() || !(second - part).is_finite() {
+                return None;
+            }
             let share = show(first);
             let rows = vec![
                 (format!("{} + {share} %", show(second)), show(second + part)),
@@ -97,7 +123,7 @@ fn percent_ui(ui: &mut Ui, f: &mut Form, en: bool) {
         }
     });
     ui.add_space(if compact(ui) { 2. } else { 8. });
-    let values = number(&f.input).zip(number(&f.second));
+    let values = number(&f.input, en).zip(number(&f.second, en));
     match values.and_then(|(a, b)| percent(question, a, b, en)) {
         Some((answer, rows)) => {
             pieces::big_value(ui, en, tr(en, "Výsledek", "Result"), &answer);
@@ -107,6 +133,7 @@ fn percent_ui(ui: &mut Ui, f: &mut Form, en: bool) {
         None if f.input.trim().is_empty() || f.second.trim().is_empty() => {
             controls::hint(ui, tr(en, "Zadej obě čísla.", "Enter both numbers."));
         }
+        None if values.is_some() && question == 0 => wrong(ui, tr(en, "Výsledek je moc velký.", "The result is too large.")),
         None if values.is_some() => wrong(ui, tr(en, "S nulou to nejde spočítat.", "This cannot be calculated with zero.")),
         None => wrong(ui, tr(en, "Zadej jen čísla.", "Enter numbers only.")),
     }
@@ -147,7 +174,7 @@ fn units_ui(ui: &mut Ui, f: &mut Form, en: bool) {
         ui.allocate_ui(vec2(ui.available_width(), tabs), |ui| controls::tabs(ui, "unit", &mut unit, &UNITS));
     });
     f.mode = unit.to_string();
-    match number(&f.input).filter(|n| *n >= 0.) {
+    match number(&f.input, en).filter(|n| *n >= 0.) {
         Some(n) => {
             pieces::value_rows(ui, en, &sizes(n, unit, en));
             controls::hint(ui, tr(
@@ -501,8 +528,8 @@ mod tests {
         assert_eq!(pretty(1234567.5, true), "1,234,567.5");
         assert_eq!(pretty(-1234567.5, false), "−1\u{a0}234\u{a0}567,5");
         assert_eq!((pretty(999., true), pretty(0., true)), ("999".into(), "0".into()));
-        assert_eq!(number(" 1 234,5 "), Some(1234.5));
-        assert!(number("x").is_none() && number("inf").is_none() && number("").is_none());
+        assert_eq!(number(" 1 234,5 ", false), Some(1234.5));
+        assert!(number("x", false).is_none() && number("inf", false).is_none() && number("", false).is_none());
     }
     #[test]
     fn sizes_have_every_unit_and_the_one_of_windows() {
@@ -518,5 +545,24 @@ mod tests {
         assert_eq!(moment(" 1700000000\n"), moment("1700000000000"));
         assert_eq!(moment("2023-11-14T22:13:20Z"), moment("1700000000"));
         assert!(moment("yesterday").is_none());
+    }
+    #[test]
+    fn numbers_read_the_way_they_are_written() {
+        // What the page shows can be typed or pasted back.
+        for n in [1000., 1234567.5, -2.5, -4000., 0.125, 999999.] {
+            for en in [false, true] {
+                assert_eq!(number(&pretty(n, en), en), Some(n), "{n} {en}");
+            }
+        }
+        // Both marks together: the last one starts the decimals.
+        assert_eq!((number("1,000.50", false), number("1.000,50", true)), (Some(1000.5), Some(1000.5)));
+        assert_eq!((number("1'000", true), number("1’000,5", false)), (Some(1000.), Some(1000.5)));
+        // One comma is a decimal comma, unless English text groups thousands with it.
+        assert_eq!((number("1,5", true), number("0,125", true), number("1,000", false)), (Some(1.5), Some(0.125), Some(1.)));
+        for text in ["1,00,000.", "1.2.3", "1,2,3", "--1", "1e", "'", "12,34.5", "NaN", "-", ","] {
+            assert!(number(text, true).is_none(), "{text}");
+        }
+        // A result beyond every number is no answer.
+        assert!(percent(0, 1e308, 1e308, true).is_none() && percent(0, 50., 1e300, true).is_some());
     }
 }
