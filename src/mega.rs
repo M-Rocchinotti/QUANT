@@ -67,6 +67,8 @@ struct Cut {
     sound: bool,
     /// Set when a part holds a still picture, see `still_rate`.
     rate: Option<String>,
+    /// Shape of a pixel of the source, see `pixel_shape`.
+    shape: String,
 }
 /// What ffprobe prints about a file, one value set per line.
 fn probe_lines(file: &Path, what: &[&str]) -> Vec<String> {
@@ -127,6 +129,16 @@ fn still_rate(src: &Path, parts: &[[f64; 2]]) -> Option<String> {
         let rate = rate.and_then(|(n, d)| Some(n.parse::<f64>().ok()? / d.parse::<f64>().ok()?));
         format!("{:.3}", rate.filter(|r| r.is_finite()).unwrap_or(30.).clamp(30., 60.))
     })
+}
+/// Shape of one pixel as "width/height". Camcorders and DVDs use wide ones.
+fn pixel_shape(src: &Path) -> String {
+    let lines = probe_lines(src, &["-select_streams", "V:0", "-show_entries", "stream=sample_aspect_ratio"]);
+    let shape = lines.iter().find_map(|line| {
+        let (w, h) = line.strip_prefix("stream,")?.split(',').next()?.split_once(':')?;
+        let (w, h) = (w.parse::<u32>().ok()?, h.parse::<u32>().ok()?);
+        (w > 0 && h > 0).then(|| format!("{w}/{h}"))
+    });
+    shape.unwrap_or_else(|| "1".into())
 }
 /// Saves parts of a video as one clip. The option is
 /// format:quality:start-end,start-end:height, with times in seconds and height 0
@@ -204,7 +216,8 @@ pub fn cut(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> Result<Pat
         return Err("Neplatný formát.".into());
     }
     let rate = still_rate(src, &parts);
-    render(job, ext, preset, Some(Cut { parts, height, sound, rate }), dir, stem, cancel)
+    let shape = pixel_shape(src);
+    render(job, ext, preset, Some(Cut { parts, height, sound, rate, shape }), dir, stem, cancel)
 }
 
 /// The character set of a subtitle file which is not Unicode, such as the
@@ -289,7 +302,7 @@ pub fn convert(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> Result
 }
 
 /// Filter that plays the inputs one after another as [v] and, with sound, [a].
-fn join(parts: &[[f64; 2]], leads: &[f64], sound: bool, rate: Option<&str>) -> String {
+fn join(parts: &[[f64; 2]], leads: &[f64], sound: bool, rate: Option<&str>, shape: &str) -> String {
     let mut chains = String::new();
     let mut order = String::new();
     for (i, [start, end]) in parts.iter().enumerate() {
@@ -314,7 +327,7 @@ fn join(parts: &[[f64; 2]], leads: &[f64], sound: bool, rate: Option<&str>) -> S
             ),
             _ => (picture, audio),
         };
-        chains += &format!("[{i}:V:0]{picture},setsar=1[v{i}];");
+        chains += &format!("[{i}:V:0]{picture},setsar={shape}[v{i}];");
         order += &format!("[v{i}]");
         if sound {
             chains += &format!("[{i}:a:0]{audio}aresample=48000,aformat=channel_layouts=stereo[a{i}];");
@@ -402,7 +415,7 @@ fn render(
     // Several parts are joined first, then they go the way of a single video.
     let sound = cut.as_ref().is_some_and(|cut| cut.sound && ext != "gif");
     let joined = (parts.len() > 1 || rate.is_some() || leads.iter().any(|&lead| lead > 0.))
-        .then(|| join(parts, &leads, sound, rate));
+        .then(|| join(parts, &leads, sound, rate, cut.as_ref().map_or("1", |cut| &cut.shape)));
     c.args(crate::engine::OMIT_SOURCE_TAGS).args(["-threads", "4"]);
     let rate = ["96k", "192k", "256k"][q];
     if SUBS.contains(&ext) {
@@ -452,7 +465,8 @@ fn render(
         let mut mask = false;
         match ext {
             "ico" => {
-                graph = "scale=256:256:force_original_aspect_ratio=decrease,format=rgba,pad=256:256:(ow-iw)/2:(oh-ih)/2:color=black@0";
+                // The short side of a very long picture would round to nothing.
+                graph = "scale='if(gt(iw,ih),256,max(1,round(256*iw/ih)))':'if(gt(iw,ih),max(1,round(256*ih/iw)),256)',format=rgba,pad=256:256:(ow-iw)/2:(oh-ih)/2:color=black@0";
                 c.args(["-c:v", "png", "-f", "ico"]);
             }
             #[cfg(target_os = "macos")]
@@ -573,6 +587,10 @@ fn render(
             }
         } else {
             c.args(["-map", "0:V:0", "-map", "0:a:0?", "-vf", &filter]);
+            // AVI cannot note a late start of the sound, so silence fills it.
+            if ext == "avi" {
+                c.args(["-af", "aresample=first_pts=0"]);
+            }
         }
         c.args(["-pix_fmt", "yuv420p"]);
         match ext {
@@ -889,6 +907,26 @@ mod tests {
                 });
             }
         });
+    }
+    /// A camcorder video has wide pixels. Joined parts must not lose them.
+    #[test]
+    fn joined_parts_keep_the_shape_of_wide_pixels() {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("camcorder.mp4");
+        let made = hidden(Command::new(tool("ffmpeg.exe")))
+            .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1440x1080:r=10:d=3", "-vf", "setsar=4/3", "-c:v", "libx264"])
+            .arg(&src)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let job = Job {
+            kind: "cut".into(),
+            source: src.to_string_lossy().into(),
+            option: "mp4:normal:0.00-1.00,2.00-3.00:360".into(),
+        };
+        let file = cut(&job, d.path(), "camcorder", &AtomicBool::new(false)).unwrap();
+        let shape = probe_lines(&file, &["-show_entries", "stream=display_aspect_ratio"]);
+        assert_eq!(shape, ["stream,16:9"]);
     }
     /// Cuts a video with a red, a green and a blue second and checks what is left.
     #[test]
@@ -1259,4 +1297,38 @@ mod tests {
             }
         }
     }
+}
+
+#[test]
+fn a_very_long_picture_becomes_an_icon() {
+    let tmp = tempfile::tempdir().unwrap();
+    for (w, h) in [(3000, 2), (2, 3000)] {
+        let src = tmp.path().join(format!("{w}x{h}.png"));
+        image::RgbImage::from_pixel(w, h, image::Rgb([255, 0, 0])).save(&src).unwrap();
+        let job = crate::engine::Job { kind: "mega".into(), source: src.to_string_lossy().into(), option: "ico:high".into() };
+        let out = crate::engine::process(job, &tmp.path().join("out"), &AtomicBool::new(false)).unwrap();
+        // One PNG picture after the 22 bytes of the icon headers.
+        let icon = image::load_from_memory(&std::fs::read(out).unwrap()[22..]).unwrap().to_rgba8();
+        assert_eq!(icon.dimensions(), (256, 256));
+        assert_eq!(icon.get_pixel(127, 127).0, [255, 0, 0, 255]);
+    }
+}
+
+#[test]
+fn an_avi_keeps_sound_which_starts_late() {
+    let tmp = tempfile::tempdir().unwrap();
+    let ffmpeg = |args: &[&str]| {
+        let out = crate::engine::hidden(std::process::Command::new(tool("ffmpeg.exe")))
+            .args(["-v", "error", "-nostdin", "-y"]).args(args).current_dir(tmp.path()).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        out.stdout
+    };
+    // The sound starts a second late and beeps two seconds in.
+    ffmpeg(&["-f", "lavfi", "-i", "color=black:s=64x48:r=25:d=4", "-itsoffset", "1", "-f", "lavfi", "-i",
+        "aevalsrc='if(between(t,1,1.2),0.5*sin(6283*t),0)':s=48000:d=3", "-c:v", "libx264", "-c:a", "aac", "late.mkv"]);
+    let job = crate::engine::Job { kind: "mega".into(), source: tmp.path().join("late.mkv").to_string_lossy().into(), option: "avi:high".into() };
+    let out = crate::engine::process(job, &tmp.path().join("out"), &AtomicBool::new(false)).unwrap();
+    let samples = ffmpeg(&["-i", out.to_str().unwrap(), "-map", "0:a", "-ac", "1", "-ar", "8000", "-f", "u8", "-"]);
+    let beep = samples.iter().position(|&s| s.abs_diff(128) > 8).unwrap() as f64 / 8000.;
+    assert!((beep - 2.).abs() < 0.1, "{beep}");
 }
