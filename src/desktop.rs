@@ -46,10 +46,13 @@ const SETTINGS: &str = "widgets";
 impl Wanted {
     fn places(&mut self) -> &mut Places {
         self.places.get_or_insert_with(|| {
-            let file = fs::read(dir().join(format!("{SETTINGS}.json")));
-            file.ok().and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default()
+            load(&dir())
         })
     }
+}
+fn load(folder: &Path) -> Places {
+    // From main.rs: keeps every value that still reads and a copy of a damaged file.
+    super::read_file(&folder.join(format!("{SETTINGS}.json")))
 }
 /// Moves, adds or (without a position) removes a widget and saves that.
 fn put(app: &AppHandle, id: &str, at: Option<[i32; 2]>) -> Result<()> {
@@ -847,4 +850,12 @@ fn widget_menu_and_drag() {
         SetWindowLongPtrW(widget.window, GWLP_USERDATA, 0);
         DestroyWindow(widget.window);
     }
+}
+#[test]
+fn one_unreadable_widget_keeps_the_others() {
+    let folder = tempfile::tempdir().unwrap();
+    let text = "\u{feff}{\"ocr\":[10,20],\"watch\":\"left\"}";
+    fs::write(folder.path().join("widgets.json"), text).unwrap();
+    assert_eq!(load(folder.path()), Places::from([("ocr".to_owned(), [10, 20])]));
+    assert_eq!(fs::read_to_string(folder.path().join("widgets.broken.json")).unwrap(), text);
 }
