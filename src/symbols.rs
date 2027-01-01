@@ -66,9 +66,10 @@ pub fn ui(ui: &mut Ui, en: bool, p: &mut Panel) {
         for (i, name) in tabs.iter().enumerate() {
             let on = p.group == i;
             let text = RichText::new(*name).size(12.);
-            let mut button = Button::new(if on { text.color(crate::layout::TEXT) } else { text });
+            // The colors of the window, the Linux app shares this file but not its theme.
+            let mut button = Button::new(if on { text.color(Color32::from_rgb(247, 247, 250)) } else { text });
             if on {
-                button = button.fill(crate::layout::CHOSEN);
+                button = button.fill(Color32::from_rgb(58, 58, 67));
             }
             if ui.add(button).clicked() {
                 p.group = i;
