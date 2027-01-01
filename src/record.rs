@@ -652,7 +652,7 @@ impl App {
             } else if cfg.window != 0 {
                 t("Okno", "Window").to_string()
             } else {
-                format!("Monitor {}", cfg.monitor + 1)
+                format!("Monitor {}", cfg.monitor.saturating_add(1))
             };
             let desc = format!(
                 "{}{}{}",
@@ -1038,7 +1038,7 @@ impl App {
                         format!("w{}", c.window)
                     };
                     if sources.len() == 1 && !c.focused {
-                        sources.push((id.clone(), format!("Monitor {}", c.monitor + 1)))
+                        sources.push((id.clone(), format!("Monitor {}", c.monitor.saturating_add(1))))
                     }
                     dropdown(ui, "source", t("Zdroj", "Source"), &mut id, &sources);
                     c.focused = id == "active";
