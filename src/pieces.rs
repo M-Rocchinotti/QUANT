@@ -101,9 +101,9 @@ pub fn tiles(ui: &mut Ui, counts: &[(&str, String)]) {
     }
 }
 /// A short number inside a sentence, such as the 15 in "15 % of 200".
-pub fn number_in_sentence(ui: &mut Ui, text: &mut String) -> Response {
+pub fn number_in_sentence(ui: &mut Ui, text: &mut String, width: f32) -> Response {
     let small = compact(ui);
-    let (width, size) = if small { (74., 15.) } else { (130., 20.) };
+    let size = if small { 15. } else { 20. };
     ui.add_sized(
         vec2(width, if small { 30. } else { 46. }),
         TextEdit::singleline(text)
