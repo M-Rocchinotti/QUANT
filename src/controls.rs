@@ -367,6 +367,43 @@ pub fn row(ui: &mut Ui, label: &str, hint: &str, control: f32, strong: bool) -> 
         ),
     )
 }
+/// A category of settings under one line. Closed until it is clicked, and it stays
+/// as it is until QUANT quits. `show` opens it for something the user has to see.
+pub fn section(ui: &mut Ui, key: &str, title: &str, hint: &str, show: bool, content: impl FnOnce(&mut Ui)) {
+    let small = compact(ui);
+    let id = Id::new(("section", key));
+    let all = ui.data(|d| d.get_temp(Id::new("all-sections"))).unwrap_or(false);
+    let mut open = show || ui.data(|d| d.get_temp(id)).unwrap_or(all);
+    let head = exact(ui, if small { 42. } else { 58. });
+    let res = ui.interact(head, id, Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
+    if res.clicked() {
+        open = !open;
+    }
+    ui.data_mut(|d| d.insert_temp(id, open));
+    res.widget_info(|| WidgetInfo::selected(WidgetType::CollapsingHeader, ui.is_enabled(), open, title));
+    let over = hover(ui.ctx(), id.with("over"), res.hovered() || res.has_focus());
+    let turn = glide(ui.ctx(), id.with("turn"), f32::from(u8::from(open)));
+    let p = ui.painter();
+    p.rect_filled(head, 9, FIELD.lerp_to_gamma(Color32::from_rgb(42, 42, 49), over));
+    let left = head.left() + if small { 11. } else { 16. };
+    let wide = head.right() - left - 36.;
+    let name = single_line(ui, title, font(if small { 13.5 } else { 15. }, true), TEXT, wide);
+    let about = single_line(ui, hint, font(if small { 11.5 } else { 12.5 }, false), MUTED, wide);
+    let top = head.center().y - (name.size().y + about.size().y + 1.) / 2.;
+    let below = top + name.size().y + 1.;
+    p.galley(pos2(left, top), name, TEXT);
+    p.galley(pos2(left, below), about, MUTED);
+    // The arrow points right and turns down when the category opens.
+    let (sin, cos) = (turn * std::f32::consts::FRAC_PI_2).sin_cos();
+    let middle = pos2(head.right() - 20., head.center().y);
+    let arrow = [vec2(-2., -4.), vec2(2., 0.), vec2(-2., 4.)].map(|v| middle + vec2(v.x * cos - v.y * sin, v.x * sin + v.y * cos));
+    p.line(arrow.to_vec(), Stroke::new(1.6_f32, MUTED.lerp_to_gamma(TEXT, over)));
+    if open {
+        let side = if small { 10 } else { 16 };
+        Frame::new().inner_margin(Margin { left: side, right: side, top: 2, bottom: 10 }).show(ui, content);
+    }
+    ui.add_space(if small { 5. } else { 8. });
+}
 /// All checkboxes share the same mark, focus ring and keyboard behaviour.
 /// The row, including its label, is one click target.
 pub fn checkbox(ui: &mut Ui, value: &mut bool, label: &str) -> Response {

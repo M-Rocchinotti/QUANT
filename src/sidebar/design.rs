@@ -28,14 +28,24 @@ pub struct Design {
     pub back: [u8; 3],
     /// Percent.
     pub opacity: u8,
+    /// Icons and the name. Without a choice they fit the background.
+    pub icons: Option<[u8; 3]>,
+    /// Small details in the icons and the line on the handle.
     pub accent: [u8; 3],
+    /// The tool under the mouse.
+    pub mark: [u8; 3],
     pub tiles: Tiles,
-    /// Side of a square and the space between two.
-    pub square: i32,
-    pub gap: i32,
+    /// Size of a tile.
+    pub wide: i32,
+    pub tall: i32,
+    /// Space between two tiles, side by side and below each other.
+    pub across: i32,
+    pub down: i32,
+    /// Space between the tiles and the edge of the bar.
+    pub pad: i32,
     /// Radius of the bar.
     pub corner: i32,
-    /// Radius of a square in percent of its side. 50 is a circle.
+    /// Radius of a tile in percent of its shorter side. 50 is a circle or a pill.
     pub round: i32,
     /// The line with the name of the tool.
     pub names: bool,
@@ -46,8 +56,8 @@ pub struct Design {
 impl Default for Design {
     fn default() -> Self {
         Self {
-            back: [11, 11, 14], opacity: 97, accent: [98, 235, 172], tiles: Tiles::Plain,
-            square: 52, gap: 6, corner: 18, round: 21, names: true, rim: true, shine: false,
+            back: [11, 11, 14], opacity: 97, icons: None, accent: [98, 235, 172], mark: [236, 235, 241], tiles: Tiles::Plain,
+            wide: 52, tall: 52, across: 6, down: 6, pad: 12, corner: 18, round: 21, names: true, rim: true, shine: false,
         }
     }
 }
@@ -71,7 +81,7 @@ impl Design {
     /// The ready designs with their Czech and English name.
     pub fn ready() -> [(Self, &'static str, &'static str); 9] {
         let base = Self::default();
-        let light = Self { back: [250, 250, 252], accent: BLUE, ..base.clone() };
+        let light = Self { back: [250, 250, 252], accent: BLUE, mark: BLUE, ..base.clone() };
         [
             (base.clone(), "QUANT", "QUANT"),
             (
@@ -84,42 +94,41 @@ impl Design {
             (Self { opacity: 76, tiles: Tiles::Glass, corner: 24, round: 28, shine: true, ..light.clone() }, "Světlé sklo", "Light glass"),
             (
                 Self {
-                    back: [226, 228, 236], opacity: 62, tiles: Tiles::Colour, square: 54, gap: 8, corner: 22, round: 24, names: false, shine: true,
+                    back: [226, 228, 236], opacity: 62, tiles: Tiles::Colour, mark: WHITE, wide: 54, tall: 54, across: 8, down: 8, pad: 14, corner: 22, round: 24, names: false, shine: true,
                     ..light.clone()
                 },
                 "Dok", "Dock",
             ),
-            (Self { back: [22, 22, 25], opacity: 95, tiles: Tiles::Colour, gap: 8, corner: 24, round: 24, ..base.clone() }, "Barevný", "Colourful"),
+            (Self { back: [22, 22, 25], opacity: 95, tiles: Tiles::Colour, across: 8, down: 8, pad: 14, corner: 24, round: 24, ..base.clone() }, "Barevný", "Colourful"),
             (Self { opacity: 98, ..light }, "Světlý", "Light"),
-            (Self { back: [32, 32, 32], opacity: 97, accent: [96, 205, 255], tiles: Tiles::None, square: 46, gap: 4, corner: 8, round: 10, ..base.clone() }, "Windows", "Windows"),
+            (Self { back: [32, 32, 32], opacity: 97, accent: [96, 205, 255], tiles: Tiles::None, wide: 46, tall: 46, across: 4, down: 4, pad: 10, corner: 8, round: 10, ..base.clone() }, "Windows", "Windows"),
             (Self { back: [14, 21, 46], opacity: 96, accent: [138, 170, 255], corner: 20, round: 50, ..base.clone() }, "Půlnoc", "Midnight"),
-            (Self { opacity: 74, accent: WHITE, tiles: Tiles::None, square: 42, gap: 2, corner: 14, round: 30, names: false, rim: false, ..base }, "Minimální", "Minimal"),
+            (Self { opacity: 74, accent: WHITE, tiles: Tiles::None, wide: 42, tall: 42, across: 2, down: 2, pad: 8, corner: 14, round: 30, names: false, rim: false, ..base }, "Minimální", "Minimal"),
         ]
     }
     /// Keeps values from a file that was edited by hand usable.
     pub fn safe(mut self) -> Self {
         self.opacity = self.opacity.clamp(30, 100);
-        self.square = self.square.clamp(36, 80);
-        self.gap = self.gap.clamp(0, 20);
+        self.wide = self.wide.clamp(32, 160);
+        self.tall = self.tall.clamp(32, 120);
+        self.across = self.across.clamp(0, 40);
+        self.down = self.down.clamp(0, 40);
+        self.pad = self.pad.clamp(0, 40);
         self.corner = self.corner.clamp(0, 40);
         self.round = self.round.clamp(0, 50);
         self
     }
-    /// Space around the squares.
-    pub fn pad(&self) -> i32 {
-        self.gap + 6
-    }
     /// Height below the squares: the name, or only the same space as above.
     pub fn foot(&self) -> i32 {
-        if self.names { 30 } else { self.pad() }
-    }
-    /// A square with its space.
-    pub fn step(&self) -> i32 {
-        self.square + self.gap
+        if self.names { 30 } else { self.pad }
     }
     /// Text on the bar.
     pub fn ink(&self) -> [u8; 3] {
-        if bright(self.back) { [22, 22, 26] } else { WHITE }
+        self.icons.unwrap_or(if bright(self.back) { [22, 22, 26] } else { WHITE })
+    }
+    /// Lines of the icons. Without a choice they are a little softer than the text.
+    fn lines(&self) -> [u8; 3] {
+        self.icons.unwrap_or(if bright(self.back) { [34, 34, 40] } else { [220, 220, 227] })
     }
     /// The bar without tools, `w` wide and `h` high.
     pub fn backdrop(&self, w: f32, h: f32) -> String {
@@ -142,14 +151,14 @@ impl Design {
         }
         out
     }
-    /// Square number `i` at 0, 0 with the drawing of its tool. `lit` is the one under the mouse.
-    pub fn tile(&self, i: usize, id: &str, shapes: &str, lit: bool) -> String {
+    /// Tile number `i` at 0, 0 with the drawing of its tool. `lit` is the one under the mouse.
+    pub fn tile(&self, i: usize, id: &str, shapes: &str, lit: bool, (wide, tall): (f32, f32)) -> String {
         let light = bright(self.back);
-        let ink = hex(if light { [34, 34, 40] } else { [220, 220, 227] });
+        let ink = hex(self.lines());
         let accent = hex(self.accent);
-        let side = self.square as f32;
+        let side = wide.min(tall);
         let shape = |more: &str| {
-            format!(r#"<rect x=".5" y=".5" width="{0}" height="{0}" rx="{1}" {more}/>"#, side - 1., (side - 1.) * self.round as f32 / 100.)
+            format!(r#"<rect x=".5" y=".5" width="{}" height="{}" rx="{}" {more}/>"#, wide - 1., tall - 1., (side - 1.) * self.round as f32 / 100.)
         };
         let over = if light { "#000" } else { "#fff" };
         let (below, ink, accent) = match self.tiles {
@@ -159,16 +168,15 @@ impl Design {
                 let below = format!(
                     r##"<defs><linearGradient id="c-{i}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{top}"/><stop offset="1" stop-color="{bottom}"/></linearGradient></defs>{}{}"##,
                     shape(&format!(r#"fill="url(#c-{i})""#)),
-                    if lit { shape(r##"fill="#fff" fill-opacity=".16""##) } else { String::new() },
+                    if lit { shape(&format!(r##"fill="#fff" fill-opacity=".16" stroke="{}" stroke-width="2""##, hex(self.mark))) } else { String::new() },
                 );
-                (below, "#fff".into(), "#fff".into())
+                let ink = hex(self.icons.unwrap_or(WHITE));
+                (below, ink.clone(), ink)
             }
-            _ if lit && light => {
-                let ink = if bright(self.accent) { "#111114" } else { "#fff" };
-                (shape(&format!(r#"fill="{accent}""#)), ink.into(), ink.into())
+            _ if lit => {
+                let ink = if bright(self.mark) { "#0b0b0e" } else { "#fff" };
+                (shape(&format!(r#"fill="{}""#, hex(self.mark))), ink.into(), ink.into())
             }
-            // The same white mark as in the menu of the window.
-            _ if lit => (shape(r##"fill="#ecebf1""##), "#0b0b0e".into(), "#0b0b0e".into()),
             Tiles::Plain => (shape(&format!(r#"fill="{over}" fill-opacity=".05" stroke="{over}" stroke-opacity=".08""#)), ink, accent),
             Tiles::Glass => {
                 let opacity = if light { 0.5 } else { 0.11 };
@@ -176,9 +184,10 @@ impl Design {
             }
             Tiles::None => (String::new(), ink, accent),
         };
-        let (at, size) = (side * 14. / 52., side / 52.);
+        let size = side / 52.;
+        let (x, y) = (wide / 2. - 12. * size, tall / 2. - 12. * size);
         format!(
-            r#"{below}<g transform="translate({at} {at}) scale({size})" color="{accent}" fill="none" stroke="{ink}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{shapes}</g>"#
+            r#"{below}<g transform="translate({x} {y}) scale({size})" color="{accent}" fill="none" stroke="{ink}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{shapes}</g>"#
         )
     }
     /// The slim pill on the left or right edge.
@@ -200,8 +209,8 @@ impl Design {
     /// A small picture of the design over a wallpaper.
     fn sample(&self, (w, h): (i32, i32), scale: f32) -> Option<ColorImage> {
         let (width, height) = (w as f32 / scale, h as f32 / scale);
-        let (pad, step) = (self.pad() as f32, self.step() as f32);
-        let bar = (2. * pad + 4. * step - self.gap as f32, 2. * pad + self.square as f32);
+        let (pad, step) = (self.pad as f32, (self.wide + self.across) as f32);
+        let bar = (2. * pad + 4. * step - self.across as f32, 2. * pad + self.tall as f32);
         let size = ((width - 14.) / bar.0).min((height - 14.) / bar.1).min(0.62);
         let mut shapes = format!(
             r##"<defs><linearGradient id="wall" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3d6fd8"/><stop offset=".5" stop-color="#9a5fc9"/><stop offset="1" stop-color="#f0946a"/></linearGradient></defs><rect width="{width}" height="{height}" rx="9" fill="url(#wall)"/><g transform="translate({} {}) scale({size})">{}"##,
@@ -210,7 +219,7 @@ impl Design {
             self.backdrop(bar.0, bar.1),
         );
         for (i, id) in ["screenshot", "capture", "translate", "mixer"].into_iter().enumerate() {
-            let tile = self.tile(i, id, &drawing(id)?, false);
+            let tile = self.tile(i, id, &drawing(id)?, false, (self.wide as f32, self.tall as f32));
             shapes += &format!(r#"<g transform="translate({} {pad})">{tile}</g>"#, pad + i as f32 * step);
         }
         let mut pixels = render(shapes + "</g>", (w, h), scale)?;
@@ -221,7 +230,8 @@ impl Design {
 
 /// The settings: pictures of the ready designs and the values of the current one.
 /// `own` is the last changed design, so that trying a ready one does not lose it.
-pub fn settings_ui(ui: &mut Ui, en: bool, now: &mut Design, own: &mut Option<Design>) {
+/// Returns the design to show while a colour is still being picked.
+pub fn settings_ui(ui: &mut Ui, en: bool, now: &mut Design, own: &mut Option<Design>) -> Option<Design> {
     let t = |a, b| tr(en, a, b);
     let small = controls::compact(ui);
     controls::hint(ui, t("Vzhled lišty", "Look of the bar"));
@@ -279,25 +289,51 @@ pub fn settings_ui(ui: &mut Ui, en: bool, now: &mut Design, own: &mut Option<Des
         ui.data_mut(|d| d.insert_temp(key, open));
     }
     if !open {
-        return;
+        return None;
     }
     let before = now.clone();
-    for (label, value) in [(t("Pozadí", "Background"), &mut now.back), (t("Barva", "Accent colour"), &mut now.accent)] {
-        let (_, area) = row(ui, label, "", 44., false);
+    let mut shown = None;
+    let colours: [(&str, &str, fn(&mut Design, [u8; 3]), [u8; 3]); 4] = [
+        (t("Pozadí", "Background"), "", |d, c| d.back = c, now.back),
+        (t("Ikony a název", "Icons and name"), "", |d, c| d.icons = Some(c), now.icons.unwrap_or(now.lines())),
+        (
+            t("Nástroj pod myší", "Tool under the mouse"),
+            t("Zvýraznění, když na nástroj najedeš.", "The highlight when you point at a tool."),
+            |d, c| d.mark = c,
+            now.mark,
+        ),
+        (
+            t("Doplňková barva", "Accent colour"),
+            t("Malé detaily v ikonách a proužek na úchytu.", "Small details in the icons and the line on the handle."),
+            |d, c| d.accent = c,
+            now.accent,
+        ),
+    ];
+    for (label, hint, set, mut value) in colours {
+        let (_, area) = row(ui, label, hint, 44., false);
         let cell = Rect::from_center_size(area.center(), vec2(44., 24.));
         let mut picker = ui.new_child(UiBuilder::new().id_salt(label).max_rect(cell).layout(Layout::centered_and_justified(Direction::TopDown)));
         picker.spacing_mut().interact_size = cell.size();
         // from popup.rs: the window closes every picker that is not its own
-        popup::color_button(&mut picker, label, value);
+        if popup::color_button(&mut picker, label, &mut value) {
+            set(now, value);
+        } else if let Some(value) = popup::picked(&picker, label) {
+            let mut design = now.clone();
+            set(&mut design, value);
+            shown = Some(design);
+        }
     }
     number(ui, t("Krytí (%)", "Opacity (%)"), &mut now.opacity, 30, 100);
     let mut tiles = format!("{:?}", now.tiles);
     let choices = Tiles::ALL.map(|(s, cs, english)| (format!("{s:?}"), t(cs, english).to_owned()));
     dropdown(ui, "side-bar-tiles", t("Dlaždice", "Tiles"), &mut tiles, &choices);
     now.tiles = Tiles::ALL.iter().map(|s| s.0).find(|s| format!("{s:?}") == tiles).unwrap_or(now.tiles);
-    number(ui, t("Velikost dlaždic", "Size of the tiles"), &mut now.square, 36, 80);
+    number(ui, t("Šířka dlaždic", "Width of the tiles"), &mut now.wide, 32, 160);
+    number(ui, t("Výška dlaždic", "Height of the tiles"), &mut now.tall, 32, 120);
     number(ui, t("Zaoblení dlaždic (%)", "Roundness of the tiles (%)"), &mut now.round, 0, 50);
-    number(ui, t("Mezery", "Spacing"), &mut now.gap, 0, 20);
+    number(ui, t("Mezery vodorovně", "Space side to side"), &mut now.across, 0, 40);
+    number(ui, t("Mezery svisle", "Space up and down"), &mut now.down, 0, 40);
+    number(ui, t("Mezera od kraje lišty", "Space to the edge of the bar"), &mut now.pad, 0, 40);
     number(ui, t("Zaoblení lišty", "Roundness of the bar"), &mut now.corner, 0, 40);
     switch(ui, &mut now.names, t("Název nástroje", "Name of the tool"));
     switch(ui, &mut now.rim, t("Obrys", "Outline"));
@@ -305,6 +341,7 @@ pub fn settings_ui(ui: &mut Ui, en: bool, now: &mut Design, own: &mut Option<Des
     if *now != before {
         *own = Some(now.clone());
     }
+    shown
 }
 
 /// The settings for a preview: the pictures, or the values below them.
@@ -316,7 +353,8 @@ pub fn demo(ui: &mut Ui, en: bool, values: bool) {
     let height = if !values { 0. } else if controls::compact(ui) { 330. } else { 215. };
     ScrollArea::vertical().vertical_scroll_offset(height).show(ui, |ui| {
         ui.data_mut(|d| d.insert_temp(ui.id().with("bar-design-open"), values));
-        settings_ui(ui, en, &mut now, &mut own);
+        let shown = settings_ui(ui, en, &mut now, &mut own);
+        ui.data_mut(|d| d.insert_temp(Id::new("shown-design"), shown.is_some()));
     });
 }
 
@@ -347,7 +385,7 @@ mod tests {
     fn strange_values_are_corrected() {
         let read = |text| serde_json::from_str::<Design>(text).unwrap().safe();
         assert_eq!(read("{}"), Design::default());
-        let odd = read(r#"{"opacity":0,"square":9000,"gap":-5,"round":99,"corner":-1}"#);
-        assert_eq!((odd.opacity, odd.square, odd.gap, odd.round, odd.corner), (30, 80, 0, 50, 0));
+        let odd = read(r#"{"opacity":0,"wide":9000,"across":-5,"round":99,"corner":-1}"#);
+        assert_eq!((odd.opacity, odd.wide, odd.across, odd.round, odd.corner), (30, 160, 0, 50, 0));
     }
 }

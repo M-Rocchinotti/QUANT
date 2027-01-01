@@ -1,5 +1,5 @@
 use super::*;
-use controls::{dropdown, font, hint, number, place, row, setting, switch, tabs};
+use controls::{dropdown, font, hint, number, place, row, section, setting, switch, tabs};
 use layout::*;
 #[derive(Default)]
 pub struct Panel {
@@ -1334,7 +1334,7 @@ impl App {
             }
             _ => {
                 let mut listen = None;
-                for (i, label) in [
+                let labels = [
                     t("Záznam", "Recording"),
                     t("Klipování", "Clipping"),
                     t("Uložit klip", "Save clip"),
@@ -1348,63 +1348,76 @@ impl App {
                     t("Postranní lišta", "Side bar"),
                     t("Živý překlad obrazovky", "Live screen translation"),
                     t("Aktivní okno navrchu", "Active window on top"),
-                ]
-                .iter()
-                .enumerate()
-                {
-                    let w = if self.p.compact { 207. } else { 330. };
-                    let (_, area) = row(ui, label, "", w, false);
-                    let right = area.right();
-                    let input = Rect::from_min_max(area.min, pos2(right - 102., area.bottom()));
-                    place(
-                        ui,
-                        input,
-                        TextEdit::singleline(&mut c.keys[i])
-                            .font(font(if self.p.compact { 12. } else { 13. }, false))
-                            .vertical_align(Align::Center)
-                            .desired_width(input.width() - 16.)
-                            .margin(Margin::symmetric(8, 3)),
-                    );
-                    let bind = Rect::from_min_size(
-                        pos2(right - 97., area.top()),
-                        vec2(70., area.height()),
-                    );
-                    if place(
-                        ui,
-                        bind,
-                        Button::new(if self.record.listen == Some(i) {
-                            "…"
-                        } else {
-                            t("Nastavit", "Bind")
-                        }),
-                    )
-                    .clicked()
-                    {
-                        listen = Some(i)
-                    }
-                    let del = Rect::from_min_size(
-                        pos2(right - 23., area.top()),
-                        vec2(23., area.height()),
-                    );
-                    let remove = ui
-                        .interact(del, ui.id().with(("clear-binding", i)), Sense::click())
-                        .on_hover_cursor(CursorIcon::PointingHand);
-                    let hover = controls::hover(ui.ctx(), remove.id.with("hover"), remove.hovered());
-                    ui.painter().rect_filled(
-                        Rect::from_center_size(del.center(), Vec2::splat(21.)),
-                        6,
-                        RED.gamma_multiply(hover * 0.12),
-                    );
-                    ui.painter().text(
-                        del.center(),
-                        Align2::CENTER_CENTER,
-                        "×",
-                        font(15., false),
-                        MUTED.lerp_to_gamma(RED, hover),
-                    );
-                    if remove.clicked() {
-                        c.keys[i].clear();
-                    }
+                ];
+                // The keys of a category stay readable while it is closed.
+                let groups: [(&str, &str, &[usize]); 4] = [
+                    ("keys-quant", t("QUANT a lišta", "QUANT and side bar"), &[3, 10]),
+                    ("keys-record", t("Nahrávání a klipy", "Recording and clips"), &[0, 1, 2]),
+                    ("keys-screen", t("Obrazovka a text", "Screen and text"), &[4, 5, 11, 12]),
+                    ("keys-watch", t("Stopky", "Stopwatch"), &[6, 7, 8, 9]),
+                ];
+                for (key, title, list) in groups {
+                    let used: Vec<_> = list.iter().map(|i| c.keys[*i].as_str()).filter(|k| !k.is_empty()).collect();
+                    let used = if used.is_empty() { t("Bez zkratky", "No shortcut").into() } else { used.join("  ·  ") };
+                    let waiting = self.record.listen.is_some_and(|i| list.contains(&i));
+                    section(ui, key, title, &used, waiting, |ui| {
+                        for &i in list {
+                            let label = labels[i];
+                            let w = if self.p.compact { 207. } else { 330. };
+                            let (_, area) = row(ui, label, "", w, false);
+                            let right = area.right();
+                            let input = Rect::from_min_max(area.min, pos2(right - 102., area.bottom()));
+                            place(
+                                ui,
+                                input,
+                                TextEdit::singleline(&mut c.keys[i])
+                                    .font(font(if self.p.compact { 12. } else { 13. }, false))
+                                    .vertical_align(Align::Center)
+                                    .desired_width(input.width() - 16.)
+                                    .margin(Margin::symmetric(8, 3)),
+                            );
+                            let bind = Rect::from_min_size(
+                                pos2(right - 97., area.top()),
+                                vec2(70., area.height()),
+                            );
+                            if place(
+                                ui,
+                                bind,
+                                Button::new(if self.record.listen == Some(i) {
+                                    "…"
+                                } else {
+                                    t("Nastavit", "Bind")
+                                }),
+                            )
+                            .clicked()
+                            {
+                                listen = Some(i)
+                            }
+                            let del = Rect::from_min_size(
+                                pos2(right - 23., area.top()),
+                                vec2(23., area.height()),
+                            );
+                            let remove = ui
+                                .interact(del, ui.id().with(("clear-binding", i)), Sense::click())
+                                .on_hover_cursor(CursorIcon::PointingHand);
+                            let hover = controls::hover(ui.ctx(), remove.id.with("hover"), remove.hovered());
+                            ui.painter().rect_filled(
+                                Rect::from_center_size(del.center(), Vec2::splat(21.)),
+                                6,
+                                RED.gamma_multiply(hover * 0.12),
+                            );
+                            ui.painter().text(
+                                del.center(),
+                                Align2::CENTER_CENTER,
+                                "×",
+                                font(15., false),
+                                MUTED.lerp_to_gamma(RED, hover),
+                            );
+                            if remove.clicked() {
+                                c.keys[i].clear();
+                            }
+                        }
+                    });
                 }
                 hint(
                     ui,
@@ -1649,174 +1662,184 @@ impl App {
         let en = self.p.en;
         let t = |a, b| tr(en, a, b);
         let small = self.p.compact;
-        if !self.p.free_size {
+        section(ui, "set-window", t("Okno a jazyk", "Window and language"), t("Velikost, jazyk, vždy navrchu", "Size, language, always on top"), false, |ui| {
             let (_, r) = row(
                 ui,
-                t("Velikost okna", "Window size"),
+                t("Jazyk", "Language"),
                 "",
-                if small { 116. } else { 166. },
+                if small { 110. } else { 120. },
                 true,
             );
-            for (i, s) in [t("Malé", "Small"), t("Velké", "Large")].iter().enumerate() {
-                let w = (r.width() - 6.) / 2.;
-                let rect =
-                    Rect::from_min_size(r.min + vec2(i as f32 * (w + 6.), 0.), vec2(w, r.height()));
-                let active = small == (i == 0);
-                if controls::choice(ui, rect, s, active).clicked() && !active {
-                    self.toggle()
+            let mut lang = if en { "en" } else { "cs" }.to_owned();
+            controls::combo(
+                ui,
+                r,
+                "language",
+                t("Jazyk", "Language"),
+                &mut lang,
+                &[
+                    ("cs".into(), "Čeština".into()),
+                    ("en".into(), "English".into()),
+                ],
+            );
+            if (lang == "en") != en {
+                self.p.en = !en;
+                self.items = catalog(!en);
+            }
+            if !self.p.free_size {
+                let (_, r) = row(
+                    ui,
+                    t("Velikost okna", "Window size"),
+                    "",
+                    if small { 116. } else { 166. },
+                    true,
+                );
+                for (i, s) in [t("Malé", "Small"), t("Velké", "Large")].iter().enumerate() {
+                    let w = (r.width() - 6.) / 2.;
+                    let rect =
+                        Rect::from_min_size(r.min + vec2(i as f32 * (w + 6.), 0.), vec2(w, r.height()));
+                    let active = small == (i == 0);
+                    if controls::choice(ui, rect, s, active).clicked() && !active {
+                        self.toggle()
+                    }
                 }
             }
-        }
-        let (_, r) = row(
-            ui,
-            t("Jazyk", "Language"),
-            "",
-            if small { 110. } else { 120. },
-            true,
-        );
-        let mut lang = if en { "en" } else { "cs" }.to_owned();
-        controls::combo(
-            ui,
-            r,
-            "language",
-            t("Jazyk", "Language"),
-            &mut lang,
-            &[
-                ("cs".into(), "Čeština".into()),
-                ("en".into(), "English".into()),
-            ],
-        );
-        if (lang == "en") != en {
-            self.p.en = !en;
-            self.items = catalog(!en);
-        }
-        self.destination(ui, true);
-        self.startup_option(ui);
-        setting(
-            ui,
-            &mut self.p.resume[1],
-            t("Klipy po spuštění", "Auto-start clips"),
-            t(
-                "Po spuštění stačí stisknout zkratku pro uložení.",
-                "Start buffering clips when QUANT opens.",
-            ),
-            true,
-        );
-        setting(
-            ui,
-            &mut self.p.resume[0],
-            t("Obnovit nahrávání", "Resume recording"),
-            t(
-                "Pokud běželo, začne nový soubor se stejným zvukem.",
-                "Start a new file with the same audio settings.",
-            ),
-            true,
-        );
-        setting(
-            ui,
-            &mut self.p.reveal_result,
-            t("Po dokončení ukázat soubor", "Show file when finished"),
-            t(
-                "Otevře složku s výsledkem.",
-                "Open the output folder with the file selected.",
-            ),
-            true,
-        );
-        setting(
-            ui,
-            &mut self.p.free_size,
-            t("Velikost tažením", "Resize by dragging"),
-            t(
-                "Táhni za roh. Vypni pro tlačítko Malé menu.",
-                "Drag a corner. Off brings back Compact.",
-            ),
-            true,
-        );
-        if setting(
-            ui,
-            &mut self.p.pinned,
-            t("Vždy navrchu", "Always on top"),
-            "",
-            true,
-        ) {
-            ui.ctx()
-                .send_viewport_cmd(ViewportCommand::WindowLevel(if self.p.pinned {
-                    WindowLevel::AlwaysOnTop
-                } else {
-                    WindowLevel::Normal
-                }))
-        }
-        setting(
-            ui,
-            &mut self.p.greeting,
-            t("Pozdrav při přihlášení", "Welcome at sign-in"),
-            t(
-                "Po startu Windows otevře okno s pozdravem. Zavřeš ho křížkem nebo Pokračovat.",
-                "Opens a welcome window when Windows starts. Close it or press Continue.",
-            ),
-            true,
-        );
-        setting(
-            ui,
-            &mut self.p.check_updates,
-            t("Kontrolovat aktualizace", "Check for updates"),
-            t(
-                "Při otevření a poté jednou denně.",
-                "On open and once a day.",
-            ),
-            true,
-        );
-        setting(
-            ui,
-            &mut self.p.quit_on_close,
-            t("Ukončit při zavření", "Quit on close"),
-            t(
-                "Křížek i Alt+F4 ukončí QUANT včetně nahrávání a klipů.",
-                "Closing the window or pressing Alt+F4 quits QUANT and stops recording and clips.",
-            ),
-            true,
-        );
-        let (_, r) = row(
-            ui,
-            concat!("QUANT ", env!("CARGO_PKG_VERSION")),
-            "",
-            144.,
-            true,
-        );
-        if controls::choice(ui, r, self.updates.status(en), false).clicked() {
-            self.updates.check(ui.ctx().clone(), true);
-        }
-        ui.add_space(8.);
-        let r = ui.allocate_space(vec2(ui.available_width(), 34.)).1;
-        if controls::choice(ui, r, t("Spustit průvodce", "Replay welcome tour"), false).clicked() {
-            self.guide.start();
-        }
-        ui.add_space(10.);
-        ui.label(RichText::new(t("Zásluhy", "Credits")).size(12.).strong());
-        ui.label(
-            RichText::new(t(
-                "Lidé, kteří tvoří QUANT. Klikni na jméno a otevře se jeho GitHub.",
-                "People who build QUANT. Click a name to open their GitHub.",
-            ))
-            .size(11.)
-            .color(MUTED),
-        );
-        ui.horizontal_wrapped(|ui| {
-            for name in CREDITS {
-                if ui.link(RichText::new(name).size(12.)).clicked() {
-                    ui.ctx()
-                        .open_url(OpenUrl::new_tab(format!("https://github.com/{name}")));
-                }
+            setting(
+                ui,
+                &mut self.p.free_size,
+                t("Velikost tažením", "Resize by dragging"),
+                t(
+                    "Táhni za roh. Vypni pro tlačítko Malé menu.",
+                    "Drag a corner. Off brings back Compact.",
+                ),
+                true,
+            );
+            if setting(
+                ui,
+                &mut self.p.pinned,
+                t("Vždy navrchu", "Always on top"),
+                "",
+                true,
+            ) {
+                ui.ctx()
+                    .send_viewport_cmd(ViewportCommand::WindowLevel(if self.p.pinned {
+                        WindowLevel::AlwaysOnTop
+                    } else {
+                        WindowLevel::Normal
+                    }))
             }
         });
-        ui.add_space(6.);
-        let r = ui.allocate_space(vec2(ui.available_width(), 34.)).1;
-        if controls::choice(ui, r, t("Projekt QUANT na GitHubu", "QUANT on GitHub"), false)
-            .on_hover_text(PROJECT)
-            .clicked()
-        {
-            ui.ctx().open_url(OpenUrl::new_tab(PROJECT));
-        }
+        section(ui, "set-start", t("Spuštění a zavření", "Start and close"), t("Start s Windows, pozdrav, křížek", "Start with Windows, welcome, close button"), false, |ui| {
+            self.startup_option(ui);
+            setting(
+                ui,
+                &mut self.p.greeting,
+                t("Pozdrav při přihlášení", "Welcome at sign-in"),
+                t(
+                    "Po startu Windows otevře okno s pozdravem. Zavřeš ho křížkem nebo Pokračovat.",
+                    "Opens a welcome window when Windows starts. Close it or press Continue.",
+                ),
+                true,
+            );
+            setting(
+                ui,
+                &mut self.p.quit_on_close,
+                t("Ukončit při zavření", "Quit on close"),
+                t(
+                    "Křížek i Alt+F4 ukončí QUANT včetně nahrávání a klipů.",
+                    "Closing the window or pressing Alt+F4 quits QUANT and stops recording and clips.",
+                ),
+                true,
+            );
+        });
+        section(ui, "set-record", t("Nahrávání a klipy", "Recording and clips"), t("Co se zapne po spuštění", "What turns on when QUANT opens"), false, |ui| {
+            setting(
+                ui,
+                &mut self.p.resume[1],
+                t("Klipy po spuštění", "Auto-start clips"),
+                t(
+                    "Po spuštění stačí stisknout zkratku pro uložení.",
+                    "Start buffering clips when QUANT opens.",
+                ),
+                true,
+            );
+            setting(
+                ui,
+                &mut self.p.resume[0],
+                t("Obnovit nahrávání", "Resume recording"),
+                t(
+                    "Pokud běželo, začne nový soubor se stejným zvukem.",
+                    "Start a new file with the same audio settings.",
+                ),
+                true,
+            );
+        });
+        section(ui, "set-files", t("Výsledky", "Results"), t("Složka a ukázání souboru", "Output folder and showing the file"), false, |ui| {
+            self.destination(ui, true);
+            setting(
+                ui,
+                &mut self.p.reveal_result,
+                t("Po dokončení ukázat soubor", "Show file when finished"),
+                t(
+                    "Otevře složku s výsledkem.",
+                    "Open the output folder with the file selected.",
+                ),
+                true,
+            );
+        });
+        section(ui, "set-about", t("Aktualizace a o aplikaci", "Updates and about"), t("Verze, průvodce, zásluhy, GitHub", "Version, welcome tour, credits, GitHub"), false, |ui| {
+            setting(
+                ui,
+                &mut self.p.check_updates,
+                t("Kontrolovat aktualizace", "Check for updates"),
+                t(
+                    "Při otevření a poté jednou denně.",
+                    "On open and once a day.",
+                ),
+                true,
+            );
+            let (_, r) = row(
+                ui,
+                concat!("QUANT ", env!("CARGO_PKG_VERSION")),
+                "",
+                144.,
+                true,
+            );
+            if controls::choice(ui, r, self.updates.status(en), false).clicked() {
+                self.updates.check(ui.ctx().clone(), true);
+            }
+            ui.add_space(8.);
+            let r = ui.allocate_space(vec2(ui.available_width(), 34.)).1;
+            if controls::choice(ui, r, t("Spustit průvodce", "Replay welcome tour"), false).clicked() {
+                self.guide.start();
+            }
+            ui.add_space(10.);
+            ui.label(RichText::new(t("Zásluhy", "Credits")).size(12.).strong());
+            ui.label(
+                RichText::new(t(
+                    "Lidé, kteří tvoří QUANT. Klikni na jméno a otevře se jeho GitHub.",
+                    "People who build QUANT. Click a name to open their GitHub.",
+                ))
+                .size(11.)
+                .color(MUTED),
+            );
+            ui.horizontal_wrapped(|ui| {
+                for name in CREDITS {
+                    if ui.link(RichText::new(name).size(12.)).clicked() {
+                        ui.ctx()
+                            .open_url(OpenUrl::new_tab(format!("https://github.com/{name}")));
+                    }
+                }
+            });
+            ui.add_space(6.);
+            let r = ui.allocate_space(vec2(ui.available_width(), 34.)).1;
+            if controls::choice(ui, r, t("Projekt QUANT na GitHubu", "QUANT on GitHub"), false)
+                .on_hover_text(PROJECT)
+                .clicked()
+            {
+                ui.ctx().open_url(OpenUrl::new_tab(PROJECT));
+            }
+        });
         ui.add_space(10.);
         ui.horizontal(|ui| {
             ui.label(
