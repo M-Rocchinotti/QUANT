@@ -1120,6 +1120,10 @@ fn gif_limits_the_input_before_building_the_palette() {
 }
 
 /// Errors start in Czech. The rest of the line, a file or a reason, stays.
+/// Shown instead of the technical text about input which can't be decoded.
+pub(crate) const UNREADABLE: &str = "Soubor nejde přečíst. Může být prázdný, poškozený nebo mít špatnou příponu.";
+/// A folder which is gone, read only or full, without the system's own text.
+const NO_OUTPUT: &str = "Do výstupní složky nejde uložit. Zkontroluj ji nebo vyber jinou.";
 const ENGLISH: &[(&str, &str)] = &[
     ("Vyber existující místní soubor.", "Choose a file that exists on this PC."),
     ("Zadej odkaz nebo text.", "Enter a link or text."),
@@ -1136,6 +1140,10 @@ const ENGLISH: &[(&str, &str)] = &[
     ("Zrušeno", "Cancelled"),
     ("Nelze spustit", "Can't start"),
     ("Převod se nepovedl.", "The conversion failed."),
+    (UNREADABLE, "The file can't be read. It may be empty, damaged or have the wrong extension."),
+    ("Na disku není místo.", "There isn't enough space on the disk."),
+    ("Windows tenhle soubor nepřehraje. Může být poškozený, nebo k němu chybí kodek.", "Windows can't play this file. It may be damaged, or a codec is missing."),
+    (NO_OUTPUT, "Can't save to the output folder. Check it or choose another one."),
     ("Video není dostupné. Zkus jiné veřejné video.", "This video is unavailable. Try another public video."),
     ("Služba teď ověřuje, že nejsi robot. Zkus to později nebo z jiné sítě.", "The service is checking that you're not a robot. Try later or from another network."),
     ("Firefox na tomto PC nemá žádné přihlášení. Otevři v něm YouTube a přihlas se.", "Firefox has no sign-in on this PC. Open YouTube in it and sign in."),
@@ -1224,6 +1232,9 @@ pub(crate) fn run(cmd: Command, dir: &Path, cancel: &AtomicBool) -> Result<()> {
     let report = Path::new(cmd.get_program())
         .file_name()
         .is_some_and(|s| s == tool_file_name("yt-dlp.exe").as_str());
+    let ffmpeg = Path::new(cmd.get_program())
+        .file_name()
+        .is_some_and(|s| s == tool_file_name("ffmpeg.exe").as_str());
     let mut cmd = hidden(cmd);
     // Keep subprocesses such as the FFmpeg instance started by yt-dlp
     // in the same private group so cancellation reaches the entire job.
@@ -1283,6 +1294,18 @@ pub(crate) fn run(cmd: Command, dir: &Path, cancel: &AtomicBool) -> Result<()> {
             }
             if details.contains("Output file is empty") || details.contains("Empty output") {
                 return Err("Výsledek je prázdný.".into());
+            }
+            // FFmpeg's own text is for developers, not for the window.
+            if ffmpeg {
+                let unreadable = ["Invalid data found", "moov atom not found", "Error opening input"];
+                return Err(if details.contains("No space left on device") {
+                    "Na disku není místo."
+                } else if unreadable.iter().any(|text| details.contains(text)) {
+                    UNREADABLE
+                } else {
+                    "Převod se nepovedl."
+                }
+                .into());
             }
             let line = details
                 .lines()
@@ -1468,8 +1491,9 @@ pub fn process(job: Job, output: &Path, cancel: &AtomicBool) -> Result<PathBuf> 
 /// Like `process`, for tools which can make more files from one.
 pub fn process_many(job: Job, output: &Path, cancel: &AtomicBool) -> Result<Vec<PathBuf>> {
     check(cancel)?;
-    fs::create_dir_all(output).map_err(err)?;
-    let tmp = workdir_in(output)?;
+    let unusable = |_| NO_OUTPUT.to_owned();
+    fs::create_dir_all(output).map_err(err).map_err(unusable)?;
+    let tmp = workdir_in(output).map_err(unusable)?;
     let dir = tmp.path();
     let src = Path::new(&job.source);
     let opt = job.option.as_str();
@@ -1608,8 +1632,8 @@ pub fn process_many(job: Job, output: &Path, cancel: &AtomicBool) -> Result<Vec<
             continue;
         }
         let output = output.join(subfolder(&file.file_name().unwrap().to_string_lossy()));
-        prepare_category(&output)?;
-        done.push(publish(&file, &output)?);
+        prepare_category(&output).map_err(unusable)?;
+        done.push(publish(&file, &output).map_err(unusable)?);
     }
     if done.is_empty() {
         return Err("Výsledek je prázdný.".into());
@@ -1879,7 +1903,12 @@ pub fn thumbnail(file: &Path, cache: &Path) -> Result<PathBuf> {
                 "-frames:v",
                 "1",
                 "-vf",
-                "scale=480:270:force_original_aspect_ratio=decrease",
+                // Square pixels and HDR tones first, then the colours a JPEG
+                // viewer expects, which are not the ones of HD video.
+                &format!(
+                    "{}scale=480:270:force_original_aspect_ratio=decrease:out_color_matrix=bt601:out_range=pc",
+                    crate::mega::still_filters(file)
+                ),
                 "-q:v",
                 "4",
                 "-update",
@@ -1899,7 +1928,8 @@ pub fn thumbnail(file: &Path, cache: &Path) -> Result<PathBuf> {
 
 /// Opens a picture for the preview. FFmpeg reads the formats this app does not.
 pub fn open_picture(file: &Path) -> Result<image::DynamicImage> {
-    image::open(file).or_else(|_| {
+    // Upright, as the camera meant it. A plain open ignores the EXIF rotation.
+    pictures::read(file, |size, _, _| 3. * size).or_else(|_| {
         let out = hidden(Command::new(tool("ffmpeg.exe")))
             .args(["-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe"])
             .args(media_input_options(file))
@@ -1918,7 +1948,7 @@ pub fn open_picture(file: &Path) -> Result<image::DynamicImage> {
             ])
             .output()
             .map_err(err)?;
-        image::load_from_memory(&out.stdout).map_err(err)
+        image::load_from_memory(&out.stdout).map_err(|_| "Tento formát obrázku nelze otevřít.".into())
     })
 }
 
@@ -1929,11 +1959,14 @@ pub fn trim(file: &Path, start: f64, end: f64) -> Result<PathBuf> {
     }
     let folder = file.parent().ok_or("Soubor není dostupný.")?;
     let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("mp4");
-    let stem = file.file_stem().unwrap_or_default().to_string_lossy();
+    // Shortened as in the other tools, or a very long name gets too long to save.
+    let stem: String = file.file_stem().unwrap_or_default().to_string_lossy().chars().take(80).collect();
     let tmp = workdir_in(folder)?;
     let out = tmp.path().join(format!("{stem} (výřez).{ext}"));
     let mut cmd = copy_interval(file, start, end);
-    cmd.arg(&out);
+    // Camera and phone videos have data tracks (timecode, GPS) which an MP4
+    // refuses to copy.
+    cmd.args(["-map", "-0:d?"]).arg(&out);
     run(cmd, tmp.path(), &AtomicBool::new(false))?;
     publish(&out, folder)
 }
@@ -2109,4 +2142,126 @@ fn rename_preserves_files() {
     assert_eq!(new, folder.join("Nový klip.mp4"));
     assert_eq!(fs::read(new).unwrap(), b"a");
     assert!(!old.exists());
+}
+
+#[test]
+fn a_turned_photo_is_previewed_upright() {
+    let dir = tempfile::tempdir().unwrap();
+    let photo = dir.path().join("photo.jpg");
+    let mut data = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut data)
+        .encode_image(&image::RgbImage::new(64, 32))
+        .unwrap();
+    // An EXIF block after the start marker: turn a quarter to the right.
+    let exif = b"\xFF\xE1\x00\x22Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+    data.splice(2..2, exif.iter().copied());
+    fs::write(&photo, data).unwrap();
+    let shown = open_picture(&photo).unwrap();
+    assert_eq!((shown.width(), shown.height()), (32, 64));
+}
+
+#[test]
+fn a_video_with_a_timecode_track_can_be_trimmed() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("camera.mp4");
+    let made = hidden(Command::new(tool("ffmpeg.exe")))
+        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=64x64:r=10:d=3", "-c:v", "libx264", "-g", "10"])
+        .args(["-timecode", "00:00:00:00"])
+        .arg(&src)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let out = trim(&src, 1., 2.).unwrap();
+    assert!(fs::metadata(out).unwrap().len() > 0);
+}
+
+#[test]
+fn a_video_with_a_very_long_name_can_be_trimmed() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("long.mp4");
+    let made = hidden(Command::new(tool("ffmpeg.exe")))
+        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=64x64:r=10:d=3", "-c:v", "libx264", "-g", "10"])
+        .arg(&src)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let long = src.with_file_name(format!("{}.mp4", "a".repeat(246)));
+    fs::rename(&src, &long).unwrap();
+    assert!(trim(&long, 1., 2.).unwrap().is_file());
+}
+
+#[test]
+fn a_thumbnail_of_wide_pixels_is_not_squeezed() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("camcorder.mp4");
+    let made = hidden(Command::new(tool("ffmpeg.exe")))
+        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=1440x1080:r=10:d=2", "-vf", "setsar=4/3", "-c:v", "libx264"])
+        .arg(&src)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let thumb = thumbnail(&src, &dir.path().join("cache")).unwrap();
+    assert_eq!(image::image_dimensions(thumb).unwrap(), (480, 270));
+}
+
+#[test]
+fn unreadable_files_get_a_plain_message() {
+    let tmp = tempfile::tempdir().unwrap();
+    // The second half is missing, as after a broken download.
+    let cut = b"\0\0\0\x18ftypisom\0\0\x02\0isomiso2\0\0\x10\0mdat\x01\x02";
+    let files: [(&str, &[u8]); 7] = [("empty.mp4", b""), ("text.mp4", b"hello"), ("cut.mp4", cut), ("empty.mp3", b""),
+        ("text.srt", b"hello"), ("text.png", b"hello"), ("text.jpg", b"hello")];
+    let plain = |e: &str| assert!(english(e) != e && !e.contains('@'), "{e}");
+    for (name, data) in files {
+        let src = tmp.path().join(name);
+        fs::write(&src, data).unwrap();
+        let tools: &[(&str, &str)] = match name.rsplit('.').next().unwrap() {
+            "png" | "jpg" => &[("convert", "png"), ("mega", "jpg:normal"), ("mega", "ico:high")],
+            "srt" => &[("mega", "vtt:normal")],
+            _ => &[("compress", "23"), ("mute", ""), ("mega", "mp4:normal"), ("cut", "mp4:normal:0-1:0"), ("fit", "1")],
+        };
+        for (kind, option) in tools {
+            let job = Job { kind: (*kind).into(), option: (*option).into(), source: src.to_string_lossy().into() };
+            plain(&process(job, &tmp.path().join("out"), &AtomicBool::new(false)).unwrap_err());
+        }
+        if !name.ends_with("srt") {
+            plain(&open_picture(&src).unwrap_err());
+        }
+    }
+}
+
+#[test]
+fn a_thumbnail_keeps_the_colours_of_hd_and_hdr_video() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pq = "zscale=tin=iec61966-2-1:min=gbr:pin=bt709:rin=full:t=linear:p=bt709:m=gbr:npl=203,format=gbrpf32le,zscale=tin=linear:pin=bt709:t=smpte2084:p=bt2020:m=bt2020nc:r=tv:npl=203,format=yuv420p10le";
+    for (name, filter, trc, primaries, matrix) in [
+        ("hd", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "bt709", "bt709", "bt709"),
+        ("hdr", pq, "smpte2084", "bt2020", "bt2020nc"),
+    ] {
+        let file = tmp.path().join(format!("{name}.mp4"));
+        let made = hidden(Command::new(tool("ffmpeg.exe")))
+            .args(["-v", "error", "-f", "lavfi", "-i", "color=c=0xC02020:s=320x180:d=2:r=10,format=gbrp", "-vf", filter])
+            .args(["-c:v", "libx264", "-color_trc", trc, "-color_primaries", primaries, "-colorspace", matrix, "-color_range", "tv"])
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        let shown = image::open(thumbnail(&file, &tmp.path().join("cache")).unwrap()).unwrap().to_rgb8();
+        let pixel = shown.get_pixel(shown.width() / 2, shown.height() / 2).0;
+        assert!(pixel.iter().zip([0xC0u8, 0x20, 0x20]).all(|(a, b)| a.abs_diff(b) < 16), "{name} {pixel:?}");
+    }
+}
+
+#[test]
+fn an_unusable_output_folder_gets_a_plain_message() {
+    let tmp = tempfile::tempdir().unwrap();
+    // A file stands where the folder, or its Documents folder, should be.
+    fs::write(tmp.path().join("file"), b"x").unwrap();
+    fs::create_dir(tmp.path().join("out")).unwrap();
+    fs::write(tmp.path().join("out").join("Images"), b"x").unwrap();
+    for output in ["file", "out"] {
+        let job = Job { kind: "qr".into(), source: "text".into(), option: String::new() };
+        let error = process(job, &tmp.path().join(output), &AtomicBool::new(false)).unwrap_err();
+        assert_eq!(english(&error), "Can't save to the output folder. Check it or choose another one.", "{output}");
+    }
 }
