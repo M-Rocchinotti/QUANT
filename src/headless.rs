@@ -622,6 +622,22 @@ fn preview() {
     }
 }
 #[test]
+fn a_held_slider_is_saved_after_the_release() {
+    let mut a = mock();
+    let ctx = a.a.ctx.clone();
+    let press = eframe::egui::Event::PointerButton {
+        pos: pos2(1., 1.),
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Default::default(),
+    };
+    let input = RawInput { events: vec![press], ..Default::default() };
+    let _ = ctx.run(input, |_| {});
+    a.p.look.corner = 3;
+    a.persist();
+    assert!(a.p != a.last, "written while the button is still down");
+}
+#[test]
 fn navigation_without_window() {
     let mut a = mock();
     a.p.free_size = false;

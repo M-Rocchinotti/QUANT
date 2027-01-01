@@ -864,6 +864,10 @@ impl App {
             {
                 tray.set_menu(Some(Box::new(menu)));
             }
+            // A dragged slider changes the value in every frame. Save it once, at the end.
+            if self.a.ctx.input(|i| i.pointer.any_down()) && !self.a.quit.load(SeqCst) {
+                return;
+            }
             match write("preferences", &self.p) {
                 Ok(_) => self.last = self.p.clone(),
                 Err(e) => self.notice = e,
