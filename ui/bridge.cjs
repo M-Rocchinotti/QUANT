@@ -3,7 +3,7 @@
 const crypto = require('node:crypto'), https = require('node:https'), http = require('node:http');
 const lines = require('node:readline').createInterface({ input: process.stdin });
 const send = data => process.stdout.write(JSON.stringify(data) + '\n');
-let config, client, code, approved=false, last=Date.now(), frame, text='', obs='', origin='';
+let config, client, code, approved=false, last=Date.now(), frame, text='', long=false, obs='', origin='';
 const route = '/' + crypto.randomBytes(20).toString('base64url') + '/';
 const audio=[];
 const speakerStates=new Set(['starting','waiting','silent','playing','interrupted','failed','stopped']);
@@ -360,6 +360,7 @@ function receive(req,res){
   if(action==='get'&&mode==='clipboard'){
     if(req.headers['x-revision']===String(revision))return done(204);
     res.setHeader('X-Revision',String(revision));
+    if(long)res.setHeader('X-Too-Long','1');
     return done(200,text)
   }
   if(action==='ping')return done(200);
@@ -509,7 +510,7 @@ lines.on('line',line=>{
   if(approved&&config.mode==='second'&&!mirrorPaused&&!mirrorGeneration&&msg.frame){
     frame=Buffer.from(msg.frame,'base64');revision++;waiting?.(true)
   }
-  if(approved&&typeof msg.text==='string'){text=msg.text;revision++}
+  if(approved&&typeof msg.text==='string'){text=msg.text;long=msg.long===true;revision++}
 });
 lines.on('close',()=>process.exit());
 setInterval(()=>{
