@@ -453,7 +453,10 @@ struct Folder {
 impl Folder {
     /// None when Windows does not let us list the folder.
     fn read(path: &Path, on_disk: bool, stop: &AtomicBool, buffer: &mut [u64]) -> Option<Self> {
-        let (rows, denied) = list_with_ids(path, buffer, stop).or_else(|| list_by_name(path))?;
+        // From workshop.rs: without it "data." would list the folder "data".
+        use quant::workshop::exact;
+        let real = exact(path.to_owned());
+        let (rows, denied) = list_with_ids(&real, buffer, stop).or_else(|| list_by_name(&real))?;
         let mut folder = Self { denied, ..Default::default() };
         for row in rows {
             if stop.load(SeqCst) {
@@ -475,7 +478,7 @@ impl Folder {
             let size = if dir {
                 0
             } else if on_disk {
-                allocated(&path.join(&name), row.attributes).unwrap_or(row.size)
+                allocated(&exact(real.join(&name)), row.attributes).unwrap_or(row.size)
             } else {
                 row.size
             };
@@ -2450,4 +2453,22 @@ fn recycle_updates_map_without_touching_disk() {
     assert_eq!(t.children(0).len(), 1);
     assert_eq!(t.removed, 2);
     assert!(recycle_stamp(Path::new(&std::env::var_os("SystemRoot").unwrap())).is_none());
+}
+
+#[test]
+fn a_folder_ending_with_a_dot_shows_its_own_content() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("data")).unwrap();
+    fs::write(root.join("data/small"), [0; 10]).unwrap();
+    let dotted = format!(r"\\?\{}\data.", root.display());
+    fs::create_dir(&dotted).unwrap();
+    fs::write(format!(r"{dotted}\big."), [0; 5000]).unwrap();
+    for on_disk in [false, true] {
+        let tree = Tree::scan_with_status(root.into(), &AtomicBool::new(false),
+            &AtomicUsize::new(0), &Mutex::default(), on_disk).unwrap();
+        assert!(tree.nodes[0].size >= 5010, "{}", tree.nodes[0].size);
+        assert!(tree.nodes.iter().enumerate().any(|(i, _)| i != 0 && tree.name(i) == "big."));
+    }
+    fs::remove_dir_all(dotted).unwrap();
 }
