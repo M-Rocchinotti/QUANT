@@ -1898,8 +1898,12 @@ pub fn thumbnail(file: &Path, cache: &Path) -> Result<PathBuf> {
                 "-frames:v",
                 "1",
                 "-vf",
-                // Square pixels first: a JPEG viewer does not stretch wide ones.
-                "scale='if(gt(sar,0),iw*sar,iw)':ih,setsar=1,scale=480:270:force_original_aspect_ratio=decrease",
+                // Square pixels and HDR tones first, then the colours a JPEG
+                // viewer expects, which are not the ones of HD video.
+                &format!(
+                    "{}scale=480:270:force_original_aspect_ratio=decrease:out_color_matrix=bt601:out_range=pc",
+                    crate::mega::still_filters(file)
+                ),
                 "-q:v",
                 "4",
                 "-update",
@@ -2218,5 +2222,27 @@ fn unreadable_files_get_a_plain_message() {
         if !name.ends_with("srt") {
             plain(&open_picture(&src).unwrap_err());
         }
+    }
+}
+
+#[test]
+fn a_thumbnail_keeps_the_colours_of_hd_and_hdr_video() {
+    let tmp = tempfile::tempdir().unwrap();
+    let pq = "zscale=tin=iec61966-2-1:min=gbr:pin=bt709:rin=full:t=linear:p=bt709:m=gbr:npl=203,format=gbrpf32le,zscale=tin=linear:pin=bt709:t=smpte2084:p=bt2020:m=bt2020nc:r=tv:npl=203,format=yuv420p10le";
+    for (name, filter, trc, primaries, matrix) in [
+        ("hd", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p", "bt709", "bt709", "bt709"),
+        ("hdr", pq, "smpte2084", "bt2020", "bt2020nc"),
+    ] {
+        let file = tmp.path().join(format!("{name}.mp4"));
+        let made = hidden(Command::new(tool("ffmpeg.exe")))
+            .args(["-v", "error", "-f", "lavfi", "-i", "color=c=0xC02020:s=320x180:d=2:r=10,format=gbrp", "-vf", filter])
+            .args(["-c:v", "libx264", "-color_trc", trc, "-color_primaries", primaries, "-colorspace", matrix, "-color_range", "tv"])
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        let shown = image::open(thumbnail(&file, &tmp.path().join("cache")).unwrap()).unwrap().to_rgb8();
+        let pixel = shown.get_pixel(shown.width() / 2, shown.height() / 2).0;
+        assert!(pixel.iter().zip([0xC0u8, 0x20, 0x20]).all(|(a, b)| a.abs_diff(b) < 16), "{name} {pixel:?}");
     }
 }
