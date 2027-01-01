@@ -1,6 +1,10 @@
 use super::*;
 use layout::{FIELD, green, MUTED, TEXT, tr};
-use std::{collections::VecDeque, ffi::c_void, thread};
+use std::{collections::VecDeque, thread};
+mod pulse;
+mod surface;
+use pulse::{Meter, Sample};
+use surface::Surface;
 #[derive(Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -15,42 +19,6 @@ pub struct Settings {
     pub deck: deck::Config,
 }
 
-#[derive(Clone)]
-#[repr(C)]
-struct Sample {
-    cpu: f64,
-    ram: f64,
-    disk: f64,
-    gpu: f64,
-    vram: f64,
-    capacity: f64,
-    temp: f64,
-    proc_cpu: f64,
-    io: f64,
-    proc_gpu: f64,
-    cpu_name: [u16; 80],
-    io_name: [u16; 80],
-    gpu_name: [u16; 80],
-}
-unsafe extern "C" {
-    fn q_meter() -> *mut c_void;
-    fn q_sample(m: *mut c_void, s: *mut Sample);
-    fn q_free_meter(m: *mut c_void);
-    fn q_surface() -> *mut c_void;
-    fn q_close(s: *mut c_void);
-    fn q_event(s: *mut c_void) -> *const u16;
-    fn q_tick(
-        s: *mut c_void,
-        flags: i32,
-        status: *const u16,
-        stats: *const u16,
-        track: *const u16,
-        paths: *const u16,
-        n: i32,
-    ) -> i32;
-    fn q_drag(paths: *const u16) -> i32;
-    fn q_track(out: *mut u16, size: i32);
-}
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
@@ -72,11 +40,6 @@ fn pct(n: f64) -> String {
     }
 }
 impl Sample {
-    fn take(m: *mut c_void) -> Self {
-        let mut sample: Self = unsafe { std::mem::zeroed() };
-        unsafe { q_sample(m, &mut sample) };
-        sample
-    }
     fn summary(&self) -> String {
         let mut label = format!(
             "CPU {}     GPU {}     RAM {}",
@@ -217,7 +180,7 @@ impl Panel {
             let mut l = self.live.lock().unwrap();
             l.history.clear();
             for i in 0..30 {
-                let mut sample: Sample = unsafe { std::mem::zeroed() };
+                let mut sample = Sample::default();
                 sample.cpu = 26. + (i * 7 % 11) as f64;
                 sample.gpu = if (16..=20).contains(&i) {
                     96.
@@ -249,14 +212,13 @@ fn run(live: Arc<Mutex<Live>>, app: AppHandle) {
     let state = live.clone();
     let quit = app.quit.clone();
     thread::spawn(move || {
-        let mut meter: *mut c_void = std::ptr::null_mut();
+        // Dropped, with its counters, whenever nothing needs samples.
+        let mut meter: Option<Meter> = None;
         while !quit.load(SeqCst) {
             let flags = state.lock().unwrap().flags;
             if flags & 9 != 0 {
-                if meter.is_null() {
-                    meter = unsafe { q_meter() };
-                } else {
-                    let sample = Sample::take(meter);
+                if let Some(meter) = &mut meter {
+                    let sample = meter.read();
                     let mut l = state.lock().unwrap();
                     let now = Instant::now();
                     l.trim(now);
@@ -264,49 +226,46 @@ fn run(live: Arc<Mutex<Live>>, app: AppHandle) {
                         l.history.clear()
                     }
                     l.history.push_back((now, sample));
+                } else {
+                    meter = Some(Meter::new());
                 }
-            } else if !meter.is_null() {
-                unsafe { q_free_meter(meter) };
-                meter = std::ptr::null_mut();
+            } else if meter.take().is_some() {
                 state.lock().unwrap().history.clear();
             }
             thread::sleep(Duration::from_secs(1));
         }
-        unsafe { q_free_meter(meter) };
     });
     let state = live.clone();
     let quit = app.quit.clone();
     thread::spawn(move || {
         while !quit.load(SeqCst) {
             if state.lock().unwrap().flags & 1 != 0 {
-                let mut song = [0; 512];
-                unsafe { q_track(song.as_mut_ptr(), 512) }
-                state.lock().unwrap().track = string(&song);
+                // From suite/surface/media.rs: asks Windows for the media title.
+                let song = surface::title();
+                state.lock().unwrap().track = song;
             }
             thread::sleep(Duration::from_secs(3));
         }
     });
     thread::spawn(move || {
-        let mut s: *mut c_void = std::ptr::null_mut();
+        // The windows and everything drawn in them belong to this thread.
+        let mut s: Option<Surface> = None;
         let mut sent: Option<Arc<Vec<u16>>> = None;
         while !app.quit.load(SeqCst) {
             let flags = live.lock().unwrap().flags;
             if flags & 79 == 0 {
-                if !s.is_null() {
-                    unsafe { q_close(s) };
-                    s = std::ptr::null_mut();
-                }
+                s = None;
                 thread::sleep(Duration::from_millis(450));
                 continue;
             }
-            if s.is_null() {
+            if s.is_none() {
                 sent = None;
-                s = unsafe { q_surface() };
-                if s.is_null() {
-                    live.lock().unwrap().problem = true;
-                    break;
-                }
+                s = Surface::new();
             }
+            let Some(s) = &mut s else {
+                live.lock().unwrap().problem = true;
+                break;
+            };
             let v = app.hub.view();
             let l = live.lock().unwrap();
             let en = flags & 16 != 0;
@@ -341,28 +300,16 @@ fn run(live: Arc<Mutex<Live>>, app: AppHandle) {
             let files = l.files.clone();
             let count = l.count;
             drop(l);
-            let delay = unsafe {
-                q_tick(
-                    s,
-                    flags,
-                    wide(&status).as_ptr(),
-                    wide(&stats).as_ptr(),
-                    wide(&track).as_ptr(),
-                    if sent.as_ref().is_some_and(|f| Arc::ptr_eq(f, &files)) {
-                        std::ptr::null()
-                    } else {
-                        files.as_ptr()
-                    },
-                    count as i32,
-                )
-            };
+            let delay = s.tick(
+                flags,
+                &status,
+                &stats,
+                &track,
+                (!sent.as_ref().is_some_and(|f| Arc::ptr_eq(f, &files))).then(|| &files[..]),
+                count as i32,
+            );
             sent = Some(files);
-            loop {
-                let ptr = unsafe { q_event(s) };
-                if ptr.is_null() {
-                    break;
-                }
-                let msg = unsafe { windows::core::PCWSTR(ptr).to_string() }.unwrap_or_default();
+            while let Some(msg) = s.next_event() {
                 match msg.as_str() {
                     "keyError" => live.lock().unwrap().key_error = true,
                     "dropError" => live.lock().unwrap().problem = true,
@@ -375,25 +322,9 @@ fn run(live: Arc<Mutex<Live>>, app: AppHandle) {
                     }
                 }
             }
-            thread::sleep(Duration::from_millis(delay as u64));
-        }
-        if !s.is_null() {
-            unsafe { q_close(s) }
+            thread::sleep(Duration::from_millis(delay));
         }
     });
-}
-unsafe extern "C" {
-    fn q_preview(
-        pixels: *mut u8,
-        w: i32,
-        h: i32,
-        kind: i32,
-        en: bool,
-        drag: bool,
-        title: *const u16,
-        stats: *const u16,
-        count: i32,
-    );
 }
 fn artwork(kind: i32, en: bool, drag: bool, title: &str, stats: &str, count: usize) -> ColorImage {
     let (w, h) = match kind {
@@ -402,19 +333,18 @@ fn artwork(kind: i32, en: bool, drag: bool, title: &str, stats: &str, count: usi
         _ => (740, 272),
     };
     let mut rgba = vec![0; w * h * 4];
-    unsafe {
-        q_preview(
-            rgba.as_mut_ptr(),
-            w as _,
-            h as _,
-            kind,
-            en,
-            drag,
-            wide(title).as_ptr(),
-            wide(stats).as_ptr(),
-            count as _,
-        )
-    };
+    // From suite/surface.rs: the same drawing code as the floating windows.
+    surface::preview(
+        &mut rgba,
+        w as _,
+        h as _,
+        kind,
+        en,
+        drag,
+        title,
+        stats,
+        count as _,
+    );
     for px in rgba.chunks_exact_mut(4) {
         px.swap(0, 2);
     }
@@ -1032,9 +962,8 @@ impl App {
             .drag_started()
         {
             let buf = wide(&(paths(&s.files).replace('\n', "\0") + "\0"));
-            unsafe {
-                q_drag(buf.as_ptr());
-            }
+            // From suite/surface/drop.rs: a native copy drag of the files.
+            surface::drag(&buf);
         }
         ui.columns(3, |cols| {
             send = button(&mut cols[0], "Portal", false);
@@ -1133,9 +1062,7 @@ mod tests {
         s.flags = 8;
         for n in (0..60).rev() {
             s.history
-                .push_back((Instant::now() - Duration::from_secs(n), unsafe {
-                    std::mem::zeroed()
-                }));
+                .push_back((Instant::now() - Duration::from_secs(n), Sample::default()));
         }
         s.freeze();
         s.history.clear();
@@ -1175,43 +1102,27 @@ mod tests {
     }
     #[test]
     fn native_pocket_accepts_shell_data_offscreen() {
-        unsafe extern "C" {
-            fn q_test_drop(s: *mut c_void, path: *const u16) -> bool;
-        }
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join("test.txt");
         fs::write(&path, "Test").unwrap();
-        let path = path.to_string_lossy();
-        unsafe {
-            let s = q_surface();
-            assert!(!s.is_null());
-            let ok = q_test_drop(s, wide(&path).as_ptr());
-            let p = q_event(s);
-            let event = if p.is_null() {
-                String::new()
-            } else {
-                windows::core::PCWSTR(p).to_string().unwrap()
-            };
-            q_close(s);
-            assert!(ok);
-            assert_eq!(event, format!("pocket\n{path}"));
-        }
+        let s = Surface::new().unwrap();
+        let ok = s.test_drop(&path);
+        let event = s.next_event().unwrap_or_default();
+        drop(s);
+        assert!(ok);
+        assert_eq!(event, format!("pocket\n{}", path.to_string_lossy()));
     }
     #[test]
     fn sample_windows_counters() {
-        unsafe {
-            let meter = q_meter();
-            assert!(!meter.is_null());
-            thread::sleep(Duration::from_millis(1050));
-            let x = Sample::take(meter);
-            q_free_meter(meter);
-            println!(
-                "{}  Disk {}  VRAM {} MiB",
-                x.summary(),
-                pct(x.disk),
-                x.vram / 1048576.
-            );
-            assert!((0.0..=100.0).contains(&x.ram));
-        }
+        let mut meter = Meter::new();
+        thread::sleep(Duration::from_millis(1050));
+        let x = meter.read();
+        println!(
+            "{}  Disk {}  VRAM {} MiB",
+            x.summary(),
+            pct(x.disk),
+            x.vram / 1048576.
+        );
+        assert!((0.0..=100.0).contains(&x.ram));
     }
 }

@@ -1,14 +1,4 @@
 use super::*;
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct Sample {
-    pid: u32,
-    reserved: u32,
-    bytes: u64,
-}
-unsafe extern "C" {
-    fn ql_rates(session: usize, out: *mut Sample, capacity: u32) -> i32;
-}
 pub(super) struct Target {
     pub name: String,
     pub pid: u32,
@@ -16,7 +6,7 @@ pub(super) struct Target {
 }
 impl Target {
     pub fn alive(&self) -> bool {
-        self.created != 0 && unsafe { ql_birth(self.pid) } == self.created
+        self.created != 0 && shared::birth(self.pid) == self.created
     }
 }
 #[derive(Default)]
@@ -79,9 +69,10 @@ fn speed(bytes: u64, s: &Settings) -> String {
 }
 impl Picker {
     fn monitor(&mut self, en: bool) {
-        let key = wide(&uuid::Uuid::new_v4().to_string());
-        let id = unsafe { ql_start(key.as_ptr(), wide("").as_ptr(), -1, 0, 0) };
-        if id == 0 {
+        let key = uuid::Uuid::new_v4().to_string();
+        // From limiter/session.rs: a negative rate only measures.
+        let session = Session::start(&key, "", -1, 0, 0);
+        if session.is_none() {
             self.error = Some(
                 tr(
                     en,
@@ -91,7 +82,7 @@ impl Picker {
                 .into(),
             );
         } else {
-            self.monitor = Some(Session(id));
+            self.monitor = session;
             self.error = None;
             self.refreshed = None;
         }
@@ -112,13 +103,11 @@ impl Picker {
         self.refreshed = Some(Instant::now());
         let mut rates = HashMap::new();
         if let Some(session) = &self.monitor {
-            let mut samples = [Sample::default(); 1024];
-            let n = unsafe { ql_rates(session.0, samples.as_mut_ptr(), samples.len() as u32) };
+            let mut samples = [(0, 0); shared::MAX_SAMPLES];
+            let n = session.rates(&mut samples);
             if n >= 0 {
                 self.measured = true;
-                for sample in &samples[..n as usize] {
-                    rates.insert(sample.pid, sample.bytes);
-                }
+                rates.extend(samples[..n as usize].iter().copied());
             } else if n == -1 {
                 self.monitor = None;
                 self.measured = false;
@@ -422,7 +411,7 @@ impl Panel {
                 s.image = row.name;
                 self.target = None;
             } else {
-                let created = unsafe { ql_birth(row.pid) };
+                let created = shared::birth(row.pid);
                 if created == 0 {
                     p.error = Some(
                         tr(
@@ -495,7 +484,7 @@ mod tests {
         let mut t = Target {
             name: "test".into(),
             pid,
-            created: unsafe { ql_birth(pid) },
+            created: shared::birth(pid),
         };
         assert!(t.alive());
         t.created += 1;
