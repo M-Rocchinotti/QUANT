@@ -898,7 +898,7 @@ pub(super) fn run(
             // The file would hold the whole sleep: a still picture and hours of
             // silence, made in memory at once. End it at its last picture, a
             // running recording then goes on in a new file.
-            if ms - last > PAUSE {
+            if ms.saturating_sub(last) > PAUSE {
                 if let Some(r) = recorder.take() {
                     r.close(h, last);
                 }
@@ -1027,7 +1027,8 @@ pub(super) fn run(
     })();
     let mut end = start.elapsed().as_millis() as u64;
     // Capture also fails when the PC wakes to the lock screen.
-    if end - last > PAUSE {
+    // The last picture may be a moment ahead of the clock.
+    if end.saturating_sub(last) > PAUSE {
         (end, ring) = (last, Ring::default());
     }
     // A display mode change may interrupt the capture just as the key is
