@@ -179,14 +179,22 @@ fn write_to(d: &Path, name: &str, value: &impl Serialize) -> Result<()> {
         return Err(format!("{}: {why}", target.display()));
     }
     fs::create_dir_all(d).map_err(err)?;
-    let tmp = d.join(format!("{name}.new"));
-    let mut file = fs::File::create(&tmp).map_err(err)?;
-    std::io::Write::write_all(&mut file, &serde_json::to_vec_pretty(value).map_err(err)?)
-        .map_err(err)?;
-    // Without this a power cut can leave an empty file under the final name.
-    file.sync_all().map_err(err)?;
-    drop(file);
-    fs::rename(tmp, target).map_err(err)
+    let data = serde_json::to_vec_pretty(value).map_err(err)?;
+    // A name of its own, so two savers never write into one file.
+    static SAVES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let tmp = d.join(format!("{name}.{}-{}.new", std::process::id(), SAVES.fetch_add(1, SeqCst)));
+    let save = || {
+        let mut file = fs::File::create(&tmp)?;
+        std::io::Write::write_all(&mut file, &data)?;
+        // Without this a power cut can leave an empty file under the final name.
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp, &target)
+    };
+    save().map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        err(e)
+    })
 }
 // One-time import for existing installations. Never overwrite an existing profile.
 fn import_legacy() {
@@ -1308,3 +1316,28 @@ fn main() -> eframe::Result {
 
 #[cfg(test)]
 mod headless;
+#[test]
+fn two_savers_never_leave_half_a_file() {
+    let folder = tempfile::tempdir().unwrap();
+    let d = folder.path();
+    write_to(d, "s", &vec![1u32]).unwrap();
+    std::thread::scope(|scope| {
+        let writers = [10, 20000].map(|n| scope.spawn(move || (0..200).filter(|_| write_to(d, "s", &vec![7u32; n]).is_err()).count()));
+        let mut half = 0;
+        while !writers.iter().all(|w| w.is_finished()) {
+            if let Ok(bytes) = fs::read(d.join("s.json")) {
+                half += serde_json::from_slice::<Vec<u32>>(&bytes).is_err() as usize;
+            }
+        }
+        assert_eq!((half, writers.map(|w| w.join().unwrap())), (0, [0, 0]));
+    });
+    // Nothing is left behind, not even after a save that failed.
+    let path = d.join("s.json");
+    let mut permissions = fs::metadata(&path).unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&path, permissions.clone()).unwrap();
+    assert!(write_to(d, "s", &vec![3u32]).is_err());
+    assert_eq!(fs::read_dir(d).unwrap().count(), 1);
+    permissions.set_readonly(false);
+    fs::set_permissions(&path, permissions).unwrap();
+}
