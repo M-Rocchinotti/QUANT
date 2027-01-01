@@ -81,8 +81,9 @@ fn probe_lines(file: &Path, what: &[&str]) -> Vec<String> {
 /// How long the picture and sound of a copied part last. A subtitle can reach
 /// far past the cut, and joining by the file length would freeze the picture.
 fn picture_and_sound_length(file: &Path) -> Option<f64> {
-    // Seeking past the end reads only the last packets.
-    let lines = probe_lines(file, &["-read_intervals", "999999", "-show_entries",
+    // Seeking past the end reads only the last packets. Without a limit for
+    // them, ffprobe sometimes stops before the first one and prints nothing.
+    let lines = probe_lines(file, &["-read_intervals", "999999%+#1000000", "-show_entries",
         "packet=codec_type,pts_time,duration_time:format=start_time,duration"]);
     let (mut end, mut start, mut whole) = (None::<f64>, 0., f64::MAX);
     for line in &lines {
@@ -868,6 +869,26 @@ mod tests {
         assert!(img.get_pixel(56, 32).0.iter().all(|v| *v > 250));
         let red = img.get_pixel(8, 32).0;
         assert!(red[0] > 240 && red[1] < 15, "{red:?}");
+    }
+    /// A subtitle may last longer, and a probe must not come back empty now and then.
+    #[test]
+    fn the_length_of_picture_and_sound_is_read_every_time() {
+        let d = tempfile::tempdir().unwrap();
+        let (srt, file) = (d.path().join("line.srt"), d.path().join("part.mkv"));
+        fs::write(&srt, "1\n00:00:00,500 --> 00:00:09,000\nlong line\n").unwrap();
+        let made = hidden(Command::new(tool("ffmpeg.exe")))
+            .args(["-v", "error", "-f", "lavfi", "-i", "color=red:s=64x64:r=25:d=1", "-i"]).arg(&srt)
+            .args(["-map", "0", "-map", "1", "-c:v", "libx264", "-c:s", "srt"]).arg(&file)
+            .status().unwrap();
+        assert!(made.success());
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| for _ in 0..25 {
+                    let length = picture_and_sound_length(&file);
+                    assert!(length.is_some_and(|s| (s - 1.).abs() < 0.1), "{length:?}");
+                });
+            }
+        });
     }
     /// Cuts a video with a red, a green and a blue second and checks what is left.
     #[test]
