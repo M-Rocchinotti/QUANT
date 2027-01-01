@@ -693,10 +693,13 @@ impl App {
     pub fn shot_ui(&mut self, ui: &mut Ui) {
         let en = self.p.en;
         let t = |a, b| tr(en, a, b);
-        if layout::primary(ui, t("Vybrat oblast", "Select area")) {
+        let row = ui.allocate_space(vec2(ui.available_width(), if controls::compact(ui) { 34. } else { 44. })).1;
+        let (area, screen) = row.split_left_right_at_fraction(0.5);
+        let (area, screen) = (area.with_max_x(area.right() - 4.), screen.with_min_x(screen.left() + 4.));
+        if controls::button(ui, area, t("Vybrat oblast", "Select area"), true, true).clicked() {
             start(&self.a, Mode::Pick, true);
         }
-        if layout::action_cell(ui, t("Celá obrazovka", "Whole screen"), false) {
+        if controls::choice(ui, screen, t("Celá obrazovka", "Whole screen"), false).clicked() {
             start(&self.a, Mode::Screen, true);
         }
         controls::hint(

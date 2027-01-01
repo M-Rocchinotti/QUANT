@@ -65,13 +65,10 @@ pub fn ui(ui: &mut Ui, en: bool, p: &mut Panel) {
     ui.horizontal_wrapped(|ui| {
         for (i, name) in tabs.iter().enumerate() {
             let on = p.group == i;
-            let mut text = RichText::new(*name).size(12.);
+            let text = RichText::new(*name).size(12.);
+            let mut button = Button::new(if on { text.color(crate::layout::TEXT) } else { text });
             if on {
-                text = text.color(Color32::from_gray(12));
-            }
-            let mut button = Button::new(text);
-            if on {
-                button = button.fill(Color32::from_gray(245));
+                button = button.fill(crate::layout::CHOSEN);
             }
             if ui.add(button).clicked() {
                 p.group = i;

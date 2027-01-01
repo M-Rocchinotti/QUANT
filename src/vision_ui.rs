@@ -213,6 +213,7 @@ impl Panel {
                 self.mode = mode;
                 self.due = None;
             }
+            ui.add_space(ui.spacing().item_spacing.y);
         }
         let file_mode = self.mode == 2;
         if self.live() {
@@ -291,14 +292,9 @@ impl Panel {
             if file_mode && self.job.is_none() {
                 let dropped = ui.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone()));
                 let clicked = if self.file.is_none() {
-                    let r = ui.allocate_space(vec2(width, 58.)).1;
-                    controls::choice(
-                        ui,
-                        r,
-                        t("Vyber nebo přetáhni snímek", "Choose or drop a screenshot"),
-                        false,
-                    )
-                    .clicked()
+                    let height = if controls::compact(ui) { 60. } else { 150. };
+                    let title = t("Vybrat nebo přetáhnout obrázek", "Select or drop an image");
+                    pieces::drop_zone(ui, height, title, "PNG, JPG, WebP, BMP, GIF").clicked()
                 } else {
                     false
                 };
@@ -383,7 +379,7 @@ impl Panel {
                     } else if !failed.is_empty() {
                         ui.colored_label(RED, failed);
                     } else if !ready {
-                        ui.colored_label(layout::TEXT, t(
+                        ui.colored_label(MUTED, t(
                             "Nejdřív nahoře vyber jazyk originálu a jazyk překladu. Pro celou obrazovku nejde použít Rozpoznat.",
                             "First choose the original language and the one to translate to above. Detect does not work for the whole screen.",
                         ));
@@ -393,8 +389,8 @@ impl Panel {
                             "The translation lies right over the text and lets clicks through. Set a shortcut in Settings > Keybinds.",
                         ));
                     }
-                    ui.add_space(6.);
-                    ui.colored_label(layout::TEXT, t("Nebo jen část obrazovky", "Or only a part of the screen"));
+                    ui.add_space(10.);
+                    ui.strong(t("Nebo jen část obrazovky", "Or only a part of the screen"));
                 }
                 controls::checkbox(
                     ui,
