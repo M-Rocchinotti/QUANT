@@ -11,6 +11,31 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
+/// Windows drops a dot or a space at the end of a name, so "data." would open
+/// "data". Only the verbatim form of the path reaches the right one.
+#[cfg(windows)]
+pub fn exact(path: PathBuf) -> PathBuf {
+    use std::path::Component;
+    let trimmed = path.components().any(|part| {
+        matches!(part, Component::Normal(name) if matches!(name.as_encoded_bytes().last(), Some(b'.' | b' ')))
+    });
+    let text = path.to_string_lossy();
+    if !trimmed || !path.is_absolute() || text.starts_with(r"\\?\") {
+        return path;
+    }
+    // The verbatim form takes only backslashes.
+    let plain = path.components().collect::<PathBuf>().into_os_string();
+    let mut long = std::ffi::OsString::from(r"\\?\");
+    match plain.to_string_lossy().strip_prefix(r"\\") {
+        Some(share) => long.push(format!(r"UNC\{share}")),
+        None => long.push(&plain),
+    }
+    long.into()
+}
+#[cfg(not(windows))]
+pub fn exact(path: PathBuf) -> PathBuf {
+    path
+}
 fn ff(src: &Path, dir: &Path) -> Command {
     let mut c = Command::new(tool("ffmpeg.exe"));
     c.current_dir(dir)
@@ -464,7 +489,7 @@ pub fn duplicates(root: &Path, near: bool, cancel: &AtomicBool) -> Result<Scan> 
     if !root.is_dir() {
         return Err("Folder".into());
     }
-    let mut todo = vec![root.to_owned()];
+    let mut todo = vec![exact(root.to_owned())];
     let mut report = Scan::default();
     let mut sizes = BTreeMap::<u64, Vec<PathBuf>>::new();
     while let Some(dir) = todo.pop() {
@@ -488,9 +513,9 @@ pub fn duplicates(root: &Path, near: bool, cancel: &AtomicBool) -> Result<Scan> 
                 continue;
             }
             if meta.is_dir() {
-                todo.push(entry.path())
+                todo.push(exact(entry.path()))
             } else if meta.is_file() && meta.len() > 0 {
-                sizes.entry(meta.len()).or_default().push(entry.path());
+                sizes.entry(meta.len()).or_default().push(exact(entry.path()));
                 report.checked += 1;
             }
         }
@@ -545,6 +570,20 @@ pub fn duplicates(root: &Path, near: bool, cancel: &AtomicBool) -> Result<Scan> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[cfg(windows)]
+    fn a_folder_ending_with_a_dot_is_not_its_neighbour() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        fs::create_dir(p.join("data")).unwrap();
+        fs::write(p.join("data/only"), b"the only copy").unwrap();
+        let dotted = format!(r"\\?\{}\data.", p.display());
+        fs::create_dir(&dotted).unwrap();
+        fs::write(format!(r"{dotted}\other"), b"something else").unwrap();
+        let result = duplicates(p, false, &AtomicBool::new(false)).unwrap();
+        fs::remove_dir_all(dotted).unwrap();
+        assert_eq!((result.checked, result.groups.len()), (2, 0), "{:?}", result.groups);
+    }
     #[test]
     fn copies() {
         let d = tempfile::tempdir().unwrap();
