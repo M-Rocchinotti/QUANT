@@ -1107,6 +1107,8 @@ fn gif_limits_the_input_before_building_the_palette() {
 /// Errors start in Czech. The rest of the line, a file or a reason, stays.
 /// Shown instead of the technical text about input which can't be decoded.
 pub(crate) const UNREADABLE: &str = "Soubor nejde přečíst. Může být prázdný, poškozený nebo mít špatnou příponu.";
+/// A folder which is gone, read only or full, without the system's own text.
+const NO_OUTPUT: &str = "Do výstupní složky nejde uložit. Zkontroluj ji nebo vyber jinou.";
 const ENGLISH: &[(&str, &str)] = &[
     ("Vyber existující místní soubor.", "Choose a file that exists on this PC."),
     ("Zadej odkaz nebo text.", "Enter a link or text."),
@@ -1125,6 +1127,7 @@ const ENGLISH: &[(&str, &str)] = &[
     ("Převod se nepovedl.", "The conversion failed."),
     (UNREADABLE, "The file can't be read. It may be empty, damaged or have the wrong extension."),
     ("Na disku není místo.", "There isn't enough space on the disk."),
+    (NO_OUTPUT, "Can't save to the output folder. Check it or choose another one."),
     ("Video není dostupné. Zkus jiné veřejné video.", "This video is unavailable. Try another public video."),
     ("Služba teď ověřuje, že nejsi robot. Zkus to později nebo z jiné sítě.", "The service is checking that you're not a robot. Try later or from another network."),
     ("Služba vyžaduje přihlášení. Zkus jiné veřejné video.", "The service wants a sign-in. Try another public video."),
@@ -1464,8 +1467,9 @@ pub fn process(job: Job, output: &Path, cancel: &AtomicBool) -> Result<PathBuf> 
 /// Like `process`, for tools which can make more files from one.
 pub fn process_many(job: Job, output: &Path, cancel: &AtomicBool) -> Result<Vec<PathBuf>> {
     check(cancel)?;
-    fs::create_dir_all(output).map_err(err)?;
-    let tmp = workdir_in(output)?;
+    let unusable = |_| NO_OUTPUT.to_owned();
+    fs::create_dir_all(output).map_err(err).map_err(unusable)?;
+    let tmp = workdir_in(output).map_err(unusable)?;
     let dir = tmp.path();
     let src = Path::new(&job.source);
     let opt = job.option.as_str();
@@ -1604,8 +1608,8 @@ pub fn process_many(job: Job, output: &Path, cancel: &AtomicBool) -> Result<Vec<
             continue;
         }
         let output = output.join(subfolder(&file.file_name().unwrap().to_string_lossy()));
-        prepare_category(&output)?;
-        done.push(publish(&file, &output)?);
+        prepare_category(&output).map_err(unusable)?;
+        done.push(publish(&file, &output).map_err(unusable)?);
     }
     if done.is_empty() {
         return Err("Výsledek je prázdný.".into());
@@ -2188,5 +2192,19 @@ fn a_thumbnail_keeps_the_colours_of_hd_and_hdr_video() {
         let shown = image::open(thumbnail(&file, &tmp.path().join("cache")).unwrap()).unwrap().to_rgb8();
         let pixel = shown.get_pixel(shown.width() / 2, shown.height() / 2).0;
         assert!(pixel.iter().zip([0xC0u8, 0x20, 0x20]).all(|(a, b)| a.abs_diff(b) < 16), "{name} {pixel:?}");
+    }
+}
+
+#[test]
+fn an_unusable_output_folder_gets_a_plain_message() {
+    let tmp = tempfile::tempdir().unwrap();
+    // A file stands where the folder, or its Documents folder, should be.
+    fs::write(tmp.path().join("file"), b"x").unwrap();
+    fs::create_dir(tmp.path().join("out")).unwrap();
+    fs::write(tmp.path().join("out").join("Images"), b"x").unwrap();
+    for output in ["file", "out"] {
+        let job = Job { kind: "qr".into(), source: "text".into(), option: String::new() };
+        let error = process(job, &tmp.path().join(output), &AtomicBool::new(false)).unwrap_err();
+        assert_eq!(english(&error), "Can't save to the output folder. Check it or choose another one.", "{output}");
     }
 }
