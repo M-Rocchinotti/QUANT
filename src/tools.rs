@@ -1432,6 +1432,10 @@ impl App {
             self.ruler.ui(ui, en, &self.a);
             return;
         }
+        if ty == "setup" {
+            self.setup.ui(ui, en);
+            return;
+        }
         if ty == "sorter" {
             self.sorter_ui(ui);
             return;

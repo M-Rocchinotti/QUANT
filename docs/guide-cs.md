@@ -1,6 +1,6 @@
 # QUANT 1.27.0
 
-QUANT je sada 112 nástrojů pro Windows x64. Spusť **QUANT.exe** vedle složky **tools**.
+QUANT je sada 113 nástrojů pro Windows x64. Spusť **QUANT.exe** vedle složky **tools**.
 
 ## Stažení
 
@@ -289,6 +289,14 @@ Zkratka pro klip funguje i s přidrženým Shiftem nebo Ctrl. Při změně reži
 ## Snímek obrazovky
 
 **Snímek obrazovky** zmrazí plochu a nechá tě vybrat. Tažením označíš oblast, kliknutím vezmeš okno pod kurzorem a Enter uloží celou obrazovku. Šipky posouvají kurzor po jednom pixelu. **C** zkopíruje barvu pod kurzorem jako HEX, Esc nebo pravé tlačítko výběr zruší. Snímek se zkopíruje do schránky a uloží jako PNG do složky Images. Obojí jde vypnout. Zkratku nastavíš přímo v nástroji nebo v **Nastavení → Zkratky**. Výchozí je prázdná.
+
+## Nastavení PC
+
+1. Pro nový nebo přeinstalovaný Windows. Vyber **Hraní**, **Běžné**, **Tvorba**, **Vývoj** nebo **Prázdné** a uprav seznam. Co už na PC je, QUANT přeskočí.
+2. **Nastavit PC** nainstaluje programy z katalogu Microsoftu (winget) a změní vybraná nastavení Windows. Windows se jednou zeptá na práva správce.
+3. Ovladač NVIDIA stáhneš v nainstalované NVIDIA App. U AMD se otevře oficiální stránka. Ostatní ovladače přijdou z Windows Update, bez firmwaru.
+4. **Vrátit původní nastavení Windows** obnoví hodnoty z doby před první změnou. Programy odebereš v nástroji Uninstaller, ovladače ve Správci zařízení.
+5. Zastavit jde vždy po dokončení běžícího kroku, aby žádná instalace nezůstala napůl.
 
 ## Vzhled a chování
 

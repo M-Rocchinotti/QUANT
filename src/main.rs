@@ -37,6 +37,7 @@ mod inuse;
 mod ontop;
 mod rename;
 mod ruler;
+mod setup;
 mod storage;
 mod suite;
 mod tabs;
@@ -637,6 +638,7 @@ struct App {
     rename: rename::Panel,
     inuse: inuse::Panel,
     ruler: ruler::Panel,
+    setup: setup::Panel,
     storage: storage::Panel,
     indicators: Arc<Mutex<overlay::Badge>>,
     voice: voice::Panel,
@@ -759,6 +761,7 @@ impl App {
             rename: Default::default(),
             inuse: Default::default(),
             ruler: Default::default(),
+            setup: Default::default(),
             storage: Default::default(),
             indicators: Default::default(),
             voice: Default::default(),
@@ -1068,6 +1071,7 @@ impl eframe::App for App {
         self.narration.stop();
         self.upscale.stop();
         self.connect.stop();
+        self.setup.stop();
         self.phone.stop();
         self.mixer.stop_listening();
         self.a.quit.store(true, SeqCst);
@@ -1233,6 +1237,9 @@ fn main() -> eframe::Result {
     }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(isolate::ARGUMENT)) {
         std::process::exit(isolate::command());
+    }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(setup::helper::ARGUMENT)) {
+        std::process::exit(setup::helper::command());
     }
     if std::env::args_os().any(|a| a == "--check-package") {
         std::process::exit(if check_bundle() { 0 } else { 2 });
