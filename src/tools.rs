@@ -1577,6 +1577,10 @@ impl App {
             self.ruler.ui(ui, en, &self.a);
             return;
         }
+        if ty == "upscale" {
+            self.upscale.ui(ui, en, &self.p.folder);
+            return;
+        }
         if ty == "sorter" {
             self.sorter_ui(ui);
             return;

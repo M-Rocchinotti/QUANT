@@ -1,6 +1,6 @@
 # QUANT 1.27.0
 
-QUANT je sada 113 nástrojů pro Windows x64. Spusť **QUANT.exe** vedle složky **tools**.
+QUANT je sada 114 nástrojů pro Windows x64. Spusť **QUANT.exe** vedle složky **tools**.
 
 ## Stažení
 
@@ -132,6 +132,13 @@ Vyber nebo přetáhni soubor či složku a uvidíš programy, které je mají ot
 ## Pravítko na obrazovce
 
 **Měřit na obrazovce** zmrazí plochu. Tažením změříš šířku × výšku v pixelech, se **Shift** zůstane čára vodorovná nebo svislá. Kliknutí zkopíruje poslední rozměr, Esc nebo pravé tlačítko pravítko zavře.
+
+## Upscaler (zvětšení obrázků a videí)
+
+1. Poprvé klikni na **Nainstalovat upscaler (197 MB)**. QUANT stáhne program Video2X do vlastní složky a zkontroluje ho. Nic dalšího instalovat nemusíš. Je potřeba grafická karta s Vulkanem a procesor s AVX2.
+2. Vyber nebo přetáhni obrázky a videa, zvětšení **2×, 3×, 4×** a druh: **Rychlé** (hlavně videa), **Detailní** (fotky, u videa velmi pomalé) nebo **Kresby a anime**.
+3. **Zvětšit** uloží nový soubor do složky Images (PNG, průhlednost zůstane) nebo Videos (MP4 s původním zvukem). Originál se nemění. HDR video podporované není.
+4. **Odebrat** dole smaže stažený program.
 
 ## Sdílení odkazem
 

@@ -1565,5 +1565,14 @@
     "tags": "pravitko merit pixely rozmer ruler measure pixels size distance width height",
     "group": "utils",
     "category": "other"
+  },
+  {
+    "id": "upscale",
+    "title": "Upscaler",
+    "sub": "Zvětší obrázky a videa pomocí AI",
+    "type": "upscale",
+    "tags": "upscaler upscale enlarge bigger resolution 4k ai video image photo anime video2x esrgan zvetsit zvetseni rozliseni vetsi obrazek fotka",
+    "group": "video",
+    "category": "images"
   }
 ]

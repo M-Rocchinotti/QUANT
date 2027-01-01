@@ -47,6 +47,7 @@ mod own_pictures;
 mod symbols;
 mod tools;
 mod updates;
+mod upscale;
 mod vision;
 mod voice;
 mod welcome;
@@ -599,6 +600,7 @@ struct App {
     rename: rename::Panel,
     inuse: inuse::Panel,
     ruler: ruler::Panel,
+    upscale: upscale::Panel,
     storage: storage::Panel,
     indicators: Arc<Mutex<overlay::Badge>>,
     voice: voice::Panel,
@@ -721,6 +723,7 @@ impl App {
             rename: Default::default(),
             inuse: Default::default(),
             ruler: Default::default(),
+            upscale: Default::default(),
             storage: Default::default(),
             indicators: Default::default(),
             voice: Default::default(),
@@ -1018,6 +1021,7 @@ impl eframe::App for App {
     fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
         self.voice.stop();
         self.narration.stop();
+        self.upscale.stop();
         self.connect.stop();
         self.vpn.stop();
         self.setup.stop();

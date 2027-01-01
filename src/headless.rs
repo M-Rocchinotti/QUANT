@@ -64,6 +64,7 @@ pub(super) fn mock() -> App {
         rename: Default::default(),
         inuse: Default::default(),
         ruler: Default::default(),
+        upscale: Default::default(),
         storage: Default::default(),
         indicators: Default::default(),
         voice: Default::default(),
@@ -120,7 +121,7 @@ fn screens() {
     for en in [false, true] {
         a.p.en = en;
         a.items = catalog(en);
-        assert_eq!(a.items.len(), 113);
+        assert_eq!(a.items.len(), 114);
         for id in ["island", "portal", "deck", "pulse", "pocket"] {
             assert!(!a.items.iter().any(|t| t["id"] == id));
         }
@@ -365,6 +366,10 @@ fn preview() {
             ("bulkrename", 0),
             ("inuse", 0),
             ("ruler", 0),
+            ("upscale", 0),
+            ("upscaleoff", 0),
+            ("upscaleget", 0),
+            ("upscalerun", 0),
             ("rules", 0),
             ("editrule", 0),
             ("review", 0),
@@ -468,6 +473,7 @@ fn preview() {
                     | "bulkrename"
                     | "inuse"
                     | "ruler"
+                    | "upscale" | "upscaleoff" | "upscaleget" | "upscalerun"
                     | "rules"
                     | "editrule"
                     | "review"
@@ -542,6 +548,7 @@ fn preview() {
                 "bulkrename" => 110,
                 "inuse" => 111,
                 "ruler" => 112,
+                "upscale" | "upscaleoff" | "upscaleget" | "upscalerun" => 113,
                 "wifimic" => 73,
                 "wificam" => 74,
                 "touchpad" => 75,
@@ -585,6 +592,7 @@ fn preview() {
             if name == "bulkrename" { a.rename.demo(); }
             if name == "inuse" { a.inuse.demo(); }
             if name == "ruler" { a.ruler.demo(); }
+            if name.starts_with("upscale") { a.upscale.demo(name); }
             a.sorter.demo(name, a.p.en);
             a.tool = Default::default();
             a.display.tab = match name {
