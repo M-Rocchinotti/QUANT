@@ -2896,3 +2896,23 @@ fn every_tool() {
         }
     }
 }
+/// Every question of the percent page fits into the narrowest normal window.
+#[test]
+fn percent_questions_fit_a_narrow_window() {
+    for (en, width) in [(false, 580.), (true, 580.), (true, 640.), (false, 476.), (true, 476.)] {
+        for question in ["0", "1", "2"] {
+            let mut a = mock();
+            (a.p.en, a.p.compact, a.p.free_size) = (en, width < 580., true);
+            a.items = catalog(en);
+            a.selected = a.items.iter().position(|t| t["id"] == "percent").unwrap();
+            a.page = a.tool_page(a.selected).into();
+            a.tool.mode = question.into();
+            let ctx = a.a.ctx.clone();
+            // The page itself checks that nothing is wider than its place.
+            for _ in 0..2 {
+                let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 340.)));
+                let _ = ctx.run(RawInput { screen_rect, ..Default::default() }, |ctx| a.draw(ctx));
+            }
+        }
+    }
+}

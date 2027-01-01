@@ -75,6 +75,8 @@ fn percent_ui(ui: &mut Ui, f: &mut Form, en: bool) {
     ];
     pieces::modes(ui, "percent", &mut question, &names);
     f.mode = question.to_string();
+    // Two numbers and the words around them fit in one line of a narrow window too.
+    let width = if compact(ui) { 74. } else { ((ui.available_width() - 165.) / 2.).clamp(74., 130.) };
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = if compact(ui) { 7. } else { 12. };
         let (before, between, after) = match question {
@@ -85,9 +87,9 @@ fn percent_ui(ui: &mut Ui, f: &mut Form, en: bool) {
         if !before.is_empty() {
             pieces::words(ui, before);
         }
-        let first = pieces::number_in_sentence(ui, &mut f.input);
+        let first = pieces::number_in_sentence(ui, &mut f.input, width);
         pieces::words(ui, between);
-        pieces::number_in_sentence(ui, &mut f.second);
+        pieces::number_in_sentence(ui, &mut f.second, width);
         pieces::words(ui, after);
         if !f.started {
             f.started = true;
