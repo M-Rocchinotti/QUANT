@@ -327,3 +327,15 @@ fn silent_stretches_do_not_stall_the_aac_encoder() {
     let job = crate::engine::Job { kind: "mp4".into(), source: src.to_string_lossy().into(), option: "x".into() };
     crate::engine::process(job, dir.path(), &stop).unwrap();
 }
+#[test]
+fn removing_all_the_sound_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("quiet.wav");
+    let made = crate::engine::hidden(std::process::Command::new(crate::engine::tool("ffmpeg.exe")))
+        .args(["-v", "error", "-f", "lavfi", "-i", "aevalsrc=0:d=3"])
+        .arg(&src).status().unwrap();
+    assert!(made.success());
+    let job = crate::engine::Job { kind: "silence".into(), source: src.to_string_lossy().into(), option: "40".into() };
+    let error = crate::engine::process(job, dir.path(), &std::sync::atomic::AtomicBool::new(false)).unwrap_err();
+    assert!(error.starts_with("Po odstran"), "{error}");
+}
