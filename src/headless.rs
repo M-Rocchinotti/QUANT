@@ -3173,3 +3173,271 @@ fn every_tool() {
         }
     }
 }
+/// Random input into the pages that only calculate. Nothing here opens a dialog or touches Windows.
+/// QUANT_MONKEY=<seed> <steps>
+#[test]
+fn monkey() {
+    use eframe::egui::{Event, Key, Modifiers};
+    let Ok(config) = std::env::var("QUANT_MONKEY") else { return };
+    let mut parts = config.split(' ').map(|n| n.parse::<u64>().unwrap());
+    let (mut seed, steps) = (parts.next().unwrap() | 1, parts.next().unwrap());
+    let mut random = move |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 11) as usize % n
+    };
+    let safe = ["percent", "units", "color", "epoch", "count", "hash", "password", "uuid", "draw", "case", "lines", "json", "b64", "urlencode", "contrast", "shades", "gradient", "countdown", "symbols"];
+    let texts = ["0", "-1", "1e308", "1e-320", "NaN", "inf", "999999999999999999999999", "1,5", "1.000,5", "#fff", "#12", "rgb(1,2", "ž🙂\u{301}", "👍🏽", "\u{202e}abc", "{\"a\":[1,{}]}", "[[[[", "%", "%zz%F0%9F", "====", "a\r\nb\n\n", "\t", " ", "\u{0}", "ß", "ŉ", "-9223372036854775808", "1 2", "٣"];
+    let mut a = mock();
+    a.p.en = true;
+    a.p.free_size = true;
+    let ctx = a.a.ctx.clone();
+    let mut size = vec2(965., 659.);
+    let mut log: Vec<String> = vec![];
+    for step in 0..steps {
+        if step % 60 == 0 {
+            let id = safe[random(safe.len())];
+            a.p.en = random(2) == 0;
+            a.items = catalog(a.p.en);
+            a.selected = a.items.iter().position(|t| t["id"] == id).unwrap();
+            a.tool = Default::default();
+            a.page = "tool".into();
+            a.p.compact = random(3) == 0;
+            size = if a.p.compact { vec2(476., 300.) } else { vec2(580. + random(900) as f32, 340. + random(900) as f32) };
+            log.clear();
+            log.push(format!("{id} {size:?} en {}", a.p.en));
+        }
+        let (page, selected) = (a.page.clone(), a.selected);
+        let pos = pos2(190. + random(size.x as usize - 190) as f32, 62. + random(size.y as usize - 62) as f32);
+        let none = Modifiers::NONE;
+        let key = |key, modifiers| vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }];
+        let action = random(12);
+        let runs: Vec<Vec<Event>> = match action {
+            0..=3 => vec![press(pos, true), press(pos, false)],
+            4 => {
+                let to = pos + vec2(random(400) as f32 - 200., random(200) as f32 - 100.);
+                vec![press(pos, true), vec![Event::PointerMoved(to)], press(to, false)]
+            }
+            5..=7 => vec![vec![Event::Text(texts[random(texts.len())].into())]],
+            8 => vec![vec![Event::Paste(format!("{} ", texts[random(texts.len())]).repeat(1 + random(300)))]],
+            9 => vec![key([Key::Backspace, Key::Enter, Key::Tab, Key::Escape, Key::ArrowLeft, Key::ArrowUp, Key::Home][random(7)], none)],
+            10 => vec![key([Key::A, Key::Z][random(2)], Modifiers::COMMAND)],
+            _ => vec![press(pos, true), press(pos, false), press(pos, true), press(pos, false)],
+        };
+        log.push(format!("{action} {pos:?}"));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            for events in runs.into_iter().chain([vec![]]) {
+                let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, size));
+                let input = RawInput { screen_rect, time: Some(step as f64 * 0.05), events, ..Default::default() };
+                let out = ctx.run(input, |ctx| a.draw(ctx));
+                for shape in &out.shapes {
+                    // A text without a visible letter has no bounds.
+                    if matches!(&shape.shape, Shape::Text(t) if t.galley.text().chars().all(|c| c.is_whitespace() || c.is_control())) {
+                        continue;
+                    }
+                    let bounds = shape.shape.visual_bounding_rect();
+                    assert!(!bounds.any_nan(), "a shape without a place: {}", format!("{:?}", shape.shape).chars().take(300).collect::<String>());
+                    if let Shape::Text(text) = &shape.shape {
+                        assert!(!text.galley.text().contains(" use of "), "{}", text.galley.text());
+                    }
+                }
+            }
+        }));
+        assert!(result.is_ok(), "step {step}: {log:#?}\ninput {:?}", a.tool.input.chars().take(200).collect::<String>());
+        if a.page != page || a.selected != selected {
+            (a.page, a.selected) = (page, selected);
+            a.items = catalog(a.p.en);
+        }
+    }
+}
+/// Widgets with the same name on one page share their state. egui marks them in red.
+#[test]
+fn no_widget_shares_an_id() {
+    let mut found = vec![];
+    for small in [false, true] {
+        let mut a = mock();
+        a.p.en = true;
+        a.p.compact = small;
+        a.items = catalog(true);
+        let ctx = a.a.ctx.clone();
+        for i in 0..a.items.len() {
+            a.selected = i;
+            a.tool = Default::default();
+            a.page = a.tool_page(i).into();
+            for _ in 0..2 {
+                let size = if small { vec2(476., 300.) } else { vec2(965., 1600.) };
+                let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() };
+                let out = ctx.run(input, |ctx| a.draw(ctx));
+                for shape in &out.shapes {
+                    if let Shape::Text(text) = &shape.shape
+                        && text.galley.text().contains(" use of ")
+                    {
+                        found.push(format!("{} {small}: {}", a.items[i]["id"], text.galley.text()));
+                    }
+                }
+            }
+        }
+    }
+    assert!(found.is_empty(), "{found:#?}");
+}
+/// Every saved value replaced by odd ones. Whatever loads must draw on every page.
+/// QUANT_ODD=<part> <parts>
+#[test]
+fn odd_settings() {
+    let Ok(config) = std::env::var("QUANT_ODD") else { return };
+    let (part, parts) = config.split_once(' ').map(|(a, b)| (a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap())).unwrap();
+    fn leaves(v: &V, at: String, out: &mut Vec<(String, V)>) {
+        match v {
+            V::Object(map) if !map.is_empty() => map.iter().for_each(|(k, v)| leaves(v, format!("{at}/{k}"), out)),
+            V::Array(list) if !list.is_empty() => {
+                out.push((at.clone(), v.clone()));
+                list.iter().enumerate().for_each(|(i, v)| leaves(v, format!("{at}/{i}"), out))
+            }
+            _ => out.push((at, v.clone())),
+        }
+    }
+    let base = serde_json::to_value(Prefs::default()).unwrap();
+    let mut list = vec![];
+    leaves(&base, String::new(), &mut list);
+    let long = "Ž🙂\u{301}".repeat(900);
+    let mut trouble = std::collections::BTreeMap::<String, String>::new();
+    let mut loaded = 0;
+    let mut spare = None;
+    for (path, old) in list.iter().enumerate().filter(|(i, _)| i % parts == part).map(|(_, v)| v) {
+        let odd: Vec<V> = match old {
+            V::Bool(b) => vec![json!(!b)],
+            V::Number(_) => vec![json!(0), json!(-1), json!(1), json!(255), json!(65536), json!(4294967295_u32), json!(-2147483648_i64), json!(u64::MAX), json!(0.0001), json!(1e30), json!(-1e30)],
+            V::String(_) => vec![json!(""), json!("?"), json!(long), json!("-1"), json!("ž"), json!("a\nb\u{0}")],
+            V::Array(_) => vec![json!([]), json!([""]), json!([long]), json!([0, 0, 0, 0]), json!([[]]), json!([{}])],
+            V::Object(_) => vec![json!({"": ""}), json!({"x": long}), json!({"": []}), json!({"1": 1})],
+            V::Null => vec![json!(0), json!(""), json!([]), json!({}), json!(u64::MAX), json!([0, 0, 0, 0]), json!(1e30)],
+        };
+        for value in odd {
+            let mut all = base.clone();
+            *all.pointer_mut(path).unwrap() = value.clone();
+            let Ok(p) = serde_json::from_value::<Prefs>(all) else { continue };
+            loaded += 1;
+            for small in [loaded % 2 == 0] {
+                let mut at = String::new();
+                let mut a = spare.take().unwrap_or_else(mock);
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    a.p = p.clone();
+                    a.p.compact = small;
+                    a.items = catalog(a.p.en);
+                    let ctx = a.a.ctx.clone();
+                    let size = if small { vec2(476., 300.) } else { vec2(965., 659.) };
+                    let mut frame = |a: &mut App| {
+                        let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() };
+                        let _ = ctx.run(input, |ctx| a.draw(ctx));
+                    };
+                    for page in ["tools", "favorites", "library", "assistant", "settings", "report", "look", "keys", "status"] {
+                        at = page.into();
+                        a.record.look_page = page == "look";
+                        a.record.keys_page = page == "keys";
+                        a.record.status_page = page == "status";
+                        a.page = if ["look", "keys", "status"].contains(&page) { "settings".into() } else { page.into() };
+                        frame(&mut a);
+                    }
+                    for i in 0..a.items.len() {
+                        at = a.items[i]["id"].to_string();
+                        a.selected = i;
+                        a.tool = Default::default();
+                        a.page = a.tool_page(i).into();
+                        frame(&mut a);
+                    }
+                }));
+                if result.is_ok() {
+                    spare = Some(a);
+                }
+                if let Err(e) = result {
+                    let text = e.downcast_ref::<String>().cloned().or(e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default();
+                    println!("FOUND {path} = {} on {at}: {}", value.to_string().chars().take(60).collect::<String>(), text.chars().take(200).collect::<String>());
+                    trouble.entry(format!("{path} on {at}: {}", text.chars().take(160).collect::<String>())).or_insert_with(|| value.to_string().chars().take(60).collect());
+                }
+            }
+        }
+    }
+    println!("{} values, {loaded} odd settings loaded", list.len());
+    assert!(trouble.is_empty(), "{trouble:#?}");
+}
+/// Uses every file tool like a person: drop a file, choose an option, click the button, wait, look at the result.
+/// QUANT_JOURNEY=<part> <parts> <folder with the files>
+#[test]
+fn journey() {
+    let Ok(config) = std::env::var("QUANT_JOURNEY") else { return };
+    let mut words = config.splitn(3, ' ');
+    let part: usize = words.next().unwrap().parse().unwrap();
+    let parts: usize = words.next().unwrap().parse().unwrap();
+    let folder = PathBuf::from(words.next().unwrap());
+    let out = folder.join(format!("out{part}"));
+    fs::create_dir_all(&out).unwrap();
+    let sources: Vec<PathBuf> = fs::read_dir(folder.join("in")).unwrap().flatten().map(|f| f.path()).collect();
+    let mut all = vec![];
+    for t in catalog(true).iter().filter(|t| t["type"] == "file" && t["id"] != "mega" && t["id"] != "paper") {
+        let options: Vec<String> = t["options"].as_object().map_or(vec![String::new()], |o| o.keys().cloned().collect());
+        let kind = t["formats"].as_str().unwrap_or("");
+        for option in options {
+            for file in &sources {
+                let ext = file.extension().unwrap().to_string_lossy().to_lowercase();
+                let picture = ["png", "jpg", "webp", "bmp", "gif"].contains(&ext.as_str());
+                let sound = ["mp3", "wav", "m4a"].contains(&ext.as_str());
+                let wants_picture = kind.starts_with("PNG");
+                if wants_picture != picture || (sound && !kind.to_lowercase().contains("audio")) {
+                    continue;
+                }
+                all.push((t["id"].as_str().unwrap().to_owned(), option.clone(), file.clone()));
+            }
+        }
+    }
+    let mut a = mock();
+    a.p.en = true;
+    a.p.folder = out.clone();
+    a.items = catalog(true);
+    let ctx = a.a.ctx.clone();
+    let size = vec2(965., 659.);
+    for (id, option, file) in all.iter().enumerate().filter(|(i, _)| i % parts == part).map(|(_, v)| v) {
+        a.selected = a.items.iter().position(|t| t["id"] == *id).unwrap();
+        a.page = a.tool_page(a.selected).into();
+        a.tool = Default::default();
+        (a.paths, a.notice) = (vec![], String::new());
+        if !option.is_empty() {
+            a.p.options.insert(id.clone(), option.clone());
+        }
+        let frame = |a: &mut App, events: Vec<eframe::egui::Event>, drop: Option<&PathBuf>| {
+            let dropped_files = drop.iter().map(|p| eframe::egui::DroppedFile { path: Some(p.to_path_buf()), ..Default::default() }).collect();
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), events, dropped_files, ..Default::default() };
+            a.events();
+            ctx.run(input, |ctx| a.draw(ctx))
+        };
+        frame(&mut a, vec![], None);
+        frame(&mut a, vec![], Some(file));
+        frame(&mut a, vec![], None);
+        let shown = frame(&mut a, vec![], None);
+        let action = a.items[a.selected]["action"].as_str().unwrap().to_owned();
+        let button = shown.shapes.iter().rev().find_map(|s| match &s.shape {
+            Shape::Text(t) if t.galley.text() == action => Some(t.visual_bounding_rect().center()),
+            _ => None,
+        });
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        let Some(button) = button else {
+            println!("RESULT\t{id}\t{option}\t{name}\tNO BUTTON\t{}", a.notice);
+            continue;
+        };
+        frame(&mut a, press(button, true), None);
+        frame(&mut a, press(button, false), None);
+        let started = a.busy;
+        let begin = Instant::now();
+        while a.busy && begin.elapsed() < Duration::from_secs(60) {
+            std::thread::sleep(Duration::from_millis(15));
+            frame(&mut a, vec![], None);
+        }
+        let state = if !started { "NOT STARTED" } else if a.busy { "STUCK" } else { "ok" };
+        let files: Vec<_> = a.paths.iter().map(|p| p.display().to_string()).collect();
+        println!("RESULT\t{id}\t{option}\t{name}\t{state}\t{}\t{}", a.notice.replace(['\n', '\t'], " "), files.join("|"));
+        if a.busy {
+            return;
+        }
+    }
+    println!("END");
+}
