@@ -3374,7 +3374,7 @@ fn journey() {
     fs::create_dir_all(&out).unwrap();
     let sources: Vec<PathBuf> = fs::read_dir(folder.join("in")).unwrap().flatten().map(|f| f.path()).collect();
     let mut all = vec![];
-    for t in catalog(true).iter().filter(|t| t["type"] == "file" && t["id"] != "mega" && t["id"] != "paper") {
+    for t in catalog(true).iter().filter(|t| t["type"] == "file" && t["id"] != "mega" && t["id"] != "paper" && std::env::var("QUANT_ONLY").map_or(true, |only| only.split(' ').any(|id| t["id"] == id))) {
         let options: Vec<String> = t["options"].as_object().map_or(vec![String::new()], |o| o.keys().cloned().collect());
         let kind = t["formats"].as_str().unwrap_or("");
         for option in options {
