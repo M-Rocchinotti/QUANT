@@ -142,13 +142,16 @@ static SHARED: Mutex<Shared> = Mutex::new(Shared { settings: None, en: false, th
 impl Shared {
     fn settings(&mut self) -> &mut Settings {
         self.settings.get_or_insert_with(|| {
-            let file = fs::read(dir().join(format!("{SETTINGS}.json")));
-            let mut settings: Settings = file.ok().and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default();
+            let mut settings = load(&dir());
             settings.design = settings.design.safe();
             settings.own = settings.own.map(Design::safe);
             settings
         })
     }
+}
+fn load(folder: &Path) -> Settings {
+    // From main.rs: keeps every value that still reads and a copy of a damaged file.
+    super::read_file(&folder.join(format!("{SETTINGS}.json")))
 }
 /// Changes the settings, saves them and shows the result.
 fn change(app: &AppHandle, work: impl FnOnce(&mut Settings)) -> Result<()> {
@@ -1293,4 +1296,14 @@ fn visible_tools_on_screen() {
     own_pictures::keep("ocr", None);
     unsafe { SetWindowLongPtrW(bar.window, GWLP_USERDATA, 0) };
     unsafe { DestroyWindow(bar.window) };
+}
+#[test]
+fn one_unreadable_value_keeps_the_rest_of_the_bar() {
+    let folder = tempfile::tempdir().unwrap();
+    // A form that only a newer version knows, saved again by an editor with a byte order mark.
+    let text = "\u{feff}{\"on\":true,\"tools\":[\"ocr\"],\"form\":\"Circle\",\"columns\":5}";
+    fs::write(folder.path().join("sidebar.json"), text).unwrap();
+    let s = load(folder.path());
+    assert_eq!((s.on, s.tools, s.columns, s.form), (true, vec!["ocr".to_owned()], 5, Form::Line));
+    assert_eq!(fs::read_to_string(folder.path().join("sidebar.broken.json")).unwrap(), text);
 }

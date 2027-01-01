@@ -1,13 +1,14 @@
 //! Bulk rename: new names for many files at once, with a preview. Nothing is ever
 //! overwritten, a failed run is rolled back and the last run can be undone.
 use super::{
-    controls,
+    controls, dir,
     layout::{FIELD, MUTED, RED, TEXT, green, tr},
 };
 use eframe::egui::*;
 use std::{
     collections::{HashMap, HashSet},
-    fs, io,
+    fs,
+    io::{self, Write},
     os::windows::ffi::OsStrExt,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -80,7 +81,8 @@ fn title_case(text: &str) -> String {
         } else {
             out.extend(c.to_lowercase());
         }
-        start = !c.is_alphanumeric() && c != '\'';
+        // Both apostrophes belong to the word, as in don't and don’t.
+        start = !c.is_alphanumeric() && c != '\'' && c != '’';
     }
     out
 }
@@ -173,7 +175,7 @@ fn moves(items: &[Item]) -> Vec<(PathBuf, PathBuf)> {
 }
 
 /// Renames a file and fails when the new name is taken, unlike `fs::rename`.
-fn move_file(from: &Path, to: &Path) -> io::Result<()> {
+pub(super) fn move_file(from: &Path, to: &Path) -> io::Result<()> {
     // The long form also takes paths over 260 characters.
     let wide = |path: &Path| -> io::Result<Vec<u16>> {
         let full = std::path::absolute(path)?.into_os_string();
@@ -230,6 +232,47 @@ pub fn execute(
         done.push((from, to));
     }
     Ok(())
+}
+/// The steps of the running rename. It is only there after QUANT ended in the middle.
+const JOURNAL: &str = "rename-unfinished.jsonl";
+/// `execute`, with every step written down before it is made.
+fn noted(folder: &Path, moves: &[(PathBuf, PathBuf)], mut mover: impl FnMut(&Path, &Path) -> io::Result<()>) -> Result<(), Failed> {
+    let path = folder.join(JOURNAL);
+    let mut journal = fs::create_dir_all(folder)
+        .and_then(|_| fs::File::create(&path))
+        .map_err(|e| Failed { reason: e.to_string(), stuck: vec![] })?;
+    let result = execute(moves, |from, to| {
+        // Only for the case of a crash. It must not stop the way back of a failure.
+        let _ = writeln!(journal, "{}", serde_json::to_string(&(from, to))?);
+        mover(from, to)
+    });
+    drop(journal);
+    // Files that could not be put back are named to the user instead.
+    let _ = fs::remove_file(path);
+    result
+}
+/// Takes back a rename that QUANT did not finish, so no file keeps a temporary name.
+/// Nothing is replaced. What cannot be moved now stays written down for the next start.
+pub fn recover(folder: &Path) {
+    let path = folder.join(JOURNAL);
+    let Ok(text) = fs::read_to_string(&path) else { return };
+    let mut steps: Vec<&str> = text.lines().collect();
+    while let Some(line) = steps.last() {
+        // The last line may be cut, its step was then never made.
+        if let Ok((from, to)) = serde_json::from_str::<(PathBuf, PathBuf)>(line) {
+            let made = there(&to) && !there(&from);
+            // A drive that is not connected waits.
+            if (made && move_file(&to, &from).is_err()) || !from.parent().is_some_and(Path::is_dir) {
+                return;
+            }
+        }
+        steps.pop();
+        // A step that was taken back must not be taken back twice.
+        if fs::write(&path, steps.join("\n")).is_err() {
+            return;
+        }
+    }
+    let _ = fs::remove_file(path);
 }
 fn failure(f: &Failed, en: bool) -> String {
     if f.stuck.is_empty() {
@@ -295,7 +338,7 @@ impl Panel {
         if moves.is_empty() {
             return;
         }
-        match execute(&moves, move_file) {
+        match noted(&dir(), &moves, move_file) {
             Ok(()) => {
                 self.follow(&moves);
                 self.message = format!("{} {}", tr(en, "Přejmenováno:", "Renamed"), moves.len());
@@ -309,7 +352,7 @@ impl Panel {
     }
     fn undo(&mut self, en: bool) {
         let back: Vec<_> = self.last.iter().map(|(from, to)| (to.clone(), from.clone())).collect();
-        match execute(&back, move_file) {
+        match noted(&dir(), &back, move_file) {
             Ok(()) => {
                 self.follow(&back);
                 self.message = format!("{} {}", tr(en, "Vráceno zpět:", "Undone:"), back.len());
@@ -500,6 +543,35 @@ mod tests {
         o
     }
     #[test]
+    fn a_rename_that_was_cut_off_is_taken_back() {
+        // A swap and a chain, cut after every possible number of steps.
+        for cut in 0..8 {
+            let (dir, files) = folder(&["a", "b", "c", "d"]);
+            let journal = dir.path().join("appdata");
+            let to = |name: &str| dir.path().join(name);
+            let moves = [(files[0].clone(), to("b")), (files[1].clone(), to("a")), (files[2].clone(), to("d")), (files[3].clone(), to("e"))];
+            let mut step = 0;
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                noted(&journal, &moves, |from, to| {
+                    assert!(step < cut, "the power of QUANT ends here");
+                    step += 1;
+                    move_file(from, to)
+                })
+            }));
+            recover(&journal);
+            fs::remove_dir_all(&journal).unwrap();
+            assert_eq!(content(dir.path()), pairs(&[("a", "a"), ("b", "b"), ("c", "c"), ("d", "d")]), "cut after {cut}");
+        }
+    }
+    #[test]
+    fn a_finished_rename_is_not_taken_back() {
+        let (dir, files) = folder(&["a"]);
+        let journal = dir.path().join("appdata");
+        noted(&journal, &[(files[0].clone(), dir.path().join("b"))], move_file).unwrap();
+        recover(&journal);
+        assert_eq!(fs::read_to_string(dir.path().join("b")).unwrap(), "a");
+    }
+    #[test]
     fn names_follow_the_options() {
         let o = options(|o| (o.search, o.replace) = ("img".into(), "photo".into()));
         assert_eq!(new_name("img_1.img", &o, 0), "photo_1.img");
@@ -513,6 +585,8 @@ mod tests {
         assert_eq!(new_name("a.b.txt", &o, 1), "a.b 010.txt");
         assert_eq!(new_name(".gitignore", &o, 0), ".gitignore 009");
         assert_eq!(new_name("a.txt", &Options { number: 1, digits: 1, ..o.clone() }, 1), "10 a.txt");
+        // The typographic apostrophe is one too.
+        assert_eq!(new_name("don\u{2019}t stop.mp3", &options(|o| o.case = 3), 0), "Don\u{2019}t Stop.mp3");
         // Only the number stays when the whole name is replaced away.
         let empty = Options { search: "a".into(), ..o };
         assert_eq!(new_name("a.txt", &empty, 0), "009.txt");

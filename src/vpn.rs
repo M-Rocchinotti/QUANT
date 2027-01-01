@@ -52,13 +52,29 @@ struct Settings {
     proxies: Vec<Proxy>,
     /// The Windows setting from before a proxy was turned on.
     before: Option<Setting>,
+    /// The proxy that is on. It counts also after it is deleted from the list.
+    used: Option<Proxy>,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { agreed: false, country: String::new(), block: true, own: vec![], proxies: vec![], before: None }
+        Self { agreed: false, country: String::new(), block: true, own: vec![], proxies: vec![], before: None, used: None }
     }
 }
 impl Settings {
+    /// Remembers what Windows had before this proxy.
+    fn turning_on(&mut self, now: Setting, proxy: &Proxy) {
+        // Still our last proxy: the setting from before it is the one to keep.
+        let ours = self.used.as_ref().is_some_and(|p| p.setting() == now);
+        if !ours || self.before.is_none() {
+            self.before = Some(now);
+        }
+        self.used = Some(proxy.clone());
+    }
+    /// What to put back when QUANT ended while a proxy was on.
+    fn left_behind(&self, now: &Setting) -> Option<Setting> {
+        let ours = self.proxies.iter().chain(&self.used).any(|p| p.setting() == *now);
+        self.before.clone().filter(|_| ours)
+    }
     fn save(&self) -> Result<()> {
         if cfg!(test) { Ok(()) } else { super::write("vpn", self) }
     }
@@ -258,7 +274,7 @@ fn run_proxy(shared: &Shared, proxy: &Proxy, stop: &AtomicBool, ctx: &Context, e
     {
         // Saved first, so the old setting comes back even after a crash.
         let mut state = shared.lock();
-        state.settings.before = Some(before.clone());
+        state.settings.turning_on(before.clone(), proxy);
         state.settings.save()?;
     }
     let done = proxy.setting().write().and_then(|_| Setting::read());
@@ -280,7 +296,7 @@ fn run_proxy(shared: &Shared, proxy: &Proxy, stop: &AtomicBool, ctx: &Context, e
 }
 fn forget(shared: &Shared) {
     let mut state = shared.lock();
-    state.settings.before = None;
+    (state.settings.before, state.settings.used) = (None, None);
     let _ = state.settings.save();
 }
 
@@ -288,10 +304,7 @@ impl Panel {
     /// Reads the settings and cleans up after a QUANT that ended without warning.
     pub fn resume(&mut self, ctx: &Context, en: bool) {
         let settings: Settings = super::read("vpn");
-        let proxies: Vec<Setting> = settings.proxies.iter().map(Proxy::setting).collect();
-        if let Some(before) = settings.before.clone()
-            && Setting::read().is_ok_and(|now| proxies.contains(&now))
-        {
+        if let Some(before) = Setting::read().ok().and_then(|now| settings.left_behind(&now)) {
             let _ = before.write();
         }
         let left = settings.before.is_some();
@@ -784,4 +797,25 @@ fn a_country_changes_what_websites_see() {
     assert!(!leaks && !open);
     assert!(link(ras::ENTRY).is_none());
     assert_eq!((servers::place(None).unwrap().code, guard::leaks()), (home.code, six));
+}
+#[test]
+fn a_deleted_proxy_is_still_turned_off_after_a_crash() {
+    let (old, proxy) = (Setting::default(), Proxy::parse("proxy.example.com:8080", false).unwrap());
+    let mut settings = Settings { proxies: vec![proxy.clone()], ..Default::default() };
+    settings.turning_on(old.clone(), &proxy);
+    // Deleted from the list while it is on, then QUANT ends without warning.
+    settings.proxies.clear();
+    assert_eq!(settings.left_behind(&proxy.setting()), Some(old.clone()));
+    // A setting that somebody else made stays.
+    assert_eq!(settings.left_behind(&Proxy::parse("other:1", false).unwrap().setting()), None);
+}
+#[test]
+fn the_setting_from_before_survives_a_restore_that_failed() {
+    let old = Setting::default();
+    let [first, second] = ["first:1", "second:2"].map(|a| Proxy::parse(a, false).unwrap());
+    let mut settings = Settings::default();
+    settings.turning_on(old.clone(), &first);
+    // Windows refused to take the old setting back, so the first proxy is still there.
+    settings.turning_on(first.setting(), &second);
+    assert_eq!(settings.before, Some(old));
 }

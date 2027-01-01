@@ -11,6 +11,31 @@ use std::{
     sync::atomic::AtomicBool,
 };
 
+/// Windows drops a dot or a space at the end of a name, so "data." would open
+/// "data". Only the verbatim form of the path reaches the right one.
+#[cfg(windows)]
+pub fn exact(path: PathBuf) -> PathBuf {
+    use std::path::Component;
+    let trimmed = path.components().any(|part| {
+        matches!(part, Component::Normal(name) if matches!(name.as_encoded_bytes().last(), Some(b'.' | b' ')))
+    });
+    let text = path.to_string_lossy();
+    if !trimmed || !path.is_absolute() || text.starts_with(r"\\?\") {
+        return path;
+    }
+    // The verbatim form takes only backslashes.
+    let plain = path.components().collect::<PathBuf>().into_os_string();
+    let mut long = std::ffi::OsString::from(r"\\?\");
+    match plain.to_string_lossy().strip_prefix(r"\\") {
+        Some(share) => long.push(format!(r"UNC\{share}")),
+        None => long.push(&plain),
+    }
+    long.into()
+}
+#[cfg(not(windows))]
+pub fn exact(path: PathBuf) -> PathBuf {
+    path
+}
 fn ff(src: &Path, dir: &Path) -> Command {
     let mut c = Command::new(tool("ffmpeg.exe"));
     c.current_dir(dir)
@@ -441,6 +466,25 @@ fn fingerprint(p: &Path, dir: &Path, cancel: &AtomicBool) -> Result<Option<Print
         duration,
     }))
 }
+/// Names the file on its disk. All hard links of one file give the same.
+fn identity(path: &Path) -> Option<(u64, u64)> {
+    let file = fs::File::open(path).ok()?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+        let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+        (ok != 0 && index != 0).then_some((info.dwVolumeSerialNumber.into(), index))
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let meta = file.metadata().ok()?;
+        Some((meta.dev(), meta.ino()))
+    }
+}
 pub fn duplicates(root: &Path, near: bool, cancel: &AtomicBool) -> Result<Scan> {
     use std::collections::{BTreeMap, HashMap};
     // Reparse points and offline (cloud-only) files are not scanned on Windows;
@@ -461,7 +505,7 @@ pub fn duplicates(root: &Path, near: bool, cancel: &AtomicBool) -> Result<Scan> 
     if !root.is_dir() {
         return Err("Folder".into());
     }
-    let mut todo = vec![root.to_owned()];
+    let mut todo = vec![exact(root.to_owned())];
     let mut report = Scan::default();
     let mut sizes = BTreeMap::<u64, Vec<PathBuf>>::new();
     while let Some(dir) = todo.pop() {
@@ -485,9 +529,9 @@ pub fn duplicates(root: &Path, near: bool, cancel: &AtomicBool) -> Result<Scan> 
                 continue;
             }
             if meta.is_dir() {
-                todo.push(entry.path())
+                todo.push(exact(entry.path()))
             } else if meta.is_file() && meta.len() > 0 {
-                sizes.entry(meta.len()).or_default().push(entry.path());
+                sizes.entry(meta.len()).or_default().push(exact(entry.path()));
                 report.checked += 1;
             }
         }
@@ -509,6 +553,9 @@ pub fn duplicates(root: &Path, near: bool, cancel: &AtomicBool) -> Result<Scan> 
         for mut group in exact.into_values() {
             check(cancel)?;
             group.sort();
+            // Another name of the same file is no copy: deleting it frees nothing.
+            let mut seen = std::collections::HashSet::new();
+            group.retain(|p| identity(p).is_none_or(|id| seen.insert(id)));
             let p = group[0].clone();
             if group.len() > 1 {
                 report.groups.push((true, group));
@@ -542,6 +589,32 @@ pub fn duplicates(root: &Path, near: bool, cancel: &AtomicBool) -> Result<Scan> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[cfg(windows)]
+    fn a_folder_ending_with_a_dot_is_not_its_neighbour() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        fs::create_dir(p.join("data")).unwrap();
+        fs::write(p.join("data/only"), b"the only copy").unwrap();
+        let dotted = format!(r"\\?\{}\data.", p.display());
+        fs::create_dir(&dotted).unwrap();
+        fs::write(format!(r"{dotted}\other"), b"something else").unwrap();
+        let result = duplicates(p, false, &AtomicBool::new(false)).unwrap();
+        fs::remove_dir_all(dotted).unwrap();
+        assert_eq!((result.checked, result.groups.len()), (2, 0), "{:?}", result.groups);
+    }
+    #[test]
+    fn hard_links_of_one_file_are_not_copies() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path();
+        fs::write(p.join("one"), b"identical").unwrap();
+        fs::hard_link(p.join("one"), p.join("two")).unwrap();
+        let groups = || duplicates(p, false, &AtomicBool::new(false)).unwrap().groups;
+        assert!(groups().is_empty(), "{:?}", groups());
+        // A real copy next to them is still found, once.
+        fs::write(p.join("three"), b"identical").unwrap();
+        assert_eq!(groups()[0].1.len(), 2);
+    }
     #[test]
     fn copies() {
         let d = tempfile::tempdir().unwrap();

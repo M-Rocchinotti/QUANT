@@ -18,6 +18,7 @@ pub(super) fn mock() -> App {
     App {
         items: catalog(false),
         last: p.clone(),
+        unsaved: None,
         p,
         rx,
         a,
