@@ -1835,7 +1835,8 @@ pub fn thumbnail(file: &Path, cache: &Path) -> Result<PathBuf> {
 
 /// Opens a picture for the preview. FFmpeg reads the formats this app does not.
 pub fn open_picture(file: &Path) -> Result<image::DynamicImage> {
-    image::open(file).or_else(|_| {
+    // Upright, as the camera meant it. A plain open ignores the EXIF rotation.
+    pictures::read(file, |size, _, _| 3. * size).or_else(|_| {
         let out = hidden(Command::new(tool("ffmpeg.exe")))
             .args(["-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe"])
             .args(media_input_options(file))
@@ -2026,4 +2027,20 @@ fn rename_preserves_files() {
     assert_eq!(new, folder.join("Nový klip.mp4"));
     assert_eq!(fs::read(new).unwrap(), b"a");
     assert!(!old.exists());
+}
+
+#[test]
+fn a_turned_photo_is_previewed_upright() {
+    let dir = tempfile::tempdir().unwrap();
+    let photo = dir.path().join("photo.jpg");
+    let mut data = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new(&mut data)
+        .encode_image(&image::RgbImage::new(64, 32))
+        .unwrap();
+    // An EXIF block after the start marker: turn a quarter to the right.
+    let exif = b"\xFF\xE1\x00\x22Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+    data.splice(2..2, exif.iter().copied());
+    fs::write(&photo, data).unwrap();
+    let shown = open_picture(&photo).unwrap();
+    assert_eq!((shown.width(), shown.height()), (32, 64));
 }
