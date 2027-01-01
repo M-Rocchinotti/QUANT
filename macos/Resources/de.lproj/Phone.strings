@@ -56,6 +56,8 @@
 "The phone could not play the test tone." = "Der Testton konnte nicht abgespielt werden.";
 "Trusted HTTPS required." = "Eine vertrauenswürdige HTTPS-Verbindung ist erforderlich.";
 "Try again" = "Erneut versuchen";
+"Turn sound off" = "Ton ausschalten";
+"Turn sound on" = "Ton einschalten";
 "Type on PC" = "Auf dem Mac eingeben";
 "Use one line of up to 400 characters without control characters." = "Verwende eine Zeile mit höchstens 400 Zeichen ohne Steuerzeichen.";
 "Volume down" = "Leiser";
