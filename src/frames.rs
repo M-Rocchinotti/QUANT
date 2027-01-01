@@ -10,6 +10,8 @@ struct Decoder {
     native: Option<u64>,
     /// How far clockwise a phone video has to be turned to stand upright.
     turn: u32,
+    /// Width of a shown pixel to its height. Camcorders and DVDs use wide ones.
+    stretch: f32,
     last: i64,
     until: i64,
     eof: bool,
@@ -33,6 +35,12 @@ impl Decoder {
             let native = stored.as_ref().and_then(|m| m.GetUINT64(&MF_MT_FRAME_SIZE).ok());
             // The reader hands out frames as they are stored, not turned.
             let turn = stored.as_ref().and_then(|m| m.GetUINT32(&MF_MT_VIDEO_ROTATION).ok()).unwrap_or(0);
+            let shape = stored.as_ref().and_then(|m| m.GetUINT64(&MF_MT_PIXEL_ASPECT_RATIO).ok()).unwrap_or(0);
+            let (wide, tall) = ((shape >> 32) as u32, shape as u32);
+            let mut stretch = if wide > 0 && tall > 0 { wide as f32 / tall as f32 } else { 1. };
+            if matches!(turn, 90 | 270) {
+                stretch = stretch.recip();
+            }
             let mt = MFCreateMediaType().map_err(err)?;
             mt.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)
                 .map_err(err)?;
@@ -43,6 +51,7 @@ impl Decoder {
                 source,
                 native,
                 turn,
+                stretch,
                 last: -1,
                 until: 0,
                 eof: false,
@@ -195,11 +204,13 @@ fn turned(img: ColorImage, degrees: u32) -> ColorImage {
 }
 pub(super) struct Frames {
     request: Option<mpsc::Sender<i64>>,
-    output: mpsc::Receiver<Result<ColorImage>>,
+    /// Each frame comes with the shape of its pixels.
+    output: mpsc::Receiver<Result<(ColorImage, f32)>>,
     worker: Option<std::thread::JoinHandle<()>>,
     texture: Option<TextureHandle>,
     last: i64,
     failed: bool,
+    stretch: f32,
 }
 impl Drop for Frames {
     fn drop(&mut self) {
@@ -223,7 +234,7 @@ impl Frames {
                         at = newest;
                     }
                     if let Some(frame) = decoder.read(at)? {
-                        if tx.send(Ok(frame)).is_ok() {
+                        if tx.send(Ok((frame, decoder.stretch))).is_ok() {
                             ctx.request_repaint();
                         }
                     }
@@ -245,6 +256,7 @@ impl Frames {
             texture: None,
             last: -1,
             failed: false,
+            stretch: 1.,
         }
     }
     pub(super) fn paint(&mut self, ui: &mut Ui, r: Rect, seconds: f64) -> bool {
@@ -254,7 +266,8 @@ impl Frames {
             let _ = self.request.as_ref().unwrap().send(at);
         }
         match self.output.try_recv() {
-            Ok(Ok(img)) => {
+            Ok(Ok((img, stretch))) => {
+                self.stretch = stretch;
                 if let Some(tex) = &mut self.texture {
                     tex.set(img, TextureOptions::LINEAR)
                 } else {
@@ -269,7 +282,7 @@ impl Frames {
             return false;
         }
         if let Some(tex) = &self.texture {
-            let d = tex.size_vec2();
+            let d = tex.size_vec2() * vec2(self.stretch, 1.);
             let size = d * (r.width() / d.x).min(r.height() / d.y);
             ui.painter().image(
                 tex.id(),
@@ -334,6 +347,48 @@ fn turned_phone_videos_stand_upright() {
                 assert!(close, "{angle} at {x},{y}: {ours:?} {wanted:?}");
             }
         }
+        MFShutdown().unwrap();
+        if com {
+            CoUninitialize()
+        }
+    }
+}
+
+#[test]
+fn wide_pixels_are_shown_wide() {
+    let dir = tempfile::tempdir().unwrap();
+    let video = dir.path().join("camcorder.mp4");
+    let made = quant::engine::hidden(std::process::Command::new(quant::engine::tool("ffmpeg.exe")))
+        .args(["-v", "error", "-f", "lavfi", "-i", "color=red:s=480x360:r=5:d=1", "-vf", "setsar=4/3", "-c:v", "libx264", "-pix_fmt", "yuv420p"])
+        .arg(&video)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() };
+    unsafe { MFStartup(MF_VERSION, 0).unwrap() };
+    let ctx = Context::default();
+    let mut frames = Frames::start(video, ctx.clone());
+    let area = Rect::from_min_size(Pos2::ZERO, vec2(800., 800.));
+    let start = std::time::Instant::now();
+    loop {
+        let out = ctx.run(Default::default(), |ctx| {
+            CentralPanel::default().show(ctx, |ui| assert!(frames.paint(ui, area, 0.)));
+        });
+        // The picture is a textured mesh of four points.
+        let picture = out.shapes.iter().find_map(|s| match &s.shape {
+            eframe::egui::Shape::Mesh(mesh) if mesh.vertices.len() == 4 => Some(mesh.calc_bounds()),
+            _ => None,
+        });
+        if frames.texture.is_some() && let Some(picture) = picture {
+            let shape = picture.width() / picture.height();
+            assert!((shape - 16. / 9.).abs() < 0.01, "{shape}");
+            break;
+        }
+        assert!(start.elapsed() < std::time::Duration::from_secs(10));
+        std::thread::sleep(std::time::Duration::from_millis(15));
+    }
+    drop(frames);
+    unsafe {
         MFShutdown().unwrap();
         if com {
             CoUninitialize()
