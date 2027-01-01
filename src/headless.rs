@@ -650,6 +650,8 @@ fn colour_pickers_stay_open() {
             });
         }
         assert!(ctx.memory(|m| m.any_popup_open()), "{place:?}");
+        // The side bar already shows the colour in the open picker.
+        assert_eq!(ctx.data(|d| d.get_temp(Id::new("shown-design"))).unwrap_or(false), bar, "{place:?}");
     }
 }
 #[test]
