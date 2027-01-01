@@ -3440,6 +3440,7 @@ fn journey() {
         }
     }
     println!("END");
+}
 /// Every question of the percent page fits into the narrowest normal window.
 #[test]
 fn percent_questions_fit_a_narrow_window() {
