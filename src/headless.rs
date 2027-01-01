@@ -236,6 +236,8 @@ fn preview() {
             ("activity", 0),
             ("settings", 0),
             ("look", 0),
+            ("bar-designs", 0),
+            ("bar-values", 0),
             ("screenshot", 0),
             ("tool", 0),
             ("file", 0),
@@ -637,6 +639,11 @@ fn preview() {
                         ..Default::default()
                     },
                     |ctx| {
+                        // from sidebar/design.rs: far down on the page of the look
+                        if name.starts_with("bar-") {
+                            CentralPanel::default().show(ctx, |ui| sidebar::design::demo(ui, a.p.en, name == "bar-values"));
+                            return;
+                        }
                         a.draw(ctx);
                         if name == "updated" {
                             a.updates.tick(ctx, a.p.en, false, false);
@@ -652,6 +659,32 @@ fn preview() {
                     .unwrap();
             }
         }
+    }
+}
+/// The colours on the page of the look open a picker that stays open.
+#[test]
+fn colour_pickers_stay_open() {
+    let (size, button) = (vec2(476., 300.), PointerButton::Primary);
+    for (place, bar) in [(pos2(448., 99.), false), (pos2(444., 77.), true), (pos2(444., 113.), true)] {
+        let mut a = mock();
+        (a.page, a.record.look_page, a.p.free_size) = ("settings".into(), true, false);
+        let ctx = a.a.ctx.clone();
+        let modifiers = Modifiers::default();
+        let press = |pressed| vec![eframe::egui::Event::PointerMoved(place), eframe::egui::Event::PointerButton { pos: place, button, pressed, modifiers }];
+        for events in [vec![], vec![], press(true), press(false), vec![], vec![], vec![]] {
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), events, ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                if bar {
+                    popup::begin_frame(ctx, true);
+                    CentralPanel::default().show(ctx, |ui| sidebar::design::demo(ui, true, true));
+                } else {
+                    a.draw(ctx);
+                }
+            });
+        }
+        assert!(ctx.memory(|m| m.any_popup_open()), "{place:?}");
+        // The side bar already shows the colour in the open picker.
+        assert_eq!(ctx.data(|d| d.get_temp(Id::new("shown-design"))).unwrap_or(false), bar, "{place:?}");
     }
 }
 #[test]

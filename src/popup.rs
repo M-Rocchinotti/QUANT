@@ -493,6 +493,12 @@ fn spectrum(ui: &mut Ui, area: Rect, c: &mut Colour) {
     }
 }
 
+/// The colour in the open picker of this button, before it is applied.
+pub fn picked(ui: &Ui, key: impl std::hash::Hash) -> Option<[u8; 3]> {
+    let id = ui.id().with(("colour", key));
+    let open = ui.memory(|m| m.is_popup_open(id));
+    open.then(|| ui.data(|d| d.get_temp::<Colour>(id))).flatten().map(|c| srgb(c.hsv))
+}
 pub fn color_button(ui: &mut Ui, key: impl std::hash::Hash, rgb: &mut [u8; 3]) -> bool {
     let id = ui.id().with(("colour", key));
     let en = english(ui);

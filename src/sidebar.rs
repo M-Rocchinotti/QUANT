@@ -2,6 +2,7 @@
 //! opens a small grid of chosen tools above all windows, also while QUANT is in the tray.
 //! On request the tools stay visible all the time, as a strip or in the middle as a grid.
 use super::*;
+use design::{Design, Tiles};
 use desktop::{drawing, main_display, paint, scale_at, write_on};
 use layout::tr;
 use std::ptr::{null, null_mut};
@@ -14,6 +15,8 @@ use windows_sys::Win32::{
     },
 };
 
+pub mod design;
+
 /// Asks the thread of the bar to open or close the list.
 const TOGGLE: u32 = WM_APP + 1;
 const SETTINGS: &str = "sidebar";
@@ -21,13 +24,8 @@ const SETTINGS: &str = "sidebar";
 const MORE: &str = "tools";
 /// Handle size at 100 % scale.
 const HANDLE: (i32, i32) = (14, 84);
-/// Side of a square, the space between them and around them, and the line with the name.
-const SQUARE: i32 = 52;
-const GAP: i32 = 6;
-const PAD: i32 = 12;
-const NAME: i32 = 30;
-/// Squares next to each other. A very long list gets more.
-const COLUMNS: usize = 3;
+/// Space between the open bar and the edge of the screen.
+const MARGIN: i32 = 6;
 /// A drop this close to an edge sticks to it.
 const SNAP: i32 = 60;
 
@@ -85,6 +83,24 @@ impl Spot {
     }
 }
 
+/// How the squares are arranged, in the open list and when they are always visible.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+enum Form {
+    /// One line along the edge of the screen.
+    Line,
+    Row,
+    Column,
+    Grid,
+}
+impl Form {
+    const ALL: [(Self, &str, &str); 4] = [
+        (Self::Line, "V řadě podél kraje", "In a line along the edge"),
+        (Self::Row, "Vedle sebe", "Side by side"),
+        (Self::Column, "Pod sebou", "Below each other"),
+        (Self::Grid, "Mřížka", "Grid"),
+    ];
+}
+
 /// The bar keeps its own file, as the main window does nothing while it is hidden.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default)]
@@ -96,6 +112,12 @@ struct Settings {
     spot: Option<Spot>,
     /// The tools stay visible, without a handle.
     always: bool,
+    form: Form,
+    /// Squares next to each other in the grid. A very long list gets more.
+    columns: usize,
+    design: Design,
+    /// The last design with own values.
+    own: Option<Design>,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -103,7 +125,7 @@ impl Default for Settings {
             "screenshot", "capture", "clipping", "ocr", "translate", "finder", "mixer", "microphone", "watch",
             "clicker", "clipboard",
         ];
-        Self { on: false, tools: tools.map(str::to_owned).to_vec(), at: None, spot: None, always: false }
+        Self { on: false, tools: tools.map(str::to_owned).to_vec(), at: None, spot: None, always: false, form: Form::Line, columns: 3, design: Design::default(), own: None }
     }
 }
 struct Shared {
@@ -111,8 +133,12 @@ struct Shared {
     en: bool,
     thread: u32,
     started: bool,
+    /// The file is older than the settings, as the mouse still moves a slider.
+    unsaved: bool,
+    /// Shown instead of the saved design while the user picks a colour.
+    preview: Option<Design>,
 }
-static SHARED: Mutex<Shared> = Mutex::new(Shared { settings: None, en: false, thread: 0, started: false });
+static SHARED: Mutex<Shared> = Mutex::new(Shared { settings: None, en: false, thread: 0, started: false, unsaved: false, preview: None });
 impl Shared {
     fn settings(&mut self) -> &mut Settings {
         self.settings.get_or_insert_with(|| load(&dir()))
@@ -120,7 +146,10 @@ impl Shared {
 }
 fn load(folder: &Path) -> Settings {
     // From main.rs: keeps every value that still reads and a copy of a damaged file.
-    super::read_file(&folder.join(format!("{SETTINGS}.json")))
+    let mut settings: Settings = super::read_file(&folder.join(format!("{SETTINGS}.json")));
+    settings.design = settings.design.safe();
+    settings.own = settings.own.map(Design::safe);
+    settings
 }
 /// Changes the settings, saves them and shows the result.
 fn change(app: &AppHandle, work: impl FnOnce(&mut Settings)) -> Result<()> {
@@ -128,6 +157,7 @@ fn change(app: &AppHandle, work: impl FnOnce(&mut Settings)) -> Result<()> {
     let settings = shared.settings();
     work(settings);
     let saved = if app.hwnd == 0 { Ok(()) } else { write(SETTINGS, settings) };
+    shared.unsaved = false;
     wake(app, &mut shared, false);
     saved
 }
@@ -209,7 +239,46 @@ pub fn switch_ui(ui: &mut Ui, app: &AppHandle, en: bool) -> Result<()> {
         let spot = Spot::ALL.iter().map(|s| s.0).find(|s| name(*s) == picked);
         return change(app, |s| s.spot = spot);
     }
+    let mut picked = format!("{:?}", now.form);
+    let choices = Form::ALL.map(|(f, cs, english)| (format!("{f:?}"), tr(en, cs, english).to_owned()));
+    controls::dropdown(ui, "side-bar-form", tr(en, "Uspořádání nástrojů", "Arrangement of the tools"), &mut picked, &choices);
+    let form = Form::ALL.iter().map(|f| f.0).find(|f| format!("{f:?}") == picked).unwrap_or(now.form);
+    if form != now.form {
+        return change(app, |s| s.form = form);
+    }
+    let mut columns = now.columns;
+    if form == Form::Grid {
+        controls::number(ui, tr(en, "Nástrojů vedle sebe", "Tools next to each other"), &mut columns, 2, 12);
+    }
+    let (mut design, mut own) = (now.design.clone(), now.own.clone());
+    if let Some(shown) = design::settings_ui(ui, en, &mut design, &mut own) {
+        let mut shared = SHARED.lock().unwrap();
+        if shared.preview.as_ref() != Some(&shown) {
+            shared.preview = Some(shown);
+            wake(app, &mut shared, false);
+        }
+    }
+    if (&design, &own, columns) != (&now.design, &now.own, now.columns) {
+        // The bar follows at once. The file waits until the mouse lets a slider go.
+        let mut shared = SHARED.lock().unwrap();
+        let settings = shared.settings();
+        (settings.design, settings.own, settings.columns) = (design, own, columns);
+        shared.unsaved = true;
+        wake(app, &mut shared, false);
+    }
+    let waiting = SHARED.lock().unwrap().unsaved;
+    if waiting && !ui.input(|i| i.pointer.any_down()) {
+        return change(app, |_| {});
+    }
     Ok(())
+}
+
+/// The bar has its saved design again when no colour is being picked.
+pub fn end_preview(app: &AppHandle) {
+    let mut shared = SHARED.lock().unwrap();
+    if shared.preview.take().is_some() {
+        wake(app, &mut shared, false);
+    }
 }
 
 /// The display with this point, or the main one.
@@ -264,27 +333,28 @@ fn corner(side: Option<Side>, [x, y]: [i32; 2], r: RECT, (w, h): (i32, i32), gap
         },
     }
 }
-/// Columns and rows of a strip along an edge. It wraps when it gets too long.
-fn strip(count: usize, side: Side, area: RECT, scale: f32) -> (usize, usize) {
-    let step = ((SQUARE + GAP) as f32 * scale) as i32;
-    let fit = |length: i32, extra: i32| ((length * 9 / 10 - (extra as f32 * scale) as i32) / step.max(1)).max(1) as usize;
-    if matches!(side, Side::Left | Side::Right) {
-        let columns = count.div_ceil(fit(area.bottom - area.top, PAD + NAME));
-        (columns, count.div_ceil(columns))
+/// Columns and rows of the squares on an edge, or in the open without one. A line
+/// wraps when it is longer than the display.
+fn arrange(count: usize, side: Option<Side>, area: RECT, scale: f32, s: &Settings) -> (usize, usize) {
+    let design = &s.design;
+    let fit = |length: i32, extra: i32, step: i32| {
+        ((length * 9 / 10 - (extra as f32 * scale) as i32) / ((step as f32 * scale) as i32).max(1)).max(1) as usize
+    };
+    let high = fit(area.bottom - area.top, design.pad + design.foot(), design.tall + design.down);
+    let wide = fit(area.right - area.left, 2 * design.pad, design.wide + design.across);
+    let column = match s.form {
+        Form::Line => matches!(side, Some(Side::Left | Side::Right)),
+        form => form == Form::Column,
+    };
+    let columns = if s.form == Form::Grid {
+        count.div_ceil(high).max(s.columns.clamp(1, wide).min(count))
+    } else if column {
+        count.div_ceil(high)
     } else {
-        let rows = count.div_ceil(fit(area.right - area.left, 2 * PAD));
-        (count.div_ceil(rows), rows)
-    }
-}
-/// Columns and rows for all squares, so that they fit on the display.
-fn grid(count: usize, height: i32, scale: f32) -> (usize, usize) {
-    let step = ((SQUARE + GAP) as f32 * scale) as i32;
-    let space = height * 9 / 10 - ((PAD + NAME) as f32 * scale) as i32;
-    let most = (space / step.max(1)).max(1) as usize;
-    let columns = count.div_ceil(most).max(COLUMNS.min(count));
+        count.div_ceil(count.div_ceil(wide))
+    };
     (columns, count.div_ceil(columns))
 }
-
 /// Draws SVG shapes as premultiplied BGRA pixels.
 fn render(shapes: String, (w, h): (i32, i32), scale: f32) -> Option<Vec<u8>> {
     let (width, height) = (w as f32 / scale, h as f32 / scale);
@@ -339,6 +409,21 @@ struct Bar {
     /// The window that had the focus before the list opened.
     before: HWND,
 }
+/// Measures of the open list in pixels.
+#[derive(Clone, Copy)]
+struct Sizes {
+    pad: i32,
+    wide: i32,
+    tall: i32,
+    across: i32,
+    down: i32,
+}
+impl Sizes {
+    /// Top left corner of the tile in this column and row.
+    fn at(self, column: usize, row: usize) -> (i32, i32) {
+        (self.pad + column as i32 * (self.wide + self.across), self.pad + row as i32 * (self.tall + self.down))
+    }
+}
 impl Bar {
     fn create(app: &AppHandle, settings: Settings, en: bool) -> Option<Box<Self>> {
         unsafe {
@@ -373,6 +458,12 @@ impl Bar {
     fn px(&self, n: i32) -> i32 {
         (n as f32 * self.scale) as i32
     }
+    /// Tiles and the spaces between them, in pixels.
+    fn sizes(&self) -> Sizes {
+        let design = &self.settings.design;
+        let px = |n| self.px(n);
+        Sizes { pad: px(design.pad), wide: px(design.wide), tall: px(design.tall), across: px(design.across), down: px(design.down) }
+    }
     fn ids(&self) -> impl Iterator<Item = &str> {
         self.settings.tools.iter().map(String::as_str).chain([MORE])
     }
@@ -397,7 +488,7 @@ impl Bar {
         let (side, at) = home(&self.settings, area, self.px(SNAP));
         let image = if self.listed() { self.list(side, area) } else { self.handle(side.unwrap_or(Side::Right)) };
         let Some((w, h, pixels)) = image else { return };
-        let gap = if self.listed() { self.px(GAP) } else { 0 };
+        let gap = if self.listed() { self.px(MARGIN) } else { 0 };
         paint(self.window, w, h, &pixels, Some(corner(side, at, area, (w, h), gap)));
         let shown = self.open || self.settings.on && !(self.settings.always && self.hidden);
         unsafe { ShowWindow(self.window, if shown { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
@@ -406,16 +497,7 @@ impl Bar {
         let first = matches!(side, Side::Left | Side::Top);
         let flat = matches!(side, Side::Top | Side::Bottom);
         let (w, h) = (self.px(HANDLE.0), self.px(HANDLE.1));
-        // A slim pill on the edge. It grows a little under the mouse.
-        let wide = if self.hover.is_some() { 14. } else { 9. };
-        let opacity = if self.hover.is_some() { 0.98 } else { 0.8 };
-        // The outer half of the pill lies outside the window.
-        let start = if first { -12.5 } else { 14.5 - wide };
-        let line = if first { wide / 2. - 1.5 } else { 14. - wide / 2. - 1.5 };
-        let shape = format!(
-            r##"<rect x="{start}" y=".5" width="{}" height="83" rx="8" fill="#151518" fill-opacity="{opacity}" stroke="#fff" stroke-opacity=".18"/><rect x="{line}" y="26" width="3" height="32" rx="1.5" fill="#62ebac"/>"##,
-            wide + 12.,
-        );
+        let shape = self.settings.design.handle(first, self.hover.is_some());
         if flat {
             // The same pill on its side.
             let turned = format!(r#"<g transform="matrix(0 1 1 0 0 0)">{shape}</g>"#);
@@ -434,12 +516,15 @@ impl Bar {
         if let Some(i) = self.hover {
             self.add_square(&mut out, w, i, true);
         }
+        if !self.settings.design.names {
+            return Some((w, h, out));
+        }
         let name = self.name(self.hover);
         // A single column has room for two short lines.
         let narrow = self.shape.0 == 1;
-        let (margin, size, lines) = if narrow { (3, 10.5, DT_WORDBREAK) } else { (PAD, 12., DT_SINGLELINE) };
-        let area = RECT { left: self.px(margin), top: h - self.px(NAME), right: w - self.px(margin), bottom: h };
-        write_on(&mut out, (w, h), area, &name, size * self.scale, lines)?;
+        let (margin, size, lines) = if narrow { (3, 10.5, DT_WORDBREAK) } else { (self.settings.design.pad, 12., DT_SINGLELINE) };
+        let area = RECT { left: self.px(margin), top: h - self.px(self.settings.design.foot()), right: w - self.px(margin), bottom: h };
+        write_on(&mut out, (w, h), area, &name, size * self.scale, lines, self.settings.design.ink())?;
         Some((w, h, out))
     }
     /// The line below the squares. The first nine tools also have a number key.
@@ -451,67 +536,67 @@ impl Bar {
             None => tr(self.en, "Všechny nástroje", "All tools"),
         };
         // The keys need the focus, which tools that are always visible never take.
-        if i < 9 && self.open { format!("{}  ·  {title}", i + 1) } else { title.into() }
+        if i >= 9 || !self.open {
+            return title.into();
+        }
+        // The dot would stand alone at the end of a short line.
+        let dot = if self.shape.0 == 1 { ". " } else { "  ·  " };
+        format!("{}{dot}{title}", i + 1)
     }
     fn plain_list(&mut self, side: Option<Side>, area: RECT) -> Option<(i32, i32, Vec<u8>)> {
         let count = self.ids().count();
-        self.shape = match side {
-            Some(side) if self.pinned() => strip(count, side, area, self.scale),
-            _ => grid(count, area.bottom - area.top, self.scale),
-        };
+        self.shape = arrange(count, side, area, self.scale, &self.settings);
         let (columns, rows) = self.shape;
-        let (pad, gap, square) = (self.px(PAD), self.px(GAP), self.px(SQUARE));
-        let w = 2 * pad + columns as i32 * (square + gap) - gap;
-        let h = pad + rows as i32 * (square + gap) - gap + self.px(NAME);
+        let s = self.sizes();
+        let w = 2 * s.pad + columns as i32 * (s.wide + s.across) - s.across;
+        let h = s.pad + rows as i32 * (s.tall + s.down) - s.down + self.px(self.settings.design.foot());
         // One backdrop, so the gaps catch the mouse as well.
-        let mut out = render(
-            r##"<rect x=".5" y=".5" width="{w}" height="{h}" rx="18" fill="#0b0b0e" fill-opacity=".97" stroke="#fff" stroke-opacity=".12"/>"##
-                .replace("{w}", &(w as f32 / self.scale - 1.).to_string())
-                .replace("{h}", &(h as f32 / self.scale - 1.).to_string()),
-            (w, h),
-            self.scale,
-        )?;
+        let shape = self.settings.design.backdrop(w as f32 / self.scale, h as f32 / self.scale);
+        let mut out = render(shape, (w, h), self.scale)?;
         (0..count).for_each(|i| self.add_square(&mut out, w, i, false));
         Some((w, h, out))
     }
-    /// Draws one square over the picture of the list, which is `w` pixels wide.
+    /// Draws one tile over the picture of the list, which is `w` pixels wide.
     fn add_square(&self, out: &mut [u8], w: i32, i: usize, lit: bool) {
         let Some(id) = self.ids().nth(i) else { return };
         let Some(mut shapes) = drawing(id) else { return };
-        // The same white mark as in the menu of the window.
-        let (fill, ink, accent) = if lit { ("#ecebf1", "#0b0b0e", "#0b0b0e") } else { ("#17171b", "#dcdce3", "#62ebac") };
-        let side = self.px(SQUARE);
+        let design = &self.settings.design;
         let own = own_pictures::get(id);
         if own.is_some() {
             shapes.clear();
         }
-        let picture = format!(
-            r##"<rect x=".5" y=".5" width="{0}" height="{0}" rx="11" fill="{fill}" stroke="#fff" stroke-opacity=".08"/><g transform="translate(14 14)" color="{accent}" fill="none" stroke="{ink}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">{shapes}</g>"##,
-            SQUARE - 1,
-        );
-        let Some(mut pixels) = render(picture, (side, side), self.scale) else { return };
+        let s = self.sizes();
+        // A colourful tile grows into the space around it instead of a mark.
+        let edge = if lit && design.tiles == Tiles::Colour { s.across.min(s.down).min(2 * s.pad).min(self.px(10)) / 2 } else { 0 };
+        let (wide, tall) = (s.wide + 2 * edge, s.tall + 2 * edge);
+        let picture = design.tile(i, id, &shapes, lit, (wide as f32 / self.scale, tall as f32 / self.scale));
+        let Some(mut pixels) = render(picture, (wide, tall), self.scale) else { return };
         if let Some(own) = own {
-            // The mark around an own picture is a white frame.
-            let edge = self.px(if lit { 3 } else { 0 }) as f32;
-            let Some(mut map) = resvg::tiny_skia::Pixmap::new(side as u32, side as u32) else { return };
-            let _ = own_pictures::draw(&mut map, &own, (edge, edge), side as f32 - 2. * edge, 11. * self.scale - edge);
+            // The mark around an own picture is a frame.
+            let frame = if lit && design.tiles != Tiles::Colour { self.px(3) as f32 } else { 0. };
+            let Some(mut map) = resvg::tiny_skia::Pixmap::new(wide as u32, tall as u32) else { return };
+            // The picture stays square in the middle of a long tile.
+            let side = wide.min(tall) as f32;
+            let at = ((wide as f32 - side) / 2. + frame, (tall as f32 - side) / 2. + frame);
+            let round = side * design.round as f32 / 100.;
+            let _ = own_pictures::draw(&mut map, &own, at, side - 2. * frame, (round - frame).max(0.));
             over(&mut pixels, &bgra(&map));
         }
-        let (pad, step) = (self.px(PAD), side + self.px(GAP));
-        let (x, y) = (pad + (i % self.shape.0) as i32 * step, pad + (i / self.shape.0) as i32 * step);
-        for (row, line) in pixels.chunks_exact(side as usize * 4).enumerate() {
+        let (x, y) = s.at(i % self.shape.0, i / self.shape.0);
+        let (x, y) = (x - edge, y - edge);
+        for (row, line) in pixels.chunks_exact(wide as usize * 4).enumerate() {
             let start = (((y + row as i32) * w + x) * 4) as usize;
             over(&mut out[start..start + line.len()], line);
         }
     }
     /// The tile under a point inside the list.
     fn hit(&self, x: i32, y: i32) -> Option<usize> {
-        let (pad, gap, size) = (self.px(PAD), self.px(GAP), self.px(SQUARE));
-        let along = |n: i32, most: usize| {
-            let i = usize::try_from((n - pad).div_euclid(size + gap)).ok()?;
-            (i < most && (n - pad).rem_euclid(size + gap) < size).then_some(i)
+        let s = self.sizes();
+        let along = |n: i32, most: usize, size: i32, gap: i32| {
+            let i = usize::try_from((n - s.pad).div_euclid(size + gap)).ok()?;
+            (i < most && (n - s.pad).rem_euclid(size + gap) < size).then_some(i)
         };
-        let i = along(x, self.shape.0)? + along(y, self.shape.1)? * self.shape.0;
+        let i = along(x, self.shape.0, s.wide, s.across)? + along(y, self.shape.1, s.tall, s.down)? * self.shape.0;
         (i <= self.settings.tools.len()).then_some(i)
     }
     fn show(&mut self, open: bool) {
@@ -814,7 +899,11 @@ fn run(app: AppHandle, open: bool) {
             }
             let (settings, en) = {
                 let mut shared = SHARED.lock().unwrap();
-                (shared.settings().clone(), shared.en)
+                let mut settings = shared.settings().clone();
+                if let Some(design) = &shared.preview {
+                    settings.design = design.clone();
+                }
+                (settings, shared.en)
             };
             if bar.settings != settings || bar.en != en || bar.pictures != own_pictures::version() {
                 bar.adopt(settings, en);
@@ -858,16 +947,12 @@ fn every_place_is_inside_the_screen() {
     let (left, middle, right, top, bottom) = (106, 860, 1614, 56, 984);
     assert_eq!(all, [(left, top), (middle, top), (right, top), (left, 520), (right, 520), (left, bottom), (middle, bottom), (right, bottom)]);
     // A strip follows its edge and wraps when it is too long.
-    assert_eq!(strip(12, Side::Top, area, 1.), (12, 1));
-    assert_eq!(strip(12, Side::Right, area, 1.), (1, 12));
-    assert_eq!(strip(12, Side::Left, area, 1.5), (2, 6));
-    assert_eq!(strip(60, Side::Bottom, area, 1.), (20, 3));
 }
 /// Settings of an older QUANT keep their tools and their place.
 #[test]
 fn older_settings_still_work() {
     let old: Settings = serde_json::from_str(r#"{"on":true,"tools":["ocr"],"at":[5,300]}"#).unwrap();
-    assert_eq!(old, Settings { on: true, tools: vec!["ocr".into()], at: Some([5, 300]), spot: None, always: false });
+    assert_eq!(old, Settings { on: true, tools: vec!["ocr".into()], at: Some([5, 300]), spot: None, always: false, ..Default::default() });
 }
 #[test]
 fn every_press_is_a_new_click() {
@@ -876,12 +961,29 @@ fn every_press_is_a_new_click() {
     let seen = [true, false, true, true, false, true].map(|down| new_click(&mut held, down));
     assert_eq!(seen, [false, false, true, false, false, true]);
 }
+/// The open list and the tools that are always visible have the same arrangement.
 #[test]
-fn many_tools_use_more_columns() {
-    assert_eq!(grid(1, 1080, 1.), (1, 1));
-    assert_eq!(grid(12, 1080, 1.), (3, 4));
-    assert_eq!(grid(100, 1080, 1.), (7, 15));
-    assert_eq!(grid(5, 80, 2.), (5, 1));
+fn the_tools_are_arranged_as_chosen() {
+    let of = |form, columns, count, side, scale| {
+        let now = Settings { form, columns, ..Default::default() };
+        let shape = arrange(count, side, FULL, scale, &now);
+        assert_eq!(shape, arrange(count, side, FULL, scale, &Settings { on: true, always: true, ..now }));
+        shape
+    };
+    let (top, right) = (Some(Side::Top), Some(Side::Right));
+    assert_eq!(of(Form::Line, 3, 12, top, 1.), (12, 1));
+    assert_eq!(of(Form::Line, 3, 12, right, 1.), (1, 12));
+    assert_eq!(of(Form::Line, 3, 12, None, 1.), (12, 1));
+    assert_eq!(of(Form::Row, 3, 12, right, 1.), (12, 1));
+    assert_eq!(of(Form::Column, 3, 12, top, 1.), (1, 12));
+    // Longer than the display.
+    assert_eq!(of(Form::Line, 3, 12, right, 1.5), (2, 6));
+    assert_eq!(of(Form::Line, 3, 60, top, 1.), (20, 3));
+    assert_eq!(of(Form::Grid, 3, 12, right, 1.), (3, 4));
+    assert_eq!(of(Form::Grid, 5, 12, top, 1.), (5, 3));
+    assert_eq!(of(Form::Grid, 3, 1, right, 1.), (1, 1));
+    assert_eq!(of(Form::Grid, 3, 100, right, 1.), (7, 15));
+    assert_eq!(of(Form::Grid, 99, 100, right, 1.), (29, 4));
 }
 #[cfg(test)]
 const FULL: RECT = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
@@ -889,15 +991,15 @@ const FULL: RECT = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
 #[test]
 fn squares_are_where_the_mouse_finds_them() {
     let app = headless::mock().a;
-    let mut bar = Bar::create(&app, Settings::default(), true).unwrap();
+    let mut bar = Bar::create(&app, Settings { form: Form::Grid, ..Default::default() }, true).unwrap();
     for scale in [1., 1.5] {
         (bar.scale, bar.plain, bar.hover) = (scale, None, None);
         let (w, h, plain) = bar.list(None, FULL).unwrap();
         let count = bar.ids().count();
         assert_eq!((count, bar.shape), (12, (3, 4)));
         for i in 0..count {
-            let at = |n: usize| bar.px(PAD) + n as i32 * (bar.px(SQUARE) + bar.px(GAP)) + 10;
-            let (x, y) = (at(i % 3), at(i / 3));
+            let (x, y) = bar.sizes().at(i % 3, i / 3);
+            let (x, y) = (x + 10, y + 10);
             assert_eq!(bar.hit(x, y), Some(i));
             bar.hover = Some(i);
             let lit = bar.list(None, FULL).unwrap().2;
@@ -911,6 +1013,71 @@ fn squares_are_where_the_mouse_finds_them() {
             let (w, h, mut pixels) = bar.list(None, FULL).unwrap();
             pixels.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
             image::RgbaImage::from_raw(w as u32, h as u32, pixels).unwrap().save(Path::new(&folder).join(format!("bar-{scale}.png"))).unwrap();
+        }
+    }
+    unsafe { SetWindowLongPtrW(bar.window, GWLP_USERDATA, 0) };
+    unsafe { DestroyWindow(bar.window) };
+}
+/// The open column has room for the number key and the name.
+/// `QUANT_TILES` saves the names below each other.
+#[test]
+fn names_fit_below_one_column() {
+    let app = headless::mock().a;
+    let mut bar = Bar::create(&app, Settings::default(), true).unwrap();
+    (bar.open, bar.scale) = (true, 1.);
+    let mut names = vec![];
+    let mut width = 0;
+    for i in 0..bar.ids().count() {
+        bar.hover = Some(i);
+        let (w, h, pixels) = bar.list(Some(Side::Right), FULL).unwrap();
+        assert_eq!(bar.shape, (1, 12));
+        width = w;
+        names.extend_from_slice(&pixels[((h - bar.px(30)) * w * 4) as usize..]);
+    }
+    if let Some(folder) = std::env::var_os("QUANT_TILES") {
+        let high = names.len() as u32 / 4 / width as u32;
+        image::RgbaImage::from_raw(width as u32, high, names).unwrap().save(Path::new(&folder).join("names.png")).unwrap();
+    }
+    unsafe { SetWindowLongPtrW(bar.window, GWLP_USERDATA, 0) };
+    unsafe { DestroyWindow(bar.window) };
+}
+/// Every ready design finds its squares again and keeps the number of them.
+/// `QUANT_TILES` saves the pictures over a light and a dark ground.
+#[test]
+fn every_design_is_drawn_and_hit() {
+    let app = headless::mock().a;
+    let mut bar = Bar::create(&app, Settings { on: true, always: true, ..Default::default() }, true).unwrap();
+    // Long tiles, high tiles and far apart in one direction only.
+    let own = [
+        Design { wide: 130, tall: 36, across: 2, down: 20, round: 50, ..Default::default() },
+        Design { wide: 36, tall: 110, across: 30, down: 0, pad: 0, tiles: Tiles::Colour, ..Default::default() },
+    ];
+    let own = own.map(|d| (d, "", "own"));
+    for (n, (design, _, name)) in Design::ready().into_iter().chain(own).enumerate() {
+        for (scale, side) in [(1., Some(Side::Bottom)), (1.5, Some(Side::Right)), (2., None)] {
+            (bar.settings.design, bar.scale, bar.plain, bar.hover) = (design.clone(), scale, None, None);
+            let (w, h, plain) = bar.list(side, FULL).unwrap();
+            assert!(w <= FULL.right && h <= FULL.bottom && plain.len() == (w * h * 4) as usize);
+            // Colours are premultiplied, so none is brighter than its opacity.
+            assert!(plain.chunks_exact(4).all(|p| p[0].max(p[1]).max(p[2]) <= p[3]), "{name}");
+            let s = bar.sizes();
+            for i in 0..bar.ids().count() {
+                let (x, y) = s.at(i % bar.shape.0, i / bar.shape.0);
+                assert_eq!(bar.hit(x + s.wide / 2, y + s.tall / 2), Some(i), "{name}");
+                bar.hover = Some(i);
+                assert_ne!(bar.list(side, FULL).unwrap().2, plain, "{name} {i}");
+            }
+            if let Some(folder) = std::env::var_os("QUANT_TILES") {
+                bar.hover = Some(4);
+                let (_, _, mut pixels) = bar.list(side, FULL).unwrap();
+                for p in pixels.chunks_exact_mut(4) {
+                    p.swap(0, 2);
+                    let alpha = u32::from(p[3]).max(1);
+                    p[..3].iter_mut().for_each(|v| *v = (u32::from(*v) * 255 / alpha).min(255) as u8);
+                }
+                let name = format!("design-{n}-{}.png", scale * 10.);
+                image::RgbaImage::from_raw(w as u32, h as u32, pixels).unwrap().save(Path::new(&folder).join(name)).unwrap();
+            }
         }
     }
     unsafe { SetWindowLongPtrW(bar.window, GWLP_USERDATA, 0) };
@@ -942,7 +1109,7 @@ fn side_bar_on_screen() {
     wait(900);
     bar.show(true);
     wait(1100);
-    let (x, y) = (bar.px(PAD + SQUARE + GAP + 20), bar.px(PAD + 20));
+    let (x, y) = (bar.px(12 + 20), bar.px(12 + 52 + 6 + 20));
     let place = ((y << 16) | x) as isize;
     let send = |bar: &Bar, msg, w| unsafe { SendMessageW(bar.window, msg, w, place) };
     // The second half of a double click on the handle picks nothing.
@@ -1107,8 +1274,8 @@ fn visible_tools_on_screen() {
         }
     }
     bar.adopt(Settings { spot: Some(Spot::Top), ..settings.clone() }, true);
-    let step = bar.px(SQUARE) + bar.px(GAP);
-    let point = ((bar.px(PAD + 20) << 16) | (bar.px(PAD + 20) + 3 * step)) as isize;
+    let step = bar.sizes().at(1, 0).0 - bar.sizes().pad;
+    let point = ((bar.px(12 + 20) << 16) | (bar.px(12 + 20) + 3 * step)) as isize;
     let send = |bar: &Bar, msg| unsafe { SendMessageW(bar.window, msg, 0, point) };
     send(&bar, WM_LBUTTONDOWN);
     send(&bar, WM_LBUTTONUP);
@@ -1124,14 +1291,14 @@ fn visible_tools_on_screen() {
     bar.moved = true;
     send(&bar, WM_LBUTTONUP);
     assert!(opened().is_empty() && bar.settings.spot.is_none() && bar.settings.at.is_some());
-    // Dropped in the open: the place of the window counts, and it becomes a grid.
+    // Dropped in the open: the place of the window counts, and it becomes a row.
     let middle = [(area.left + area.right) / 2, (area.top + area.bottom) / 2];
     let r = RECT { left: middle[0] - 50, top: middle[1] - 50, right: middle[0] + 50, bottom: middle[1] + 50 };
     assert_eq!(bar.dropped(middle, r), middle);
     bar.adopt(Settings { at: Some(middle), ..settings }, true);
     let r = place(&bar);
     assert!(((r.left + r.right) / 2 - middle[0]).abs() < 2 && ((r.top + r.bottom) / 2 - middle[1]).abs() < 2);
-    assert_eq!(bar.shape, (3, 4));
+    assert_eq!(bar.shape, (12, 1));
     // At the edge it sticks to the edge.
     assert_eq!(bar.dropped([middle[0], area.top + 9], r), [middle[0], area.top]);
     own_pictures::keep("ocr", None);

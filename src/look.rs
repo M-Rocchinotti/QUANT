@@ -153,9 +153,8 @@ impl App {
                 .layout(Layout::centered_and_justified(Direction::TopDown)),
         );
         picker.spacing_mut().interact_size = cell.size();
-        let edit = picker.color_edit_button_srgb(&mut custom);
-        controls::tooltip(&edit, t("Vlastní barva", "Custom colour"));
-        if edit.changed() {
+        // from popup.rs: the window closes every picker that is not its own
+        if popup::color_button(&mut picker, "accent", &mut custom) {
             look.accent = Some(custom);
         }
 

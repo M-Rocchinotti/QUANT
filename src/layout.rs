@@ -1639,6 +1639,9 @@ impl App {
     }
     fn draw_page(&mut self, ctx: &Context) {
         popup::begin_frame(ctx, self.p.en);
+        if !ctx.memory(|m| m.any_popup_open()) {
+            sidebar::end_preview(&self.a); // from sidebar.rs: a colour that was not applied
+        }
         if self.guide.open {
             self.guide_ui(ctx);
             return;
