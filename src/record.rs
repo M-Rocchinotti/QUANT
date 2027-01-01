@@ -183,6 +183,11 @@ pub(super) fn message(en: bool, code: &str) -> String {
             "Tento název už existuje.",
             "This name is already taken.",
         ),
+        "nameTooLong" => tr(
+            en,
+            "Název je pro tuto složku příliš dlouhý. Zkrať ho.",
+            "The name is too long for this folder. Use a shorter one.",
+        ),
         "renameFailed" => tr(
             en,
             "Přejmenování selhalo. Zavři soubor a zkus to znovu.",
