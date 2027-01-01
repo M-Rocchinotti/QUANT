@@ -26,8 +26,6 @@ const MORE: &str = "tools";
 const HANDLE: (i32, i32) = (14, 84);
 /// Space between the open bar and the edge of the screen.
 const MARGIN: i32 = 6;
-/// Squares next to each other. A very long list gets more.
-const COLUMNS: usize = 3;
 /// A drop this close to an edge sticks to it.
 const SNAP: i32 = 60;
 
@@ -85,6 +83,24 @@ impl Spot {
     }
 }
 
+/// How the squares are arranged, in the open list and when they are always visible.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+enum Form {
+    /// One line along the edge of the screen.
+    Line,
+    Row,
+    Column,
+    Grid,
+}
+impl Form {
+    const ALL: [(Self, &str, &str); 4] = [
+        (Self::Line, "V řadě podél kraje", "In a line along the edge"),
+        (Self::Row, "Vedle sebe", "Side by side"),
+        (Self::Column, "Pod sebou", "Below each other"),
+        (Self::Grid, "Mřížka", "Grid"),
+    ];
+}
+
 /// The bar keeps its own file, as the main window does nothing while it is hidden.
 #[derive(Serialize, Deserialize, Clone, PartialEq, Debug)]
 #[serde(default)]
@@ -96,6 +112,9 @@ struct Settings {
     spot: Option<Spot>,
     /// The tools stay visible, without a handle.
     always: bool,
+    form: Form,
+    /// Squares next to each other in the grid. A very long list gets more.
+    columns: usize,
     design: Design,
     /// The last design with own values.
     own: Option<Design>,
@@ -106,7 +125,7 @@ impl Default for Settings {
             "screenshot", "capture", "clipping", "ocr", "translate", "finder", "mixer", "microphone", "watch",
             "clicker", "clipboard",
         ];
-        Self { on: false, tools: tools.map(str::to_owned).to_vec(), at: None, spot: None, always: false, design: Design::default(), own: None }
+        Self { on: false, tools: tools.map(str::to_owned).to_vec(), at: None, spot: None, always: false, form: Form::Line, columns: 3, design: Design::default(), own: None }
     }
 }
 struct Shared {
@@ -217,13 +236,24 @@ pub fn switch_ui(ui: &mut Ui, app: &AppHandle, en: bool) -> Result<()> {
         let spot = Spot::ALL.iter().map(|s| s.0).find(|s| name(*s) == picked);
         return change(app, |s| s.spot = spot);
     }
+    let mut picked = format!("{:?}", now.form);
+    let choices = Form::ALL.map(|(f, cs, english)| (format!("{f:?}"), tr(en, cs, english).to_owned()));
+    controls::dropdown(ui, "side-bar-form", tr(en, "Uspořádání nástrojů", "Arrangement of the tools"), &mut picked, &choices);
+    let form = Form::ALL.iter().map(|f| f.0).find(|f| format!("{f:?}") == picked).unwrap_or(now.form);
+    if form != now.form {
+        return change(app, |s| s.form = form);
+    }
+    let mut columns = now.columns;
+    if form == Form::Grid {
+        controls::number(ui, tr(en, "Nástrojů vedle sebe", "Tools next to each other"), &mut columns, 2, 12);
+    }
     let (mut design, mut own) = (now.design.clone(), now.own.clone());
     design::settings_ui(ui, en, &mut design, &mut own);
-    if (&design, &own) != (&now.design, &now.own) {
+    if (&design, &own, columns) != (&now.design, &now.own, now.columns) {
         // The bar follows at once. The file waits until the mouse lets a slider go.
         let mut shared = SHARED.lock().unwrap();
         let settings = shared.settings();
-        (settings.design, settings.own) = (design, own);
+        (settings.design, settings.own, settings.columns) = (design, own, columns);
         shared.unsaved = true;
         wake(app, &mut shared, false);
     }
@@ -286,27 +316,27 @@ fn corner(side: Option<Side>, [x, y]: [i32; 2], r: RECT, (w, h): (i32, i32), gap
         },
     }
 }
-/// Columns and rows of a strip along an edge. It wraps when it gets too long.
-fn strip(count: usize, side: Side, area: RECT, scale: f32, design: &Design) -> (usize, usize) {
+/// Columns and rows of the squares on an edge, or in the open without one. A line
+/// wraps when it is longer than the display.
+fn arrange(count: usize, side: Option<Side>, area: RECT, scale: f32, s: &Settings) -> (usize, usize) {
+    let design = &s.design;
     let step = (design.step() as f32 * scale) as i32;
     let fit = |length: i32, extra: i32| ((length * 9 / 10 - (extra as f32 * scale) as i32) / step.max(1)).max(1) as usize;
-    if matches!(side, Side::Left | Side::Right) {
-        let columns = count.div_ceil(fit(area.bottom - area.top, design.pad() + design.foot()));
-        (columns, count.div_ceil(columns))
+    let high = fit(area.bottom - area.top, design.pad() + design.foot());
+    let wide = fit(area.right - area.left, 2 * design.pad());
+    let column = match s.form {
+        Form::Line => matches!(side, Some(Side::Left | Side::Right)),
+        form => form == Form::Column,
+    };
+    let columns = if s.form == Form::Grid {
+        count.div_ceil(high).max(s.columns.clamp(1, wide).min(count))
+    } else if column {
+        count.div_ceil(high)
     } else {
-        let rows = count.div_ceil(fit(area.right - area.left, 2 * design.pad()));
-        (count.div_ceil(rows), rows)
-    }
-}
-/// Columns and rows for all squares, so that they fit on the display.
-fn grid(count: usize, height: i32, scale: f32, design: &Design) -> (usize, usize) {
-    let step = (design.step() as f32 * scale) as i32;
-    let space = height * 9 / 10 - ((design.pad() + design.foot()) as f32 * scale) as i32;
-    let most = (space / step.max(1)).max(1) as usize;
-    let columns = count.div_ceil(most).max(COLUMNS.min(count));
+        count.div_ceil(count.div_ceil(wide))
+    };
     (columns, count.div_ceil(columns))
 }
-
 /// Draws SVG shapes as premultiplied BGRA pixels.
 fn render(shapes: String, (w, h): (i32, i32), scale: f32) -> Option<Vec<u8>> {
     let (width, height) = (w as f32 / scale, h as f32 / scale);
@@ -472,14 +502,16 @@ impl Bar {
             None => tr(self.en, "Všechny nástroje", "All tools"),
         };
         // The keys need the focus, which tools that are always visible never take.
-        if i < 9 && self.open { format!("{}  ·  {title}", i + 1) } else { title.into() }
+        if i >= 9 || !self.open {
+            return title.into();
+        }
+        // The dot would stand alone at the end of a short line.
+        let dot = if self.shape.0 == 1 { ". " } else { "  ·  " };
+        format!("{}{dot}{title}", i + 1)
     }
     fn plain_list(&mut self, side: Option<Side>, area: RECT) -> Option<(i32, i32, Vec<u8>)> {
         let count = self.ids().count();
-        self.shape = match side {
-            Some(side) if self.pinned() => strip(count, side, area, self.scale, &self.settings.design),
-            _ => grid(count, area.bottom - area.top, self.scale, &self.settings.design),
-        };
+        self.shape = arrange(count, side, area, self.scale, &self.settings);
         let (columns, rows) = self.shape;
         let (pad, gap, square) = self.sizes();
         let w = 2 * pad + columns as i32 * (square + gap) - gap;
@@ -875,10 +907,6 @@ fn every_place_is_inside_the_screen() {
     let (left, middle, right, top, bottom) = (106, 860, 1614, 56, 984);
     assert_eq!(all, [(left, top), (middle, top), (right, top), (left, 520), (right, 520), (left, bottom), (middle, bottom), (right, bottom)]);
     // A strip follows its edge and wraps when it is too long.
-    assert_eq!(strip(12, Side::Top, area, 1., &Design::default()), (12, 1));
-    assert_eq!(strip(12, Side::Right, area, 1., &Design::default()), (1, 12));
-    assert_eq!(strip(12, Side::Left, area, 1.5, &Design::default()), (2, 6));
-    assert_eq!(strip(60, Side::Bottom, area, 1., &Design::default()), (20, 3));
 }
 /// Settings of an older QUANT keep their tools and their place.
 #[test]
@@ -893,12 +921,29 @@ fn every_press_is_a_new_click() {
     let seen = [true, false, true, true, false, true].map(|down| new_click(&mut held, down));
     assert_eq!(seen, [false, false, true, false, false, true]);
 }
+/// The open list and the tools that are always visible have the same arrangement.
 #[test]
-fn many_tools_use_more_columns() {
-    assert_eq!(grid(1, 1080, 1., &Design::default()), (1, 1));
-    assert_eq!(grid(12, 1080, 1., &Design::default()), (3, 4));
-    assert_eq!(grid(100, 1080, 1., &Design::default()), (7, 15));
-    assert_eq!(grid(5, 80, 2., &Design::default()), (5, 1));
+fn the_tools_are_arranged_as_chosen() {
+    let of = |form, columns, count, side, scale| {
+        let now = Settings { form, columns, ..Default::default() };
+        let shape = arrange(count, side, FULL, scale, &now);
+        assert_eq!(shape, arrange(count, side, FULL, scale, &Settings { on: true, always: true, ..now }));
+        shape
+    };
+    let (top, right) = (Some(Side::Top), Some(Side::Right));
+    assert_eq!(of(Form::Line, 3, 12, top, 1.), (12, 1));
+    assert_eq!(of(Form::Line, 3, 12, right, 1.), (1, 12));
+    assert_eq!(of(Form::Line, 3, 12, None, 1.), (12, 1));
+    assert_eq!(of(Form::Row, 3, 12, right, 1.), (12, 1));
+    assert_eq!(of(Form::Column, 3, 12, top, 1.), (1, 12));
+    // Longer than the display.
+    assert_eq!(of(Form::Line, 3, 12, right, 1.5), (2, 6));
+    assert_eq!(of(Form::Line, 3, 60, top, 1.), (20, 3));
+    assert_eq!(of(Form::Grid, 3, 12, right, 1.), (3, 4));
+    assert_eq!(of(Form::Grid, 5, 12, top, 1.), (5, 3));
+    assert_eq!(of(Form::Grid, 3, 1, right, 1.), (1, 1));
+    assert_eq!(of(Form::Grid, 3, 100, right, 1.), (7, 15));
+    assert_eq!(of(Form::Grid, 99, 100, right, 1.), (29, 4));
 }
 #[cfg(test)]
 const FULL: RECT = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
@@ -906,7 +951,7 @@ const FULL: RECT = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
 #[test]
 fn squares_are_where_the_mouse_finds_them() {
     let app = headless::mock().a;
-    let mut bar = Bar::create(&app, Settings::default(), true).unwrap();
+    let mut bar = Bar::create(&app, Settings { form: Form::Grid, ..Default::default() }, true).unwrap();
     for scale in [1., 1.5] {
         (bar.scale, bar.plain, bar.hover) = (scale, None, None);
         let (w, h, plain) = bar.list(None, FULL).unwrap();
@@ -929,6 +974,29 @@ fn squares_are_where_the_mouse_finds_them() {
             pixels.chunks_exact_mut(4).for_each(|p| p.swap(0, 2));
             image::RgbaImage::from_raw(w as u32, h as u32, pixels).unwrap().save(Path::new(&folder).join(format!("bar-{scale}.png"))).unwrap();
         }
+    }
+    unsafe { SetWindowLongPtrW(bar.window, GWLP_USERDATA, 0) };
+    unsafe { DestroyWindow(bar.window) };
+}
+/// The open column has room for the number key and the name.
+/// `QUANT_TILES` saves the names below each other.
+#[test]
+fn names_fit_below_one_column() {
+    let app = headless::mock().a;
+    let mut bar = Bar::create(&app, Settings::default(), true).unwrap();
+    (bar.open, bar.scale) = (true, 1.);
+    let mut names = vec![];
+    let mut width = 0;
+    for i in 0..bar.ids().count() {
+        bar.hover = Some(i);
+        let (w, h, pixels) = bar.list(Some(Side::Right), FULL).unwrap();
+        assert_eq!(bar.shape, (1, 12));
+        width = w;
+        names.extend_from_slice(&pixels[((h - bar.px(30)) * w * 4) as usize..]);
+    }
+    if let Some(folder) = std::env::var_os("QUANT_TILES") {
+        let high = names.len() as u32 / 4 / width as u32;
+        image::RgbaImage::from_raw(width as u32, high, names).unwrap().save(Path::new(&folder).join("names.png")).unwrap();
     }
     unsafe { SetWindowLongPtrW(bar.window, GWLP_USERDATA, 0) };
     unsafe { DestroyWindow(bar.window) };
@@ -995,7 +1063,7 @@ fn side_bar_on_screen() {
     wait(900);
     bar.show(true);
     wait(1100);
-    let (x, y) = (bar.px(12 + 52 + 6 + 20), bar.px(12 + 20));
+    let (x, y) = (bar.px(12 + 20), bar.px(12 + 52 + 6 + 20));
     let place = ((y << 16) | x) as isize;
     let send = |bar: &Bar, msg, w| unsafe { SendMessageW(bar.window, msg, w, place) };
     // The second half of a double click on the handle picks nothing.
@@ -1167,14 +1235,14 @@ fn visible_tools_on_screen() {
     bar.moved = true;
     send(&bar, WM_LBUTTONUP);
     assert!(opened().is_empty() && bar.settings.spot.is_none() && bar.settings.at.is_some());
-    // Dropped in the open: the place of the window counts, and it becomes a grid.
+    // Dropped in the open: the place of the window counts, and it becomes a row.
     let middle = [(area.left + area.right) / 2, (area.top + area.bottom) / 2];
     let r = RECT { left: middle[0] - 50, top: middle[1] - 50, right: middle[0] + 50, bottom: middle[1] + 50 };
     assert_eq!(bar.dropped(middle, r), middle);
     bar.adopt(Settings { at: Some(middle), ..settings }, true);
     let r = place(&bar);
     assert!(((r.left + r.right) / 2 - middle[0]).abs() < 2 && ((r.top + r.bottom) / 2 - middle[1]).abs() < 2);
-    assert_eq!(bar.shape, (3, 4));
+    assert_eq!(bar.shape, (12, 1));
     // At the edge it sticks to the edge.
     assert_eq!(bar.dropped([middle[0], area.top + 9], r), [middle[0], area.top]);
     own_pictures::keep("ocr", None);
