@@ -481,7 +481,8 @@ fn serve(mut stream: TcpStream, s: &State) -> io::Result<()> {
                 a.pending += 1;
             }
             let result = (|| {
-                let mut temp = tempfile::NamedTempFile::new_in(&s.folder)?;
+                // Named like other unfinished work, so a later start tidies it up after a crash.
+                let mut temp = tempfile::Builder::new().prefix(".quant-").tempfile_in(&s.folder)?;
                 s.copy(&mut reader, &mut temp, len)?;
                 temp.flush()?;
                 s.check()?;
@@ -660,6 +661,24 @@ pub mod tests {
         *s.expires.lock().unwrap() = Instant::now() + TTL;
         drop(share);
         assert!(!s.running() && s.check().is_err());
+    }
+    /// A crash must leave nothing behind that the cleanup at the start does not know.
+    #[test]
+    fn an_unfinished_upload_is_named_like_other_unfinished_work() {
+        let root = tempfile::tempdir().unwrap();
+        let share = Share::start(Ipv4Addr::LOCALHOST, 0, root.path().into(), vec![]).unwrap();
+        let (host, prefix) = (&share.state.host, &share.state.prefix);
+        let mut phone = TcpStream::connect(host).unwrap();
+        write!(phone, "POST {prefix}upload/a.mp4 HTTP/1.1\r\nHost: {host}\r\nX-QUANT: 1\r\nContent-Length: 9\r\n\r\nhalf").unwrap();
+        let start = Instant::now();
+        let name = loop {
+            if let Some(file) = fs::read_dir(root.path()).unwrap().next() {
+                break file.unwrap().file_name().into_string().unwrap();
+            }
+            assert!(start.elapsed() < Duration::from_secs(5));
+            thread::sleep(Duration::from_millis(5));
+        };
+        assert!(name.starts_with(".quant-"), "{name}");
     }
     #[test]
     fn parallel_uploads_with_matching_names_do_not_overwrite() {
