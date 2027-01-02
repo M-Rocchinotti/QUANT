@@ -1468,6 +1468,19 @@ mod tests {
             roundtrip("hevc", "balanced", full);
         }
     }
+    /// NVIDIA's Media Foundation encoder crashed the process when it was released
+    /// while a thread of its own was still at work.
+    #[test]
+    #[ignore = "Opens and closes the hardware encoder of Media Foundation many times"]
+    fn the_hardware_encoder_closes() {
+        let cfg = Options { encoder: "amf".into(), ..Default::default() };
+        for n in 0..150u64 {
+            let mut it = Encoder::open(&cfg, 640).unwrap();
+            for i in 0..n % 5 {
+                it.frame(i == 0, true, i * 16).unwrap();
+            }
+        }
+    }
     #[test]
     #[ignore = "Uses generated textures and the Media Foundation encoders"]
     fn media_foundation_roundtrip() {
