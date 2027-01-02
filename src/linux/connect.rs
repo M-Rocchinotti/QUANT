@@ -33,7 +33,6 @@ use std::{
 enum Event {
     Info(V),
     Error(String),
-    Closed,
 }
 
 /// What a mode needs on this computer besides the bridge.
@@ -327,13 +326,13 @@ impl Link {
                         continue;
                     }
                 }
-                if send.try_send(Event::Info(v)).is_err() {
+                // A minimized window takes no messages. A full queue must not end the session.
+                if let Err(mpsc::TrySendError::Disconnected(_)) = send.try_send(Event::Info(v)) {
                     break;
                 }
                 repaint.request_repaint();
             }
             active.store(false, SeqCst);
-            let _ = send.try_send(Event::Closed);
             repaint.request_repaint();
         });
         Ok(Self {
@@ -365,17 +364,10 @@ impl Link {
                 self.preview = Some(ctx.load_texture("camera", img, TextureOptions::LINEAR));
             }
         }
+        let live = self.live.load(SeqCst);
         while let Ok(ev) = self.events.try_recv() {
             match ev {
                 Event::Error(e) => return Err(e),
-                Event::Closed => {
-                    return Err(if self.url.is_empty() {
-                        tr(en, "Síť není dostupná", "Network unavailable")
-                    } else {
-                        tr(en, "Relace skončila", "Session ended")
-                    }
-                    .into());
-                }
                 Event::Info(v) => {
                     if let Some(url) = v["url"].as_str() {
                         self.url = url.into();
@@ -397,6 +389,14 @@ impl Link {
                     }
                 }
             }
+        }
+        if !live {
+            return Err(if self.url.is_empty() {
+                tr(en, "Síť není dostupná", "Network unavailable")
+            } else {
+                tr(en, "Relace skončila", "Session ended")
+            }
+            .into());
         }
         Ok(())
     }
@@ -849,6 +849,42 @@ mod tests {
         assert!(link.obs.starts_with("http://127.0.0.1:"), "{}", link.obs);
         assert!(!link.fingerprint.is_empty());
         assert!(link.qr.is_some());
+    }
+
+    /// The camera page clears the picture whenever the phone looks away. With
+    /// QUANT minimized nobody takes these messages, and the link must stay.
+    #[test]
+    fn a_minimized_window_keeps_the_camera_connected() {
+        if !node_available() {
+            return;
+        }
+        let ctx = Context::default();
+        let local = Local::default();
+        let mut link = Link::start(ctx.clone(), "wificam", "127.0.0.1", true, "", local).unwrap();
+        poll(&mut link, &ctx, &|l| !l.url.is_empty());
+        let script = r#"
+process.env.NODE_TLS_REJECT_UNAUTHORIZED='0';
+const u=new URL(process.argv[1]);
+const post=(a,h={})=>fetch(u.href+a,{method:'POST',headers:{origin:u.origin,'x-quant':'a'.repeat(32),...h}}).then(async r=>[r.status,await r.text()]);
+(async()=>{
+ while((await post('pair'))[1]!=='ok')await new Promise(r=>setTimeout(r,30));
+ for(let i=1;i<=30;i++){const [s]=await post('clear',{'x-sequence':String(i)});if(s!==200)throw s}
+ await new Promise(r=>setTimeout(r,300));
+ console.log((await post('ping'))[0]);
+})().catch(e=>{console.log('lost',e);process.exit(1)});
+"#;
+        let child = Command::new("node")
+            .args(["-e", script, &link.url])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        poll(&mut link, &ctx, &|l| !l.code.is_empty());
+        link.tx.send(json!({"allow": link.code})).unwrap();
+        // From here on the window is minimized and reads nothing.
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "200");
+        assert!(link.live.load(SeqCst));
     }
 
     const ID: &str = "0123456789abcdef0123456789abcdef";

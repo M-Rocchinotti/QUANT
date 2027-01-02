@@ -504,7 +504,10 @@ fn transform(id: &str, s: &str, m: &str, n: f64, en: bool) -> Option<String> {
                         } else {
                             c.to_string()
                         };
-                        start = !c.is_alphanumeric();
+                        // An apostrophe inside a word does not start a new one.
+                        if !matches!(c, '\'' | '’') {
+                            start = !c.is_alphanumeric();
+                        }
                         a
                     })
                     .collect()
@@ -520,12 +523,14 @@ fn transform(id: &str, s: &str, m: &str, n: f64, en: bool) -> Option<String> {
             lines.join("\n")
         }
         "json" => {
-            serde_json::from_str::<serde_json::Value>(s).ok()?;
+            serde_json::from_str::<serde::de::IgnoredAny>(s).ok()?;
             workshop::format_json(s, m != "Minify")
         }
         "b64" => {
             if m == "Decode" {
-                String::from_utf8(STANDARD.decode(s.trim()).ok()?).ok()?
+                // Mail and certificates wrap Base64.
+                let packed = s.split_whitespace().collect::<String>();
+                String::from_utf8(STANDARD.decode(packed).ok()?).ok()?
             } else {
                 STANDARD.encode(s.as_bytes())
             }
@@ -557,6 +562,8 @@ fn transform(id: &str, s: &str, m: &str, n: f64, en: bool) -> Option<String> {
             .join("\n"),
         "color" => format_color(rgb(s)?),
         "epoch" => {
+            // Copied text often ends with a new line.
+            let s = s.trim();
             let d = if let Ok(z) = s.parse::<i64>() {
                 chrono::DateTime::from_timestamp_millis(if s.trim_start_matches('-').len() > 10 {
                     z
@@ -949,7 +956,11 @@ struct LinuxApp {
 
 impl LinuxApp {
     fn new(cc: &eframe::CreationContext) -> Self {
-        Self::create(&cc.egui_ctx)
+        let app = Self::create(&cc.egui_ctx);
+        // Sorts loose files of older versions and removes what a crash left behind.
+        let folder = app.p.folder.clone();
+        thread::spawn(move || engine::tidy(&folder));
+        app
     }
 
     fn create(ctx: &Context) -> Self {
@@ -3632,7 +3643,7 @@ fn run_cli(args: &[String]) -> i32 {
                 workshop::separate(
                     Path::new(source),
                     &folder,
-                    &cache_dir().join("Models"),
+                    &config_dir().join("Models"),
                     option == "three",
                     &cancel,
                 )
@@ -3771,6 +3782,8 @@ mod tests {
             ("case", "a", "ABC", 0., "A"),
             ("lines", "a\nb\na", "Unique", 0., "a\nb"),
             ("b64", "YQ==", "Decode", 0., "a"),
+            ("b64", " YW\r\nI=\n", "Decode", 0., "ab"),
+            ("case", "DON’T isn't", "Title", 0., "Don’t Isn't"),
             ("json", " [7] ", "Minify", 0., "[7]"),
             ("urlencode", "x& y", "Encode", 0., "x%26%20y"),
             ("color", "255,0,9", "", 0., "#FF0009 · rgb(255, 0, 9)"),
