@@ -2258,10 +2258,11 @@ fn a_clip_of_a_security_camera_opens() {
         .unwrap();
     assert!(made.status.success());
     // Dahua recorders save their own format, often under the name .mp4.
+    // A few frames are not enough for every version of FFmpeg.
     let info = [0x80, 0, 8, 8, 0x81, 0, 2, 10];
     let size = (24 + info.len() + made.stdout.len() + 8) as u32;
     let mut clip = Vec::new();
-    for n in 0..10u32 {
+    for n in 0..60u32 {
         clip.extend(b"DHAV\xfd\0\0\0");
         for number in [n, size, 27 << 26 | 1 << 22 | 2 << 17 | n] {
             clip.extend(number.to_le_bytes());
