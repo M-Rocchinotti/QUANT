@@ -130,6 +130,11 @@ impl Panel {
         self.preview = None;
         self.failed = false
     }
+    /// Shows `why` as an error.
+    fn fail(&mut self, why: impl Into<String>) {
+        self.failed = true;
+        self.message = why.into();
+    }
     fn live(&self) -> bool {
         self.job.as_ref().is_some_and(|job| job.live)
     }
@@ -143,8 +148,7 @@ impl Panel {
         }
         match result {
             Err(e) => {
-                self.failed = true;
-                self.message = e;
+                self.fail(e);
                 self.result.clear();
             }
             Ok(data) => {
@@ -315,12 +319,10 @@ impl Panel {
                         if let Some(img) = from_clipboard() {
                             self.file = Some(Still::new(&ctx, img, RECT::default()));
                         } else {
-                            self.message = t(
+                            self.fail(t(
                                 "Ve schránce není použitelný obrázek.",
                                 "No usable image in the clipboard.",
-                            )
-                            .into();
-                            self.failed = true;
+                            ));
                         }
                     }
                 }
@@ -337,10 +339,7 @@ impl Panel {
                     self.file = None;
                     match load_file(&path) {
                         Ok(img) => self.file = Some(Still::new(&ctx, img, RECT::default())),
-                        Err(e) => {
-                            self.failed = true;
-                            self.message = e
-                        }
+                        Err(e) => self.fail(e),
                     }
                 }
             }
@@ -415,10 +414,7 @@ impl Panel {
                                     self.still = Some(Still::new(&ctx, img, screen));
                                     self.clear();
                                 }
-                                Err(e) => {
-                                    self.failed = true;
-                                    self.message = e;
-                                }
+                                Err(e) => self.fail(e),
                             }
                         }
                     }
@@ -546,13 +542,16 @@ impl Panel {
                         "QUANT OCR {}.png",
                         chrono::Local::now().format("%Y-%m-%d %H-%M-%S-%f")
                     ));
-                    self.message = match fs::create_dir_all(&folder)
+                    let saved = fs::create_dir_all(&folder)
                         .map_err(err)
-                        .and_then(|_| still.crop().save(&target).map_err(err))
-                    {
-                        Ok(_) => t("Uloženo do knihovny", "Saved to library").into(),
-                        Err(e) => e,
-                    };
+                        .and_then(|_| still.crop().save(&target).map_err(err));
+                    match saved {
+                        Ok(_) => {
+                            self.failed = false;
+                            self.message = t("Uloženo do knihovny", "Saved to library").into();
+                        }
+                        Err(e) => self.fail(e),
+                    }
                 }
                 if self.source.is_empty() {
                     ui.colored_label(
@@ -619,4 +618,34 @@ impl Panel {
             }
         }
     }
+}
+
+#[test]
+fn a_crop_that_cannot_be_saved_is_shown_as_an_error() {
+    use eframe::egui::{Event, PointerButton, RawInput, Shape};
+    let ctx = Context::default();
+    crate::layout::theme(&ctx);
+    // A file where the library folder should be.
+    let folder = tempfile::NamedTempFile::new().unwrap();
+    let mut p = Panel::default();
+    p.still = Some(Still::new(&ctx, image::RgbImage::new(40, 30), RECT::default()));
+    let mut frame = |events| {
+        let screen_rect = Some(Rect::from_min_size(Default::default(), vec2(900., 900.)));
+        ctx.run(RawInput { screen_rect, events, ..Default::default() }, |ctx| {
+            eframe::egui::CentralPanel::default().show(ctx, |ui| p.ui(ui, true, folder.path(), false));
+        })
+    };
+    let at = frame(vec![])
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            Shape::Text(t) if t.galley.text() == "Save crop as PNG" => Some(t.visual_bounding_rect().center()),
+            _ => None,
+        })
+        .unwrap();
+    for pressed in [true, false] {
+        let button = Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Default::default() };
+        frame(vec![Event::PointerMoved(at), button]);
+    }
+    assert!(!p.message.is_empty() && p.failed, "{}", p.message);
 }
