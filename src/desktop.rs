@@ -225,10 +225,7 @@ pub fn write_on(out: &mut [u8], (w, h): (i32, i32), mut area: RECT, text: &str, 
             return None;
         }
         let old = SelectObject(dc, bitmap);
-        let font = CreateFontW(
-            -size as i32, 0, 0, 0, FW_SEMIBOLD as _, 0, 0, 0,
-            DEFAULT_CHARSET as _, 0, 0, ANTIALIASED_QUALITY as _, 0, windows_sys::w!("Segoe UI"),
-        );
+        let font = overlay::segoe(size as i32, ANTIALIASED_QUALITY);
         let plain = SelectObject(dc, font);
         SetBkMode(dc, TRANSPARENT as _);
         SetTextColor(dc, 0xffffff);
