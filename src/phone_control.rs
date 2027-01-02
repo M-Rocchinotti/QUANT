@@ -236,9 +236,11 @@ impl Panel {
         });
         self.message.clear();
         let title = format!("QUANT · {}", device.name);
-        // The server of scrcpy is started by us, so it is not a daemon of scrcpy.
-        let started = hub.serve().and_then(|_| Session::start(&hub.adb, &device.serial, &title, options, record, &[]));
-        match started {
+        // Without our server scrcpy would start one of its own. The watcher starts it.
+        if !hub.serving() {
+            return self.say(Err(tr(en, "adb se spouští, zkus to za chvíli znovu.", "adb is starting, try again in a moment.").into()));
+        }
+        match Session::start(&hub.adb, &device.serial, &title, options, record, &[]) {
             Ok(session) => {
                 self.sessions.insert(device.serial.clone(), session);
             }
@@ -410,7 +412,16 @@ impl Panel {
             Some(0) => {
                 // Its programs must end before their files can go.
                 self.stop();
-                let removed = std::fs::remove_dir_all(folder()).map(|_| String::new());
+                let mut removed = std::fs::remove_dir_all(folder());
+                // Windows lets the files go a moment after the programs.
+                for _ in 0..20 {
+                    if removed.is_ok() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                    removed = std::fs::remove_dir_all(folder());
+                }
+                let removed = removed.map(|_| String::new());
                 self.say(removed.map_err(quant::engine::err));
                 self.installed = None;
             }
