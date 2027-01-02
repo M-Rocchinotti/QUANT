@@ -301,7 +301,8 @@ pub struct Panel {
     measuring: Option<Instant>,
     shown: bool,
     level: f32,
-    message: String,
+    /// What was done, or what went wrong.
+    message: Option<std::result::Result<String, String>>,
     last: Option<PathBuf>,
 }
 impl Panel {
@@ -423,11 +424,11 @@ impl Panel {
             if let Some(saved) = s.saved.take() {
                 match saved {
                     Ok(path) => self.last = Some(path),
-                    Err(e) => self.message = e.to_string(),
+                    Err(e) => self.message = Some(Err(e.to_string())),
                 }
             }
             if !s.error.is_empty() {
-                self.message = std::mem::take(&mut s.error);
+                self.message = Some(Err(std::mem::take(&mut s.error)));
             }
             if self
                 .measuring
@@ -439,7 +440,7 @@ impl Panel {
         }
         if let Some((blocks, peak)) = done {
             self.measuring = None;
-            self.message = match tune(blocks, peak) {
+            self.message = Some(match tune(blocks, peak) {
                 Some((gain, denoise, voice, noise)) => {
                     settings.gain = gain;
                     settings.denoise |= denoise;
@@ -453,7 +454,7 @@ impl Panel {
                     } else {
                         ""
                     };
-                    if en {
+                    Ok(if en {
                         format!(
                             "Voice {voice:.0} dB, noise {noise:.0} dB. Gain set to {gain:+.1} dB.{quiet}"
                         )
@@ -461,14 +462,14 @@ impl Panel {
                         format!(
                             "Hlas {voice:.0} dB, šum {noise:.0} dB. Zesílení {gain:+.1} dB.{quiet}"
                         )
-                    }
+                    })
                 }
-                None => t(
+                None => Err(t(
                     "Hlas nebyl slyšet. Mluv normálně blíž k mikrofonu a zkus to znovu.",
                     "No clear voice detected. Speak normally closer to the microphone and try again.",
                 )
-                .into(),
-            };
+                .into()),
+            });
         }
         meter(ui, self.level, clipped, en);
         ui.add_space(4.);
@@ -507,7 +508,7 @@ impl Panel {
             {
                 w.state.lock().unwrap().measure = Some((Vec::new(), 0.));
                 self.measuring = Some(Instant::now());
-                self.message.clear();
+                self.message = None;
             }
             let label = if recording {
                 format!(
@@ -540,19 +541,18 @@ impl Panel {
                         Ok(wav) => {
                             s.writer = Some(wav);
                             s.samples = 0;
-                            self.message.clear();
+                            self.message = None;
                         }
-                        Err(e) => self.message = e.to_string(),
+                        Err(e) => self.message = Some(Err(e.to_string())),
                     }
                 }
             }
         });
-        if !self.message.is_empty() {
-            let good = self.message.contains("dB")
-                || self.message.contains("koš")
-                || self.message.contains("trash")
-                || self.message.contains("trash");
-            ui.colored_label(if good { ACCENT } else { RED }, &self.message);
+        if let Some(message) = &self.message {
+            match message {
+                Ok(done) => ui.colored_label(ACCENT, done),
+                Err(e) => ui.colored_label(RED, e),
+            };
         }
         if let Some(path) = self.last.clone() {
             ui.horizontal_wrapped(|ui| {
@@ -577,10 +577,13 @@ impl Panel {
                     match system::trash(&path) {
                         Ok(()) => {
                             self.last = None;
-                            self.message =
-                                t("Záznam je v koši.", "The take is in the trash.").into();
+                            self.message = Some(Ok(t(
+                                "Záznam je v koši.",
+                                "The take is in the trash.",
+                            )
+                            .into()));
                         }
-                        Err(e) => self.message = e,
+                        Err(e) => self.message = Some(Err(e)),
                     }
                 }
             });
