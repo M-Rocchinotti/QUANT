@@ -512,6 +512,10 @@ struct MfEncoder : Encoder {
     }
 };
 
+// The comparison with the Rust code gives both a monitor of its own.
+static IDXGIOutput* fakeOutput = nullptr;
+extern "C" void vx_fake(IDXGIOutput* output) noexcept { fakeOutput = output; }
+
 struct Desktop {
     ComPtr<ID3D11Device> device;
     ComPtr<ID3D11DeviceContext> context;
@@ -688,7 +692,8 @@ struct Desktop {
         check(MFStartup(MF_VERSION, MFSTARTUP_LITE)); mf = true;
         // Duplication works only on the GPU that drives the monitor.
         ComPtr<IDXGIAdapter1> owner; ComPtr<IDXGIOutput> out;
-        if (p.test <= 0 && !p.window) findOutput(p.monitor, owner, out);
+        if (fakeOutput) out = fakeOutput;
+        else if (p.test <= 0 && !p.window) findOutput(p.monitor, owner, out);
         check(D3D11CreateDevice(owner.Get(), owner ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, nullptr,
             D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
             &device, nullptr, &context));
