@@ -58,6 +58,7 @@ pub(super) fn mock() -> App {
         vision: Default::default(),
         isolate: Default::default(),
         upscale: Default::default(),
+        phone_control: Default::default(),
         storage: Default::default(),
         indicators: Default::default(),
         voice: Default::default(),
@@ -96,7 +97,7 @@ fn screens() {
     for en in [false, true] {
         a.p.en = en;
         a.items = catalog(en);
-        assert_eq!(a.items.len(), 107);
+        assert_eq!(a.items.len(), 108);
         for id in ["island", "portal", "deck", "pulse", "pocket"] {
             assert!(!a.items.iter().any(|t| t["id"] == id));
         }
@@ -323,6 +324,9 @@ fn preview() {
             ("upscaleoff", 0),
             ("upscaleget", 0),
             ("upscalerun", 0),
+            ("phonecontrol", 0),
+            ("phonecontroloff", 0),
+            ("phonecontrolget", 0),
             ("rules", 0),
             ("editrule", 0),
             ("review", 0),
@@ -410,6 +414,7 @@ fn preview() {
                     | "sorter"
                     | "isolate"
                     | "upscale" | "upscaleoff" | "upscaleget" | "upscalerun"
+                    | "phonecontrol" | "phonecontroloff" | "phonecontrolget"
                     | "rules"
                     | "editrule"
                     | "review"
@@ -478,6 +483,7 @@ fn preview() {
                 "cover" => 102,
                 "isolate" => 104,
                 "upscale" | "upscaleoff" | "upscaleget" | "upscalerun" => 106,
+                "phonecontrol" | "phonecontroloff" | "phonecontrolget" => 107,
                 "wifimic" => 73,
                 "wificam" => 74,
                 "touchpad" => 75,
@@ -516,6 +522,7 @@ fn preview() {
             a.storage.demo(name);
             if name == "isolate" { a.isolate.demo(); }
             if name.starts_with("upscale") { a.upscale.demo(name); }
+            if name.starts_with("phonecontrol") { a.phone_control.demo(name); }
             a.sorter.demo(name, a.p.en);
             a.tool = Default::default();
             a.display.tab = match name {

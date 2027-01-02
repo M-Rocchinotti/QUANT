@@ -1,6 +1,6 @@
 //! Starts the helper programs of one job and stops all of them at once.
 //! A Windows job object holds them, so none stays behind when QUANT ends.
-use super::Result;
+use quant::engine::Result;
 use quant::engine::{err, hidden};
 use std::{
     fs,
@@ -102,4 +102,17 @@ pub fn tail(path: &Path, most: u64) -> String {
         let _ = file.read_to_end(&mut data);
     }
     String::from_utf8_lossy(&data).into_owned()
+}
+/// Runs `work` on its own thread and wakes the window with the answer.
+pub fn ask<T: Send + 'static>(
+    ctx: &eframe::egui::Context,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> (std::sync::mpsc::Receiver<T>, std::thread::JoinHandle<()>) {
+    let (tx, rx) = std::sync::mpsc::channel();
+    let ctx = ctx.clone();
+    let thread = std::thread::spawn(move || {
+        let _ = tx.send(work());
+        ctx.request_repaint();
+    });
+    (rx, thread)
 }
