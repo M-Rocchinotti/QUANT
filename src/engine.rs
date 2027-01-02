@@ -785,7 +785,7 @@ fn covered_video_is_a_separate_copy() {
 /// HLS playlist called "clip.mp4" would open any other file it names, also one on
 /// somebody's network share, where Windows signs in with the user's account.
 /// So every format which leads to other files is missing here.
-const SOURCE_FORMATS: &str = "mov,matroska,avi,asf,wtv,mpeg,mpegts,mpegvideo,m4v,h261,h263,h264,hevc,vvc,av1,obu,ivf,\
+const SOURCE_FORMATS: &str = "mov,matroska,avi,asf,wtv,dhav,mpeg,mpegts,mpegvideo,m4v,h261,h263,h264,hevc,vvc,av1,obu,ivf,\
 vc1,mjpeg,mjpeg_2000,flv,live_flv,ogg,mxf,gxf,rm,nut,dv,yuv4mpegpipe,bink,smk,roq,\
 mp3,wav,w64,flac,aac,loas,ac3,eac3,truehd,mlp,dts,dtshd,aiff,caf,amr,amrnb,amrwb,ape,tta,tak,wv,mpc,mpc8,au,voc,\
 dsf,iff,aax,shn,ircam,sox,spdif,qcp,gsm,xwma,\
@@ -2236,6 +2236,35 @@ fn a_playlist_disguised_as_a_clip_opens_no_other_file() {
         let job = Job { kind: "mega".into(), source: source.display().to_string(), option: option.into() };
         assert!(process(job, dir.path(), &AtomicBool::new(false)).is_err(), "{option}");
     }
+}
+
+#[test]
+fn a_clip_of_a_security_camera_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let made = hidden(Command::new(tool("ffmpeg.exe")))
+        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=64x64:r=10:d=1", "-c:v", "libx264", "-frames:v", "1", "-f", "h264", "-"])
+        .output()
+        .unwrap();
+    assert!(made.status.success());
+    // Dahua recorders save their own format, often under the name .mp4.
+    let info = [0x80, 0, 8, 8, 0x81, 0, 2, 10];
+    let size = (24 + info.len() + made.stdout.len() + 8) as u32;
+    let mut clip = Vec::new();
+    for n in 0..10u32 {
+        clip.extend(b"DHAV\xfd\0\0\0");
+        for number in [n, size, 27 << 26 | 1 << 22 | 2 << 17 | n] {
+            clip.extend(number.to_le_bytes());
+        }
+        clip.extend((n as u16 * 1000).to_le_bytes());
+        clip.extend([info.len() as u8, 0]);
+        clip.extend(info);
+        clip.extend(&made.stdout);
+        clip.extend(b"dhav");
+        clip.extend(size.to_le_bytes());
+    }
+    let src = dir.path().join("camera.mp4");
+    fs::write(&src, clip).unwrap();
+    thumbnail(&src, &dir.path().join("cache")).unwrap();
 }
 
 #[test]

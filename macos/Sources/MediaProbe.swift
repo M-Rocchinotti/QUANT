@@ -31,7 +31,7 @@ enum MediaFormats {
     // SOURCE_FORMATS in engine.rs. A playlist or manifest named like a video
     // would make FFmpeg open the files it lists. Stands before every -i.
     static let demuxers: [String] = ["-format_whitelist", [
-        "mov,matroska,avi,asf,wtv,mpeg,mpegts,mpegvideo,m4v,h261,h263,h264,hevc,vvc,av1,obu,ivf,vc1,",
+        "mov,matroska,avi,asf,wtv,dhav,mpeg,mpegts,mpegvideo,m4v,h261,h263,h264,hevc,vvc,av1,obu,ivf,vc1,",
         "mjpeg,mjpeg_2000,flv,live_flv,ogg,mxf,gxf,rm,nut,dv,yuv4mpegpipe,bink,smk,roq,mp3,wav,w64,",
         "flac,aac,loas,ac3,eac3,truehd,mlp,dts,dtshd,aiff,caf,amr,amrnb,amrwb,ape,tta,tak,wv,mpc,",
         "mpc8,au,voc,dsf,iff,aax,shn,ircam,sox,spdif,qcp,gsm,xwma,gif,apng,ico,image2,jpeg_mpf,",
