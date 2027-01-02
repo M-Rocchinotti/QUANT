@@ -297,7 +297,7 @@ impl Panel {
                 ui.colored_label(green(), done);
             }
             Some(Err(wrong)) => {
-                ui.colored_label(RED, wrong);
+                ui.colored_label(RED, record::message(en, wrong));
             }
             None => {}
         }
@@ -388,10 +388,21 @@ fn a_failed_delete_is_not_shown_as_done() {
         CentralPanel::default().show(ctx, |ui| p.ui(ui, false, &mut Settings::default(), Path::new(""), 0));
     });
     let color = out.shapes.iter().find_map(|s| match &s.shape {
-        Shape::Text(t) if t.galley.text() == failure => Some(t.galley.job.sections[0].format.color),
+        Shape::Text(t) if t.galley.text() == "Přesun do koše selhal. Zkus soubor zavřít." => Some(t.galley.job.sections[0].format.color),
         _ => None,
     });
     assert_eq!(color, Some(RED));
+}
+#[test]
+fn a_failed_delete_is_said_in_english_too() {
+    let mut p = Panel { message: Some(Err("Soubor se nepodařilo přesunout do koše.".into())), ..Default::default() };
+    let ctx = Context::default();
+    layout::theme(&ctx);
+    let out = ctx.run(RawInput::default(), |ctx| {
+        CentralPanel::default().show(ctx, |ui| p.ui(ui, true, &mut Settings::default(), Path::new(""), 0));
+    });
+    let shown = |s: &eframe::egui::epaint::ClippedShape| matches!(&s.shape, Shape::Text(t) if t.galley.text() == "Can't recycle file. Close it and try again.");
+    assert!(out.shapes.iter().any(shown));
 }
 #[test]
 #[ignore = "Opens the default microphone for one second"]
