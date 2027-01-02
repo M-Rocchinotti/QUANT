@@ -325,7 +325,7 @@ them to the freedesktop trash.
 | `packaging/linux` | Desktop entry and AppImage script |
 | `src/lib.rs` and its modules | Shared engine (`engine.rs`, `extras.rs`, `mega.rs`, `pictures.rs`, `split.rs`, `workshop.rs`, `system.rs`) |
 | `src/system.rs` | Platform modules: Windows Registry/Shell APIs, Linux freedesktop implementations |
-| `build.rs` | C++/WinRT capture and Windows libraries are compiled only on Windows |
+| `build.rs` | Shared tables for every platform, icon and version information only on Windows |
 | `Cargo.toml` | Windows-only dependencies moved to `target.'cfg(windows)'`; Linux windowing/portal features enabled; non-Windows `cpal`/`libc` for audio capture and filesystem stats, `zbus` for the desktop screenshot portal, `cosmic-text` for subtitles, `ksni` for the tray icon; shared `rcgen` for the mobile bridge |
 
 The Windows application keeps its original module tree, commands and behavior:

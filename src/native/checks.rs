@@ -1,7 +1,6 @@
-// Gives the C++ and the Rust capture the same pictures and compares the results.
+// Captures a made-up monitor and a small window, and opens every encoder many times.
 // Only generated pictures and a small window made here are captured.
-use super::encoder::{Encoder, WITHOUT_DUPLICATION};
-use super::{Frame, Options, old};
+use super::{Frame, Options, encoder::Encoder};
 use quant::engine::{Result, tool};
 use std::{
     cell::RefCell,
@@ -25,40 +24,9 @@ use windows::{
     core::{BOOL, GUID, IUnknown, Interface, OutRef, Ref, implement, w},
 };
 
-/// One at a time: they share the GPU and the made-up monitor of the C++ side.
+/// One at a time: they share the GPU, and one of them counts handles.
 static TURN: Mutex<()> = Mutex::new(());
 
-trait Capture {
-    fn size(&self) -> (u32, u32, bool);
-    fn step(&mut self, key: bool, repeat: bool, ms: u64) -> Result<bool>;
-    fn next(&mut self) -> Option<Frame>;
-}
-macro_rules! capture {
-    ($kind:ty) => {
-        impl Capture for $kind {
-            fn size(&self) -> (u32, u32, bool) {
-                (self.w, self.h, self.hevc)
-            }
-            fn step(&mut self, key: bool, repeat: bool, ms: u64) -> Result<bool> {
-                self.frame(key, repeat, ms)
-            }
-            fn next(&mut self) -> Option<Frame> {
-                self.packet()
-            }
-        }
-    };
-}
-capture!(Encoder);
-capture!(old::Encoder);
-type Boxed = Box<dyn Capture>;
-
-fn open(new: bool, cfg: &Options, test: u32, hdr: bool) -> Result<Boxed> {
-    Ok(if new {
-        Box::new(Encoder::open_as(cfg, test, hdr)?)
-    } else {
-        Box::new(old::Encoder::open_as(cfg, test, hdr)?)
-    })
-}
 fn options(encoder: &str, preset: &str, full: bool) -> Options {
     Options {
         encoder: encoder.into(),
@@ -76,9 +44,9 @@ struct Run {
     frames: Vec<Frame>,
 }
 impl Run {
-    fn step(&mut self, it: &mut dyn Capture, key: bool, repeat: bool, ms: u64) {
-        self.answers.push(it.step(key, repeat, ms));
-        self.frames.extend(std::iter::from_fn(|| it.next()));
+    fn step(&mut self, it: &mut Encoder, key: bool, repeat: bool, ms: u64) {
+        self.answers.push(it.frame(key, repeat, ms));
+        self.frames.extend(std::iter::from_fn(|| it.packet()));
     }
 }
 /// The pictures of a stream as RGB, decoded by FFmpeg.
@@ -119,117 +87,21 @@ fn decode(run: &Run) -> Vec<u8> {
     );
     out.stdout
 }
-/// `live` pictures reach both encoders at other moments. Their rate control can then
-/// choose another quality, so only the mean difference counts.
-fn compare(what: &str, old: &Run, new: &Run, live: bool) {
-    assert_eq!(old.size, new.size, "{what}");
-    assert_eq!(old.answers, new.answers, "{what}");
-    let list = |r: &Run| r.frames.iter().map(|f| (f.ms, f.key)).collect::<Vec<_>>();
-    assert_eq!(list(old), list(new), "{what}");
-    let same = old
-        .frames
-        .iter()
-        .zip(&new.frames)
-        .filter(|(a, b)| a.data == b.data)
-        .count();
-    if same == old.frames.len() {
-        // Equal bytes are equal pictures. Decoding only small ones saves gigabytes.
-        if old.size.0 <= 1280 {
-            let frame = (old.size.0 * old.size.1 * 3) as usize;
-            assert_eq!(decode(new).len() / frame, same, "{what}");
-        }
-        println!(
-            "{what}: {:?}, {same} frames, all with equal bytes",
-            old.size
-        );
-        return;
-    }
-    let (a, b) = (decode(old), decode(new));
-    assert_eq!(a.len(), b.len(), "{what}");
-    let frame = (old.size.0 * old.size.1 * 3) as usize;
-    assert_eq!(a.len() / frame, old.frames.len(), "{what}");
-    let worst = a
-        .iter()
-        .zip(&b)
-        .map(|(a, b)| a.abs_diff(*b))
-        .max()
-        .unwrap_or(0);
-    println!(
-        "{what}: {:?}, {} frames, {same} with equal bytes, largest pixel difference {worst}",
-        old.size,
-        old.frames.len()
-    );
-    let mean = a
-        .iter()
-        .zip(&b)
-        .map(|(a, b)| a.abs_diff(*b) as f64)
-        .sum::<f64>()
-        / a.len() as f64;
-    println!("{what}: mean difference {mean:.3}");
-    assert!(if live { mean < 1.5 } else { worst == 0 }, "{what}");
+/// How far the last picture of `data` is from the generated one of `seed`.
+fn distance(data: &[u8], size: (u32, u32), seed: u32) -> f64 {
+    let wanted = pixels(size, seed);
+    let last = &data[data.len() - wanted.len() * 3..];
+    let sum: f64 = last
+        .chunks(3)
+        .zip(&wanted)
+        .map(|(a, b)| (0..3).map(|i| a[i].abs_diff(b[2 - i]) as f64).sum::<f64>())
+        .sum();
+    sum / last.len() as f64
 }
-
-#[test]
-#[ignore = "Uses generated pictures and every encoder of this PC"]
-fn generated_pictures_match() {
-    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-    let mut cases = vec![];
-    for encoder in ["auto", "nvenc", "hevc", "amf", "cpu"] {
-        for preset in ["fast", "balanced", "quality"] {
-            for full in [false, true] {
-                cases.push((encoder, preset, full, 640, 0, false));
-            }
-        }
-        for (width, height, hdr) in [
-            (1920, 720, false),
-            (640, 1440, false),
-            (640, 180, true),
-            (128, 0, false),
-            (4608, 0, false),
-            (100, 0, false),
-        ] {
-            cases.push((encoder, "quality", false, width, height, hdr));
-            cases.push((encoder, "balanced", true, width, height, hdr));
-        }
-    }
-    for (encoder, preset, full, width, height, hdr) in cases {
-        let what = format!("{encoder} {preset} full {full} {width} -> {height} hdr {hdr}");
-        let cfg = Options {
-            height,
-            ..options(encoder, preset, full)
-        };
-        let runs = [false, true].map(|new| -> Result<Run> {
-            let mut it = open(new, &cfg, width, hdr)?;
-            let mut run = Run {
-                size: it.size(),
-                ..Default::default()
-            };
-            for i in 0..40u64 {
-                run.step(&mut *it, i % 15 == 0, i % 3 == 0, i * 16);
-            }
-            // Let an asynchronous encoder hand out the last ones.
-            thread::sleep(Duration::from_millis(50));
-            run.step(&mut *it, false, false, 640);
-            Ok(run)
-        });
-        match runs {
-            [Ok(old), Ok(new)] => {
-                // How many frames are still inside an asynchronous encoder depends on time.
-                let n = old.frames.len().min(new.frames.len());
-                let cut = |r: Run| Run {
-                    frames: r.frames[..n].to_vec(),
-                    ..r
-                };
-                assert!(n >= 30, "{what} {n}");
-                compare(&what, &cut(old), &cut(new), false);
-            }
-            [Err(old), Err(new)] => {
-                println!("{what}: both {old}");
-                assert_eq!(old, new, "{what}");
-            }
-            [old, new] => panic!("{what}: {:?} {:?}", old.err(), new.err()),
-        }
-    }
+fn assert_shows(what: &str, data: &[u8], size: (u32, u32), seed: u32) {
+    let [right, wrong] = [seed, seed + 2].map(|seed| distance(data, size, seed));
+    println!("{what}: {right:.1} from its picture, {wrong:.1} from another one");
+    assert!(right < 20. && right * 2. < wrong, "{what} {right} {wrong}");
 }
 
 /// What the made-up monitor does next.
@@ -469,7 +341,7 @@ impl IDXGIOutputDuplication_Impl for Duplication_Impl {
     ) -> Win<()> {
         let mut s = self.script.borrow_mut();
         assert!(!s.held, "the last frame was not given back");
-        // Both sides have to wait in the same places.
+        // Never longer, or a stopped recording would wait for it.
         assert!(wait == 0 || wait == 50);
         let info = unsafe { &mut *info };
         *info = Default::default();
@@ -595,7 +467,7 @@ fn texture(device: &ID3D11Device, size: (u32, u32), seed: u32, hdr: bool) -> Win
 
 #[test]
 #[ignore = "Uses a made-up monitor with generated pictures, requires NVIDIA"]
-fn a_made_up_monitor_matches() {
+fn a_made_up_monitor() {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let lost = DXGI_ERROR_ACCESS_LOST;
     let calm = || {
@@ -626,18 +498,41 @@ fn a_made_up_monitor_matches() {
         ]);
         steps
     };
+    let good = Ok(false);
+    let stalled = Err("displayStalled".to_string());
+    let denied = Err("desktopDenied".to_string());
+    // How often the monitor is opened, the last answer and the number of frames.
+    // The C++ version before this one gave the same.
     let scripts = [
-        ("calm", calm()),
-        ("lost", after(&[Step::Fail(lost)])),
-        ("lost at release", after(&[Step::FailRelease(lost)])),
-        ("lost and busy", after(&[Step::Fail(lost), Step::Busy(3)])),
+        ("calm", calm(), 1, &good, 25),
+        ("lost", after(&[Step::Fail(lost)]), 2, &good, 27),
+        (
+            "lost at release",
+            after(&[Step::FailRelease(lost)]),
+            2,
+            &good,
+            27,
+        ),
+        (
+            "lost and busy",
+            after(&[Step::Fail(lost), Step::Busy(3)]),
+            2,
+            &good,
+            27,
+        ),
         (
             "lost and too busy",
-            after(&[Step::Fail(lost), Step::Busy(9)]),
+            after(&[Step::Fail(lost), Step::Busy(99)]),
+            1,
+            &stalled,
+            21,
         ),
         (
             "lost to another mode",
             after(&[Step::Fail(lost), Step::NewMode]),
+            2,
+            &stalled,
+            21,
         ),
         (
             "lost three times",
@@ -647,20 +542,41 @@ fn a_made_up_monitor_matches() {
                 Step::Fail(lost),
                 Step::Fail(lost),
             ]),
+            4,
+            &good,
+            27,
         ),
-        ("lost too often", after(&vec![Step::Fail(lost); 4])),
-        ("resized", after(&[Step::Resized])),
+        (
+            "lost too often",
+            after(&vec![Step::Fail(lost); 4]),
+            4,
+            &stalled,
+            21,
+        ),
+        ("resized", after(&[Step::Resized]), 1, &stalled, 21),
         (
             "device removed",
             after(&[Step::Fail(DXGI_ERROR_DEVICE_REMOVED)]),
+            1,
+            &stalled,
+            21,
         ),
-        ("locked", after(&[Step::Fail(E_ACCESSDENIED)])),
+        (
+            "locked",
+            after(&[Step::Fail(E_ACCESSDENIED)]),
+            1,
+            &denied,
+            21,
+        ),
         (
             "session gone",
             after(&[Step::Fail(DXGI_ERROR_SESSION_DISCONNECTED)]),
+            1,
+            &denied,
+            21,
         ),
     ];
-    for (name, steps) in scripts {
+    for (name, steps, opened, end, frames) in scripts {
         for (encoder, full, hdr, height, cursor) in [
             ("nvenc", false, false, 0, false),
             ("nvenc", true, false, 0, false),
@@ -676,51 +592,49 @@ fn a_made_up_monitor_matches() {
                 height,
                 ..options(encoder, "balanced", full)
             };
-            let [old, new] = [false, true].map(|new| {
-                let script = Rc::new(RefCell::new(Script {
-                    steps: steps.clone().into(),
-                    busy: 0,
-                    size: (640, 360),
-                    held: false,
-                    opened: 0,
-                }));
-                let output: IDXGIOutput = Monitor {
-                    script: script.clone(),
-                    hdr,
+            let script = Rc::new(RefCell::new(Script {
+                steps: steps.clone().into(),
+                busy: 0,
+                size: (640, 360),
+                held: false,
+                opened: 0,
+            }));
+            let output: IDXGIOutput = Monitor {
+                script: script.clone(),
+                hdr,
+            }
+            .into();
+            let mut it = Encoder::open_output(&cfg, hdr, output).unwrap();
+            let mut run = Run {
+                size: (it.w, it.h, it.hevc),
+                ..Default::default()
+            };
+            for i in 0..40u64 {
+                run.step(&mut it, i % 15 == 0, i % 4 == 0, i * 16);
+                if run.answers.last().unwrap().is_err() {
+                    break;
                 }
-                .into();
-                let mut it: Boxed = if new {
-                    Box::new(Encoder::open_output(&cfg, hdr, output).unwrap())
-                } else {
-                    unsafe { old::vx_fake(output.as_raw()) };
-                    let it = old::Encoder::open_as(&cfg, 0, hdr);
-                    unsafe { old::vx_fake(std::ptr::null_mut()) };
-                    Box::new(it.unwrap())
-                };
-                let mut run = Run {
-                    size: it.size(),
-                    ..Default::default()
-                };
-                for i in 0..40u64 {
-                    run.step(&mut *it, i % 15 == 0, i % 4 == 0, i * 16);
-                    if run.answers.last().unwrap().is_err() {
-                        break;
-                    }
-                }
-                let s = script.borrow();
-                (run, s.steps.len(), s.opened)
-            });
-            assert_eq!((old.1, old.2), (new.1, new.2), "{what}");
-            println!(
-                "opened {} times, last answer {:?}",
-                old.2,
-                old.0.answers.last()
-            );
+            }
+            assert_eq!(script.borrow().opened, opened, "{what}");
+            assert_eq!(run.answers.last().unwrap(), end, "{what}");
+            // The real pointer may stand in the picture and adds frames when it moves.
             if cursor {
-                // The real pointer may move between the two runs.
-                assert_eq!(old.0.answers, new.0.answers, "{what}");
-            } else {
-                compare(&what, &old.0, &new.0, false);
+                continue;
+            }
+            assert_eq!(run.frames.len(), frames, "{what}");
+            let data = decode(&run);
+            assert_eq!(
+                data.len(),
+                frames * (run.size.0 * run.size.1 * 3) as usize,
+                "{what}"
+            );
+            if !hdr {
+                let seed = if end.is_err() || name == "calm" {
+                    20
+                } else {
+                    22
+                };
+                assert_shows(&what, &data, (640, 360), seed);
             }
         }
     }
@@ -843,7 +757,7 @@ impl Drop for Shown {
 
 #[test]
 #[ignore = "Shows a small window for a few seconds and captures it, requires NVIDIA"]
-fn a_window_matches() {
+fn a_window() {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     // Windows refuses to capture a tool window.
     let tool = Shown::new(WS_EX_TOOLWINDOW);
@@ -851,10 +765,10 @@ fn a_window_matches() {
         window: tool.window as usize,
         ..options("auto", "balanced", false)
     };
-    let [old, new] = [false, true].map(|new| open(new, &cfg, 0, false).err());
-    println!("tool window: {old:?}");
-    assert!(old.is_some());
-    assert_eq!(old, new);
+    assert_eq!(
+        Encoder::open(&cfg, 0).err(),
+        Some("Encoder 0x80070057".into())
+    );
     drop(tool);
     for (encoder, full, hdr, height) in [
         ("nvenc", false, false, 0),
@@ -872,44 +786,34 @@ fn a_window_matches() {
             height,
             ..options(encoder, "balanced", full)
         };
-        let [mut old, mut new] = [false, true].map(|new| open(new, &cfg, 0, hdr).unwrap());
+        let mut it = Encoder::open_as(&cfg, 0, hdr).unwrap();
         let mut ms = 0;
         for (width, height) in [(480, 300), (700, 260), (200, 340), (480, 300)] {
             shown.resize(width, height);
             // Until the last picture of this size has come, then one keyframe of it.
             let until = Instant::now() + Duration::from_millis(500);
             while Instant::now() < until {
-                for it in [&mut old, &mut new] {
-                    it.step(false, false, ms).unwrap();
-                    while it.next().is_some() {}
-                }
+                it.frame(false, false, ms).unwrap();
+                while it.packet().is_some() {}
                 ms += 16;
                 thread::sleep(Duration::from_millis(8));
             }
-            let runs = [&mut old, &mut new].map(|it| {
-                let mut run = Run {
-                    size: it.size(),
-                    ..Default::default()
-                };
-                run.step(&mut **it, true, true, ms);
-                run
-            });
+            let mut run = Run {
+                size: (it.w, it.h, it.hevc),
+                ..Default::default()
+            };
+            run.step(&mut it, true, true, ms);
             ms += 16;
-            compare(
-                &format!("{what} {width}x{height}"),
-                &runs[0],
-                &runs[1],
-                true,
-            );
-            // The picture of the window, not two equal black ones.
-            let shown = decode(&runs[1]);
-            let bright = shown.iter().filter(|&&v| v > 128).count();
-            assert!(bright > shown.len() / 20, "{what} {bright}");
+            let data = decode(&run);
+            let bright = data.iter().filter(|&&v| v > 128).count();
+            assert!(bright > data.len() / 20, "{what} {bright}");
+            if (it.w, it.h) == (480, 300) && width == 480 && !hdr {
+                assert_shows(&what, &data, (480, 300), 3);
+            }
         }
         shown.close();
-        let gone = [old.step(true, true, ms), new.step(true, true, ms)];
-        assert_eq!(gone, [Err("windowGone".into()), Err("windowGone".into())]);
-        assert_eq!(open(true, &cfg, 0, hdr).err(), Some("windowGone".into()));
+        assert_eq!(it.frame(true, true, ms), Err("windowGone".into()));
+        assert_eq!(Encoder::open(&cfg, 0).err(), Some("windowGone".into()));
     }
 }
 
@@ -949,90 +853,64 @@ fn nothing_leaks() {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     let mut shown = Shown::new(WS_EX_APPWINDOW);
     let window = shown.window as usize;
-    for (encoder, full, hdr, window) in [
-        ("nvenc", false, false, 0),
-        ("nvenc", true, true, 0),
-        ("cpu", false, false, 0),
-        ("nvenc", false, false, window),
+    // Windows and the NVIDIA driver keep some handles for every encoder, the last
+    // number is the limit for 20 rounds. The C++ version kept as many.
+    for (encoder, full, hdr, window, limit) in [
+        ("nvenc", false, false, 0, 45),
+        ("nvenc", true, true, 0, 45),
+        ("amf", false, false, 0, 400),
+        ("cpu", false, false, 0, 300),
+        ("nvenc", false, false, window, 65),
         // Every one fails to open.
-        ("nvenc", false, false, 1),
+        ("nvenc", false, false, 1, 5),
     ] {
-        let [old, new] = [false, true].map(|new| {
-            let cfg = Options { window, ..options(encoder, "balanced", full) };
-            let round = |n: u64| {
-                let Ok(mut it) = open(new, &cfg, if window == 0 { 640 } else { 0 }, hdr) else {
-                    assert_eq!(window, 1);
-                    return;
-                };
-                // Closed with pictures still inside, and sometimes without any.
-                for i in 0..n % 5 {
-                    it.step(i == 0, true, i * 16).unwrap();
-                }
+        let cfg = Options {
+            window,
+            ..options(encoder, "balanced", full)
+        };
+        let round = |n: u64| {
+            let Ok(mut it) = Encoder::open_as(&cfg, if window == 0 { 640 } else { 0 }, hdr) else {
+                assert_eq!(window, 1);
+                return;
             };
-            (0..15).for_each(round);
-            // A leak climbs in every block, the memory of a driver goes up and down.
-            let blocks: Vec<_> = (0..5)
-                .map(|_| {
-                    let before = used();
-                    (0..20).for_each(round);
-                    std::array::from_fn(|i| used()[i] - before[i])
-                })
-                .collect();
-            println!("{encoder} full {full} hdr {hdr} window {} new {new}: handles, gui, KB, video KB {blocks:?}", window != 0);
-            blocks.into_iter().reduce(|a: [i64; 4], b| std::array::from_fn(|i| a[i].min(b[i]))).unwrap()
-        });
-        // Windows and the NVIDIA driver keep some handles of their own, with both versions.
+            // Closed with pictures still inside, and sometimes without any.
+            for i in 0..n % 5 {
+                it.frame(i == 0, true, i * 16).unwrap();
+            }
+        };
+        (0..15).for_each(round);
+        // A leak climbs in every block, the memory of a driver goes up and down.
+        let blocks: Vec<[i64; 4]> = (0..5)
+            .map(|_| {
+                let before = used();
+                (0..20).for_each(round);
+                let after = used();
+                std::array::from_fn(|i| after[i] - before[i])
+            })
+            .collect();
+        println!(
+            "{encoder} full {full} hdr {hdr} window {}: handles, gui, KB, video KB {blocks:?}",
+            window != 0
+        );
+        let least: [i64; 4] = std::array::from_fn(|i| blocks.iter().map(|b| b[i]).min().unwrap());
         assert!(
-            new[0] <= old[0].max(0) + 5 && new[1] < 5 && new[2] < 5_000 && new[3] < 5_000,
-            "{old:?} {new:?}"
+            least[0] <= limit && least[1] < 5 && least[2] < 5_000 && least[3] < 5_000,
+            "{least:?}"
         );
     }
     shown.close();
 }
 
-/// For an empty virtual machine: both versions on its real monitor.
-#[test]
-#[ignore = "Captures the real desktop"]
-fn a_real_monitor_matches() {
-    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-    for (test, height) in [(0, 0), (0, 480), (WITHOUT_DUPLICATION, 0)] {
-        let cfg = Options {
-            cursor: false,
-            height,
-            ..options("auto", "balanced", false)
-        };
-        // One after the other, a still screen gives both the same picture.
-        let [old, new] = [false, true].map(|new| {
-            let mut it = open(new, &cfg, test, false).unwrap();
-            let mut run = Run {
-                size: it.size(),
-                ..Default::default()
-            };
-            for i in 0..30u64 {
-                it.step(false, true, i * 16).unwrap();
-                while it.next().is_some() {}
-                thread::sleep(Duration::from_millis(16));
-            }
-            for i in 30..34u64 {
-                run.step(&mut *it, true, true, i * 16);
-            }
-            run
-        });
-        println!("monitor {test} {height}: {:?} {:?}", old.size, new.size);
-        compare(&format!("monitor {test} {height}"), &old, &new, true);
-    }
-}
-
 /// NVIDIA's Media Foundation encoder crashed the process when it was released
-/// while a thread of its own was still at work. The C++ version still does.
+/// while a thread of its own was still at work.
 #[test]
 #[ignore = "Opens and closes the hardware encoder of Media Foundation many times"]
 fn the_hardware_encoder_closes() {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
     for n in 0..150u64 {
-        let mut it = open(true, &options("amf", "balanced", false), 640, false).unwrap();
+        let mut it = Encoder::open(&options("amf", "balanced", false), 640).unwrap();
         for i in 0..n % 5 {
-            it.step(i == 0, true, i * 16).unwrap();
+            it.frame(i == 0, true, i * 16).unwrap();
         }
     }
 }

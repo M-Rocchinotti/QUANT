@@ -1,5 +1,4 @@
 mod convert;
-mod either;
 mod encoder;
 mod hdr;
 mod mft;
@@ -8,11 +7,10 @@ mod nvenc_api;
 mod picture;
 mod source;
 #[cfg(test)]
-mod compare;
-mod old;
+mod checks;
 
 use super::*;
-use either::Encoder;
+use encoder::Encoder;
 use windows::Win32::Media::MediaFoundation as mf;
 
 /// Encoder choice passed to the native side: NVENC first for `auto`, then the
