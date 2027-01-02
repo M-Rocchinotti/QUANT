@@ -1,6 +1,6 @@
 //! What is in a video file: size as shown, frame rate, colours and tracks.
 use super::{Result, process::command};
-use quant::engine::{err, tool};
+use quant::engine::{err, media_input_options, tool};
 use serde_json::Value as V;
 use std::path::Path;
 
@@ -81,7 +81,8 @@ pub fn parse(info: &V) -> Option<Video> {
 /// Asks ffprobe about a file.
 pub fn read(path: &Path, en: bool) -> Result<Video> {
     let out = command(&tool("ffprobe.exe"))
-        .args(["-v", "error", "-protocol_whitelist", "file,pipe", "-of", "json", "-show_streams", "-show_format"])
+        .args(["-v", "error", "-of", "json", "-show_streams", "-show_format"])
+        .args(media_input_options(path))
         .arg(path)
         .output()
         .map_err(err)?;
