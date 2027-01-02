@@ -10,6 +10,7 @@ mod controls;
 mod cues;
 mod deck;
 mod display;
+mod download;
 mod firewall;
 mod flow;
 mod glass;
@@ -22,6 +23,8 @@ mod narration;
 mod overlay;
 mod phone;
 mod pieces;
+mod phone_control;
+mod process_group;
 mod point_hud;
 mod popup;
 mod quick;
@@ -502,6 +505,7 @@ struct Prefs {
     mic_extra: HashMap<String, f32>,
     narration: narration::Settings,
     limit: limiter::Settings,
+    phone_control: phone_control::Settings,
     look: look::Settings,
     shot: shot::Settings,
     /// Sound lines from apps and microphones to outputs.
@@ -568,6 +572,7 @@ impl Default for Prefs {
             mic_extra: Default::default(),
             narration: Default::default(),
             limit: Default::default(),
+            phone_control: Default::default(),
             look: Default::default(),
             shot: Default::default(),
             lines: Default::default(),
@@ -641,6 +646,7 @@ struct App {
     ruler: ruler::Panel,
     setup: setup::Panel,
     vpn: vpn::Panel,
+    phone_control: phone_control::Panel,
     storage: storage::Panel,
     indicators: Arc<Mutex<overlay::Badge>>,
     voice: voice::Panel,
@@ -765,6 +771,7 @@ impl App {
             ruler: Default::default(),
             setup: Default::default(),
             vpn: Default::default(),
+            phone_control: Default::default(),
             storage: Default::default(),
             indicators: Default::default(),
             voice: Default::default(),
@@ -1074,6 +1081,7 @@ impl eframe::App for App {
         self.voice.stop();
         self.narration.stop();
         self.upscale.stop();
+        self.phone_control.stop();
         self.connect.stop();
         self.setup.stop();
         self.vpn.stop();

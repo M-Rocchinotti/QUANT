@@ -66,6 +66,7 @@ pub(super) fn mock() -> App {
         ruler: Default::default(),
         setup: Default::default(),
         vpn: Default::default(),
+        phone_control: Default::default(),
         storage: Default::default(),
         indicators: Default::default(),
         voice: Default::default(),
@@ -122,7 +123,7 @@ fn screens() {
     for en in [false, true] {
         a.p.en = en;
         a.items = catalog(en);
-        assert_eq!(a.items.len(), 114);
+        assert_eq!(a.items.len(), 115);
         for id in ["island", "portal", "deck", "pulse", "pocket"] {
             assert!(!a.items.iter().any(|t| t["id"] == id));
         }
@@ -377,6 +378,9 @@ fn preview() {
             ("vpnproxy", 0),
             ("vpnstart", 0),
             ("vpnform", 0),
+            ("phonecontrol", 0),
+            ("phonecontroloff", 0),
+            ("phonecontrolget", 0),
             ("rules", 0),
             ("editrule", 0),
             ("review", 0),
@@ -481,6 +485,7 @@ fn preview() {
                     | "vpnproxy"
                     | "vpnstart"
                     | "vpnform"
+                    | "phonecontrol" | "phonecontroloff" | "phonecontrolget"
                     | "rules"
                     | "editrule"
                     | "review"
@@ -556,6 +561,7 @@ fn preview() {
                 "ruler" => 111,
                 "setup" | "setuprun" | "setupstore" | "setupamd" => 112,
                 "vpn" | "vpnown" | "vpnproxy" | "vpnstart" | "vpnform" => 113,
+                "phonecontrol" | "phonecontroloff" | "phonecontrolget" => 114,
                 "wifimic" => 73,
                 "wificam" => 74,
                 "touchpad" => 75,
@@ -600,6 +606,7 @@ fn preview() {
             if name == "ruler" { a.ruler.demo(); }
             if let Some(tab) = ["setup", "setuprun", "setupstore", "setupamd"].iter().position(|n| *n == name) { a.setup.demo(tab); }
             if let Some(tab) = ["vpn", "vpnown", "vpnproxy", "vpnstart", "vpnform"].iter().position(|n| *n == name) { a.vpn.demo(tab); }
+            if name.starts_with("phonecontrol") { a.phone_control.demo(name); }
             a.sorter.demo(name, a.p.en);
             a.tool = Default::default();
             a.display.tab = match name {
