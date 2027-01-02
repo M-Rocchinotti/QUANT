@@ -2108,6 +2108,14 @@ fn working_folders_of_a_crash_are_removed_later() {
     fs::create_dir(job.join("parts")).unwrap();
     fs::write(job.join("parts/0.mp4"), b"x").unwrap();
     fs::write(video.join(".quant-a1B2c3.part"), b"x").unwrap();
+    // A link with such a name goes, the folder behind it stays as it is.
+    #[cfg(windows)]
+    {
+        fs::create_dir(root.join("private")).unwrap();
+        fs::write(root.join("private/photo.jpg"), b"x").unwrap();
+        let made = hidden(Command::new("cmd.exe")).current_dir(&video).args(["/c", "mklink", "/J", ".quant-d4E5f6", "..\\private"]).output().unwrap();
+        assert!(made.status.success());
+    }
     let kept = ["holiday.mp4", ".quant-notes.txt", ".quant-0123456789abcdef.tmp"];
     for name in kept {
         fs::write(video.join(name), b"x").unwrap();
@@ -2118,6 +2126,8 @@ fn working_folders_of_a_crash_are_removed_later() {
     let mut left: Vec<_> = fs::read_dir(&video).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
     left.sort();
     assert_eq!(left, [kept[2], kept[1], kept[0]]);
+    #[cfg(windows)]
+    assert!(root.join("private/photo.jpg").is_file());
 }
 
 #[test]
