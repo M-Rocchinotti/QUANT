@@ -442,8 +442,17 @@ function start(){
   const {ip,cert,key,mode}=config;
   if(!Object.hasOwn(limits,mode))process.exit(1);
   function listen(){
-    const s=https.createServer({key,cert,minVersion:'TLSv1.2',requestTimeout:mode==='portal'?7200000:10000,headersTimeout:8000},receive);
-    s.maxConnections=16;
+    const s=https.createServer({key,cert,minVersion:'TLSv1.2',requestTimeout:mode==='portal'?7200000:10000,headersTimeout:8000,handshakeTimeout:8000},receive);
+    s.maxConnections=32;
+    // A browser opens six connections. Another device on the network must not
+    // take all places with silent ones and lock the phone out.
+    const open=new Map();
+    s.on('connection',socket=>{
+      const from=socket.remoteAddress,count=(open.get(from)||0)+1;
+      if(count>8)return socket.destroy();
+      open.set(from,count);
+      socket.once('close',()=>open.set(from,open.get(from)-1));
+    });
     const reusable=/^[0-9a-f]{32}$/.test(config.bookmark||'');
     entry=reusable?'/open/'+config.bookmark+'/':route;
     s.listen(reusable?47658:0,ip,()=>{
