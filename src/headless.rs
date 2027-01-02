@@ -18,6 +18,7 @@ pub(super) fn mock() -> App {
     App {
         items: catalog(false),
         last: p.clone(),
+        unsaved: None,
         p,
         rx,
         a,
@@ -57,6 +58,14 @@ pub(super) fn mock() -> App {
         phone: Default::default(),
         vision: Default::default(),
         isolate: Default::default(),
+        upscale: Default::default(),
+        ontop: Default::default(),
+        awake: Default::default(),
+        rename: Default::default(),
+        inuse: Default::default(),
+        ruler: Default::default(),
+        setup: Default::default(),
+        vpn: Default::default(),
         storage: Default::default(),
         indicators: Default::default(),
         voice: Default::default(),
@@ -88,14 +97,32 @@ fn tool_options_keep_the_catalog_order() {
         }
     }
 }
+/// A click opens a category and another one closes it again.
+#[test]
+fn categories_open_and_close() {
+    let mut a = mock();
+    (a.page, a.p.free_size) = ("settings".into(), false);
+    let ctx = a.a.ctx.clone();
+    let open = || ctx.data(|d| d.get_temp::<bool>(Id::new(("section", "set-window"))));
+    let (button, modifiers, pos) = (PointerButton::Primary, Modifiers::default(), pos2(300., 100.));
+    let press = |pressed| vec![eframe::egui::Event::PointerMoved(pos), eframe::egui::Event::PointerButton { pos, button, pressed, modifiers }];
+    for expected in [false, true, false] {
+        for events in if expected || open() == Some(true) { vec![press(true), press(false), vec![]] } else { vec![vec![], vec![]] } {
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(476., 300.)));
+            let _ = ctx.run(RawInput { screen_rect, events, ..Default::default() }, |ctx| a.draw(ctx));
+        }
+        assert_eq!(open(), Some(expected));
+    }
+}
 #[test]
 fn screens() {
     let mut a = mock();
     let ctx = a.a.ctx.clone();
+    ctx.data_mut(|d| d.insert_temp(Id::new("all-sections"), true));
     for en in [false, true] {
         a.p.en = en;
         a.items = catalog(en);
-        assert_eq!(a.items.len(), 106);
+        assert_eq!(a.items.len(), 114);
         for id in ["island", "portal", "deck", "pulse", "pocket"] {
             assert!(!a.items.iter().any(|t| t["id"] == id));
         }
@@ -192,6 +219,8 @@ fn preview() {
         let mut a = mock();
         let ctx = a.a.ctx.clone();
         a.p.compact = small;
+        // Settings with every category open.
+        ctx.data_mut(|d| d.insert_temp(Id::new("all-sections"), std::env::var_os("QUANT_SECTIONS").is_some()));
         let size = if small {
             vec2(476., 300.)
         } else {
@@ -235,6 +264,9 @@ fn preview() {
             ("activity", 0),
             ("settings", 0),
             ("look", 0),
+            ("general", 0),
+            ("bar-designs", 0),
+            ("bar-values", 0),
             ("screenshot", 0),
             ("tool", 0),
             ("file", 0),
@@ -242,6 +274,8 @@ fn preview() {
             ("pick", 0),
             ("points", 0),
             ("clicksettings", 0),
+            ("typer", 0),
+            ("typersettings", 0),
             ("rgb", 0),
             ("profiles", 0),
             ("report", 0),
@@ -259,6 +293,7 @@ fn preview() {
             ("rename", 0),
             ("player", 0),
             ("notice", 0),
+            ("signin", 0),
             ("converter", 0),
             ("online", 0),
             ("platforms", 0),
@@ -312,12 +347,36 @@ fn preview() {
             ("cover", 0),
             ("netrun", 0),
             ("paper", 0),
+            ("pdfpages", 0),
+            ("pdfmerge", 0),
+            ("pdflock", 0),
+            ("pdfnumber", 0),
+            ("pdfmark", 0),
+            ("favorites", 0),
             ("downloads", 0),
             ("hello", 0),
             ("updated", 0),
             ("link", 0),
             ("sorter", 0),
             ("isolate", 0),
+            ("upscale", 0),
+            ("upscaleoff", 0),
+            ("upscaleget", 0),
+            ("upscalerun", 0),
+            ("ontop", 0),
+            ("awake", 0),
+            ("bulkrename", 0),
+            ("inuse", 0),
+            ("ruler", 0),
+            ("setup", 0),
+            ("setupamd", 0),
+            ("setuprun", 0),
+            ("setupstore", 0),
+            ("vpn", 0),
+            ("vpnown", 0),
+            ("vpnproxy", 0),
+            ("vpnstart", 0),
+            ("vpnform", 0),
             ("rules", 0),
             ("editrule", 0),
             ("review", 0),
@@ -359,6 +418,8 @@ fn preview() {
                     | "pick"
                     | "points"
                     | "clicksettings"
+                    | "typer"
+                    | "typersettings"
                     | "rgb"
                     | "profiles"
                     | "converter"
@@ -385,7 +446,7 @@ fn preview() {
                     | "narration"
                     | "instagramvideo"
                     | "instagramaudio"
-                    | "fit" | "voicesplit" | "reframe" | "duplicate" | "restore" | "limiter" | "downloads" | "netcheck" | "netrun" | "paper" | "symbols" | "cover"
+                    | "fit" | "voicesplit" | "reframe" | "duplicate" | "restore" | "limiter" | "downloads" | "netcheck" | "netrun" | "paper" | "pdfpages" | "pdfmerge" | "pdflock" | "pdfnumber" | "pdfmark" | "symbols" | "cover"
                     | "wifimic"
                     | "wificam"
                     | "touchpad"
@@ -402,8 +463,24 @@ fn preview() {
                     | "shot"
                     | "pairing"
                     | "link"
+                    | "signin"
                     | "sorter"
                     | "isolate"
+                    | "upscale" | "upscaleoff" | "upscaleget" | "upscalerun"
+                    | "ontop"
+                    | "awake"
+                    | "bulkrename"
+                    | "inuse"
+                    | "ruler"
+                    | "setup"
+                    | "setupamd"
+                    | "setuprun"
+                    | "setupstore"
+                    | "vpn"
+                    | "vpnown"
+                    | "vpnproxy"
+                    | "vpnstart"
+                    | "vpnform"
                     | "rules"
                     | "editrule"
                     | "review"
@@ -428,7 +505,7 @@ fn preview() {
             .into();
             a.record.keys_page = name == "keys";
             a.record.look_page = name == "look";
-            if name == "look" {
+            if matches!(name, "look" | "general") {
                 a.page = "settings".into();
             }
             a.record.status_page = name == "activity";
@@ -438,10 +515,10 @@ fn preview() {
             a.record.tab = tab;
             a.selected = match name {
                 "file" => 20,
-                "clicker" | "pick" | "points" | "clicksettings" => 1,
+                "clicker" | "pick" | "points" | "clicksettings" | "typer" | "typersettings" => 1,
                 "rgb" | "profiles" => 65,
                 "converter" => 8,
-                "online" => 9,
+                "online" | "signin" => 9,
                 "contrast" => 5,
                 "password" => 56,
                 "timer" => 63,
@@ -467,10 +544,18 @@ fn preview() {
                 "limiter" | "downloads" => 91,
                 "screenshot" => 98,
                 "netcheck" | "netrun" => 99,
-                "paper" => 100,
+                "paper" | "pdfpages" | "pdfmerge" | "pdflock" | "pdfnumber" | "pdfmark" => 100,
                 "symbols" => 101,
                 "cover" => 102,
                 "isolate" => 104,
+                "upscale" | "upscaleoff" | "upscaleget" | "upscalerun" => 106,
+                "ontop" => 107,
+                "awake" => 108,
+                "bulkrename" => 109,
+                "inuse" => 110,
+                "ruler" => 111,
+                "setup" | "setuprun" | "setupstore" | "setupamd" => 112,
+                "vpn" | "vpnown" | "vpnproxy" | "vpnstart" | "vpnform" => 113,
                 "wifimic" => 73,
                 "wificam" => 74,
                 "touchpad" => 75,
@@ -508,6 +593,13 @@ fn preview() {
             a.vision.demo(&ctx, name);
             a.storage.demo(name);
             if name == "isolate" { a.isolate.demo(); }
+            if name.starts_with("upscale") { a.upscale.demo(name); }
+            if name == "ontop" { a.ontop.demo(); }
+            if name == "bulkrename" { a.rename.demo(); }
+            if name == "inuse" { a.inuse.demo(); }
+            if name == "ruler" { a.ruler.demo(); }
+            if let Some(tab) = ["setup", "setuprun", "setupstore", "setupamd"].iter().position(|n| *n == name) { a.setup.demo(tab); }
+            if let Some(tab) = ["vpn", "vpnown", "vpnproxy", "vpnstart", "vpnform"].iter().position(|n| *n == name) { a.vpn.demo(tab); }
             a.sorter.demo(name, a.p.en);
             a.tool = Default::default();
             a.display.tab = match name {
@@ -518,9 +610,11 @@ fn preview() {
             a.p.display.presets = vec![("Example".into(), Default::default())];
             a.click_session = clicker::Session {
                 picking: name == "pick",
-                tab: usize::from(name == "clicksettings"),
+                tab: usize::from(name.ends_with("settings")),
                 ..Default::default()
             };
+            a.p.plan.button = match name { "typer" => "key", "typersettings" => "text", _ => "left" }.into();
+            a.p.plan.text = "Hello".into();
             a.p.plan.points = if matches!(name, "pick" | "points" | "clicksettings") {
                 vec![
                     clicker::Point {
@@ -555,6 +649,11 @@ fn preview() {
             a.preview = None;
             a.files = Default::default();
             a.notice.clear();
+            if name == "signin" {
+                a.tool.input = "https://youtu.be/abcdefghijk".into();
+                let error = "Služba teď ověřuje, že nejsi robot. Zkus to později nebo z jiné sítě.";
+                a.notice = record::message(a.p.en, error);
+            }
             if matches!(name, "library" | "selected" | "confirm" | "rename" | "player" | "notice") {
                 a.page = "library".into();
                 if name == "confirm" {
@@ -585,6 +684,32 @@ fn preview() {
             if name == "agree" { a.page = "assistant".into(); a.p.assistant = Default::default(); }
             if name.starts_with("account") { a.page = "assistant".into(); (a.assistant, a.p.assistant) = assistant::account_demo(name == "accounts"); }
             if name == "paper" { a.tool.files = vec!["Scan 2026.pdf".into()]; }
+            let pdf_action = match name {
+                "pdfpages" => "pdf-pages",
+                "pdfmerge" => "pdf-merge",
+                "pdflock" => "pdf-password",
+                "pdfnumber" => "pdf-number",
+                "pdfmark" => "pdf-mark",
+                _ => "",
+            };
+            if !pdf_action.is_empty() {
+                a.tool.demo(pdf_action);
+                a.p.options.insert("paper".into(), pdf_action.into());
+            } else {
+                a.p.options.remove("paper");
+            }
+            a.p.favs.clear();
+            a.p.favorite_folders.clear();
+            if name == "favorites" {
+                a.page = "favorites".into();
+                favorite_demo(&mut a);
+                let pos = if small { pos2(108., 87.) } else { pos2(157., 151.) };
+                for events in [vec![], press(pos, true), press(pos, false)] {
+                    let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, size));
+                    let f = ctx.run(RawInput { screen_rect, events, ..Default::default() }, |ctx| a.draw(ctx));
+                    raster(&ctx, f, size, &mut tex);
+                }
+            }
             for _ in 0..3 {
                 let f = ctx.run(
                     RawInput {
@@ -604,14 +729,19 @@ fn preview() {
                         ..Default::default()
                     },
                     |ctx| {
+                        // from sidebar/design.rs: far down on the page of the look
+                        if name.starts_with("bar-") {
+                            CentralPanel::default().show(ctx, |ui| sidebar::design::demo(ui, a.p.en, name == "bar-values"));
+                            return;
+                        }
                         a.draw(ctx);
                         if name == "updated" {
                             a.updates.tick(ctx, a.p.en, false, false);
                         }
                     },
                 );
-                // The update notice is a modal over the page.
-                if name != "updated" {
+                // The update notice and the favorites list are modals over the page.
+                if !matches!(name, "updated" | "favorites") {
                     label_audit(&f, name, a.selected, size);
                 }
                 let img = raster(&ctx, f, size, &mut tex);
@@ -619,6 +749,182 @@ fn preview() {
                     .unwrap();
             }
         }
+    }
+}
+/// The colours on the page of the look open a picker that stays open.
+#[test]
+fn colour_pickers_stay_open() {
+    let (size, button) = (vec2(476., 300.), PointerButton::Primary);
+    for (place, bar) in [(pos2(440., 143.), false), (pos2(444., 77.), true), (pos2(444., 113.), true)] {
+        let mut a = mock();
+        (a.page, a.record.look_page, a.p.free_size) = ("settings".into(), true, false);
+        let ctx = a.a.ctx.clone();
+        ctx.data_mut(|d| d.insert_temp(Id::new("all-sections"), true));
+        let modifiers = Modifiers::default();
+        let press = |pressed| vec![eframe::egui::Event::PointerMoved(place), eframe::egui::Event::PointerButton { pos: place, button, pressed, modifiers }];
+        for events in [vec![], vec![], press(true), press(false), vec![], vec![], vec![]] {
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), events, ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                if bar {
+                    popup::begin_frame(ctx, true);
+                    CentralPanel::default().show(ctx, |ui| sidebar::design::demo(ui, true, true));
+                } else {
+                    a.draw(ctx);
+                }
+            });
+        }
+        assert!(ctx.memory(|m| m.any_popup_open()), "{place:?}");
+        // The side bar already shows the colour in the open picker.
+        assert_eq!(ctx.data(|d| d.get_temp(Id::new("shown-design"))).unwrap_or(false), bar, "{place:?}");
+    }
+}
+#[test]
+fn a_long_library_scrolls_to_its_last_file() {
+    use eframe::egui::{Event as E, MouseWheelUnit};
+    for (compact, size) in [(true, vec2(476., 300.)), (false, vec2(980., 660.))] {
+        let mut a = mock();
+        a.auto = true;
+        a.p.compact = compact;
+        a.page = "library".into();
+        a.lib = (0..500)
+            .map(|i| engine::Entry {
+                name: format!("Clip {i:03}.mp4"),
+                path: format!("{i}.mp4").into(),
+                kind: "clip",
+                size: 1,
+                modified: 1,
+            })
+            .collect();
+        let ctx = a.a.ctx.clone();
+        let mut frame = |events: Vec<E>| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                events,
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| a.draw(ctx));
+            out.shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    Shape::Text(t) if s.clip_rect.contains(t.pos) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let wheel = |y| E::MouseWheel {
+            unit: MouseWheelUnit::Point,
+            delta: vec2(0., y),
+            modifiers: Default::default(),
+        };
+        let over = E::PointerMoved(pos2(size.x * 0.6, size.y * 0.6));
+        assert!(frame(vec![over.clone()]).contains(&"Clip 000.mp4".to_owned()));
+        frame(vec![over, wheel(-1e6)]);
+        let mut seen = vec![];
+        for _ in 0..60 {
+            seen = frame(vec![]);
+        }
+        assert!(seen.contains(&"Clip 499.mp4".to_owned()), "{seen:?}");
+        assert!(!seen.contains(&"Clip 000.mp4".to_owned()));
+    }
+}
+#[test]
+fn a_held_slider_is_saved_after_the_release() {
+    let mut a = mock();
+    let ctx = a.a.ctx.clone();
+    let press = eframe::egui::Event::PointerButton {
+        pos: pos2(1., 1.),
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Default::default(),
+    };
+    let input = RawInput { events: vec![press], ..Default::default() };
+    let _ = ctx.run(input, |_| {});
+    a.p.look.corner = 3;
+    a.persist();
+    assert!(a.p != a.last, "written while the button is still down");
+}
+/// The primary mouse button goes down or up at this place.
+fn press(pos: Pos2, pressed: bool) -> Vec<eframe::egui::Event> {
+    let button = eframe::egui::Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Default::default() };
+    vec![eframe::egui::Event::PointerMoved(pos), button]
+}
+/// Six favorites, two of them in a folder.
+fn favorite_demo(a: &mut App) {
+    a.p.favs = ["capture", "ytvideo", "disk", "qr", "ocr", "translate"].map(String::from).into();
+    a.p.favorite_folders = ["Screen".to_owned()].into();
+    a.p.favorite_locations = ["ocr", "translate"].map(|id| (id.to_owned(), "Screen".to_owned())).into();
+}
+//// The folder filter stays open after a click and a folder can be picked.
+#[test]
+fn favorites_folder_filter_stays_open() {
+    for (compact, size) in [(true, vec2(476., 300.)), (false, vec2(965., 659.))] {
+        let mut a = mock();
+        (a.p.compact, a.p.free_size, a.p.en) = (compact, false, true);
+        favorite_demo(&mut a);
+        a.go("favorites");
+        let ctx = a.a.ctx.clone();
+        let frame = |a: &mut App, events: Vec<eframe::egui::Event>| {
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, size));
+            ctx.run(RawInput { screen_rect, events, ..Default::default() }, |ctx| a.draw(ctx))
+        };
+        let click = |a: &mut App, text: &str| {
+            let out = frame(a, vec![]);
+            let mut found = out.shapes.iter().filter_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text() == text => Some(t.pos + t.galley.size() / 2.),
+                _ => None,
+            });
+            let pos = found.next_back().expect(text);
+            for events in [press(pos, true), press(pos, false), vec![], vec![]] {
+                frame(a, events);
+            }
+        };
+        click(&mut a, "All favorites");
+        assert!(ctx.memory(|m| m.any_popup_open()));
+        click(&mut a, "Screen");
+        assert!(!ctx.memory(|m| m.any_popup_open()));
+        assert_eq!(ctx.data(|d| d.get_temp::<String>(Id::new("favorite-folder"))).as_deref(), Some("Screen"));
+    }
+}
+/// The arrow opens the list, a favorite opens its tool and Escape changes nothing.
+#[test]
+fn favorites_dropdown() {
+    for (compact, size, arrow) in [(true, vec2(476., 300.), pos2(108., 87.)), (false, vec2(965., 659.), pos2(157., 151.))] {
+        let mut a = mock();
+        a.p.compact = compact;
+        a.p.free_size = false;
+        let ctx = a.a.ctx.clone();
+        let menu = Id::new("favorites-menu");
+        let open = || ctx.memory(|m| m.is_popup_open(menu));
+        let frame = |a: &mut App, events: Vec<eframe::egui::Event>| {
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, size));
+            let _ = ctx.run(RawInput { screen_rect, events, ..Default::default() }, |ctx| a.draw(ctx));
+        };
+        let click = |a: &mut App, pos: Pos2| {
+            frame(a, press(pos, true));
+            frame(a, press(pos, false));
+            frame(a, vec![]);
+        };
+        frame(&mut a, vec![]);
+        // Without favorites the whole row opens the page.
+        click(&mut a, arrow);
+        assert_eq!((a.page.as_str(), open()), ("favorites", false));
+        favorite_demo(&mut a);
+        a.go("library");
+        frame(&mut a, vec![]);
+        click(&mut a, arrow);
+        assert_eq!((a.page.as_str(), open()), ("library", true));
+        let escape = eframe::egui::Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        frame(&mut a, vec![escape]);
+        assert_eq!((a.page.as_str(), open()), ("library", false));
+        click(&mut a, arrow);
+        // The middle of the second entry.
+        click(&mut a, arrow + if compact { vec2(20., 66.) } else { vec2(20., 86.) });
+        assert!(!open());
+        assert!(matches!(a.page.as_str(), "tool" | "capture"), "{}", a.page);
+        assert!(a.p.favs.contains(a.items[a.selected]["id"].as_str().unwrap()));
+        // The label itself still opens the page.
+        click(&mut a, arrow - vec2(60., 0.));
+        assert_eq!((a.page.as_str(), open()), ("favorites", false));
     }
 }
 #[test]
@@ -687,9 +993,11 @@ fn navigation_without_window() {
     click(&mut a, 52., 219.);
     assert_eq!(a.page, "settings");
     assert!(a.p.resume[1]);
-    click(&mut a, 446., 263.);
+    // The category with the clips opens first.
+    click(&mut a, 300., 196.);
+    click(&mut a, 436., 243.);
     assert!(!a.p.resume[1]);
-    click(&mut a, 202., 263.);
+    click(&mut a, 202., 243.);
     assert!(a.p.resume[1]);
     a.page = "clipping".into();
     frame(&mut a, None);
@@ -1131,6 +1439,35 @@ fn ready_clip_saves_in_one_click() {
     }
 }
 
+/// Another tool opened during a job must not show that job's result as its own.
+#[test]
+fn a_running_job_keeps_its_tab() {
+    let mut a = mock();
+    let find = |a: &App, id: &str| a.items.iter().position(|t| t["id"] == id).unwrap();
+    let (compress, mute) = (find(&a, "compress"), find(&a, "mute"));
+    a.open_tool(compress);
+    let (go, wait) = mpsc::channel::<()>();
+    a.work(move |_| {
+        wait.recv().unwrap();
+        (vec!["small.mp4".into()], String::new())
+    });
+    a.open_tool(mute);
+    assert_eq!(a.tabs.tools(), [compress, mute]);
+    assert!(!a.busy && a.tabs.busy());
+    // Back at the tool, its job still runs.
+    a.open_tool(compress);
+    assert!(a.busy);
+    a.open_tool(mute);
+    go.send(()).unwrap();
+    let now = Instant::now();
+    while a.tabs.busy() && now.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(5));
+        a.events();
+    }
+    assert!(a.paths.is_empty());
+    a.open_tool(compress);
+    assert_eq!(a.paths, [PathBuf::from("small.mp4")]);
+}
 #[test]
 fn tool_tabs_keep_their_own_work() {
     use eframe::egui::Event as E;
@@ -2754,19 +3091,19 @@ fn motion_never_hides_or_flashes() {
         );
         raster(&ctx, out, size, &mut tex)
     };
-    let white = |img: &image::RgbImage| {
+    let pill = |img: &image::RgbImage| {
         (0..157)
             .flat_map(|x| (60..260).map(move |y| (x, y)))
-            .filter(|&(x, y)| img.get_pixel(x, y).0.iter().all(|c| *c > 240))
+            .filter(|&(x, y)| img.get_pixel(x, y).0 == [46, 46, 54])
             .count()
     };
     for _ in 0..30 {
         frame(&mut a, vec![]);
     }
-    let full = white(&frame(&mut a, vec![]));
+    let full = pill(&frame(&mut a, vec![]));
     a.go("library");
     for i in 0..15 {
-        let now = white(&frame(&mut a, vec![]));
+        let now = pill(&frame(&mut a, vec![]));
         assert!(now * 10 > full * 9, "frame {i}: {now} of {full}");
     }
     // A notice pushes the page down. The header above it never changes and the
@@ -2787,6 +3124,7 @@ fn motion_never_hides_or_flashes() {
         let bottom = part(&img, 440, 40);
         assert!(bottom.pixels().any(|p| p.0[0] > 20), "gap below in frame {i}");
     }
+    ctx.data_mut(|d| d.insert_temp(Id::new(("section", "set-window")), true));
     a.go("settings");
     for _ in 0..30 {
         frame(&mut a, vec![]);
@@ -2795,7 +3133,7 @@ fn motion_never_hides_or_flashes() {
         img.pixels().map(|p| p.0.iter().map(|c| *c as u64).sum::<u64>()).sum::<u64>()
     };
     let open = light(&frame(&mut a, vec![]));
-    let at = pos2(717., 228.);
+    let at = pos2(680., 242.);
     let button = |pressed| eframe::egui::Event::PointerButton {
         pos: at,
         button: PointerButton::Primary,
@@ -2862,4 +3200,57 @@ fn stopwatch_place_is_chosen_by_click() {
     frame(&mut a, vec![press(false)]);
     frame(&mut a, vec![]);
     assert_eq!(a.p.watch.place, [2, 2]);
+}
+/// Draws the page of every tool: `QUANT_ALL_TOOLS=<folder>`.
+#[test]
+fn every_tool() {
+    let Ok(path) = std::env::var("QUANT_ALL_TOOLS") else {
+        return;
+    };
+    let only = std::env::var("QUANT_ONLY");
+    for small in [false, true] {
+        let size = if small { vec2(476., 300.) } else { vec2(965., 659.) };
+        let mut a = mock();
+        a.p.en = true;
+        a.p.compact = small;
+        a.items = catalog(true);
+        let ctx = a.a.ctx.clone();
+        let mut tex = HashMap::new();
+        for i in 0..a.items.len() {
+            if only.as_ref().is_ok_and(|ids| !ids.split(' ').any(|id| a.items[i]["id"] == id)) {
+                continue;
+            }
+            a.selected = i;
+            a.tool = Default::default();
+            a.page = a.tool_page(i).into();
+            let mut image = None;
+            for _ in 0..3 {
+                let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() };
+                let out = ctx.run(input, |ctx| a.draw(ctx));
+                image = Some(raster(&ctx, out, size, &mut tex));
+            }
+            let id = a.items[i]["id"].as_str().unwrap();
+            image.unwrap().save(Path::new(&path).join(format!("{i:03}-{id}-{small}.png"))).unwrap();
+        }
+    }
+}
+/// Every question of the percent page fits into the narrowest normal window.
+#[test]
+fn percent_questions_fit_a_narrow_window() {
+    for (en, width) in [(false, 580.), (true, 580.), (true, 640.), (false, 476.), (true, 476.)] {
+        for question in ["0", "1", "2"] {
+            let mut a = mock();
+            (a.p.en, a.p.compact, a.p.free_size) = (en, width < 580., true);
+            a.items = catalog(en);
+            a.selected = a.items.iter().position(|t| t["id"] == "percent").unwrap();
+            a.page = a.tool_page(a.selected).into();
+            a.tool.mode = question.into();
+            let ctx = a.a.ctx.clone();
+            // The page itself checks that nothing is wider than its place.
+            for _ in 0..2 {
+                let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 340.)));
+                let _ = ctx.run(RawInput { screen_rect, ..Default::default() }, |ctx| a.draw(ctx));
+            }
+        }
+    }
 }

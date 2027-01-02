@@ -80,7 +80,8 @@ impl Video {
                 Some(HWND(child)),
                 Some(&mut v.player),
             )
-            .map_err(err)?;
+            // The system's own text speaks about streams and byte types.
+            .map_err(|_| "Windows tenhle soubor nepřehraje. Může být poškozený, nebo k němu chybí kodek.")?;
             let Some(player) = &v.player else {
                 return Err("Media Foundation".into());
             };
@@ -880,13 +881,17 @@ impl App {
             .filter(|&i| {
                 let e = &self.lib[i];
                 (self.files.filter.is_empty() || self.files.filter == e.kind)
-                    && e.name.to_lowercase().contains(&q)
+                    && (q.is_empty() || e.name.to_lowercase().contains(&q))
             })
             .collect();
         match self.files.sort.as_str() {
             "old" => order.reverse(),
             "size" => order.sort_by_key(|&i| std::cmp::Reverse(self.lib[i].size)),
-            "name" => order.sort_by_cached_key(|&i| self.lib[i].name.to_lowercase()),
+            // Compared letter by letter: a copy of every name in every frame is slow.
+            "name" => order.sort_by(|&a, &b| {
+                let lower = |i: usize| self.lib[i].name.chars().flat_map(char::to_lowercase);
+                lower(a).cmp(lower(b))
+            }),
             _ => {}
         }
         if order.is_empty() {
@@ -908,16 +913,19 @@ impl App {
         let typing = ui.ctx().wants_keyboard_input();
         let mut all = !typing && ui.input_mut(|i| i.consume_key(Modifiers::CTRL, Key::A));
         let mut action = None;
+        let height = if small { 94. } else { 100. };
         for &i in &order {
+            // A row outside the window only takes its space. A long library
+            // costs little then.
+            let next = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height));
+            if !ui.is_rect_visible(next) {
+                ui.allocate_space(next.size());
+                continue;
+            }
             let e = &self.lib[i];
             let picked = self.files.picked.contains(&e.path);
             ui.push_id(i, |ui| {
-                let r = ui
-                    .allocate_space(vec2(ui.available_width(), if small { 94. } else { 100. }))
-                    .1;
-                if !ui.is_rect_visible(r) {
-                    return;
-                }
+                let r = ui.allocate_space(vec2(ui.available_width(), height)).1;
                 let side = if small { 31. } else { 38. };
                 let bin = Rect::from_center_size(
                     r.right_center() - vec2(side * 0.5 + 7., if small { -25. } else { 0. }),
@@ -1761,5 +1769,21 @@ pub(crate) fn check_clip_frame(path: &Path) {
         if com {
             CoUninitialize()
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn a_damaged_video_gets_a_plain_message_from_the_player() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("junk.mp4");
+    std::fs::write(&path, b"not a video").unwrap();
+    unsafe {
+        let class: Vec<u16> = "STATIC".encode_utf16().chain([0]).collect();
+        let host = CreateWindowExW(0, class.as_ptr(), std::ptr::null(), WS_POPUP, 0, 0, 16, 16,
+            std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null());
+        let error = Video::load(host as isize, &path).err().unwrap();
+        DestroyWindow(host);
+        assert!(engine::english(&error).starts_with("Windows can't play this file."), "{error}");
     }
 }

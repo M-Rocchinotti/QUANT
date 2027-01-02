@@ -163,15 +163,20 @@ impl Panel {
                 .filter_map(|f| f.path.clone())
                 .collect::<Vec<_>>()
         });
-        let area = line(ui, ui.available_width(), h);
-        if choice(
-            ui,
-            area,
-            tr(en, "+ Přidat soubory z PC", "+ Add files from PC"),
-            false,
-        )
-        .clicked()
-        {
+        // Much room for the first files, only a button for more of them.
+        let pick = if h > 45. && self.files.is_empty() {
+            pieces::drop_zone(
+                ui,
+                h,
+                tr(en, "Vybrat nebo přetáhnout soubory", "Select or drop files"),
+                tr(en, "Z tohoto PC do telefonu", "From this PC to your phone"),
+            )
+            .clicked()
+        } else {
+            let area = line(ui, ui.available_width(), h.min(40.));
+            choice(ui, area, tr(en, "+ Přidat soubory z PC", "+ Add files from PC"), false).clicked()
+        };
+        if pick {
             files.extend(rfd::FileDialog::new().pick_files().unwrap_or_default());
         }
         self.extend(files);
@@ -423,7 +428,7 @@ impl App {
                     self.p.mobile.ip = p.ip.clone();
                 }
             }
-            p.add_ui(ui, en, h + if small { 10. } else { 24. });
+            p.add_ui(ui, en, if small { 60. } else { 150. });
             if p.files.is_empty() {
                 controls::hint(
                     ui,

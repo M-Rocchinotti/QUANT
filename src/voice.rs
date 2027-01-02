@@ -330,6 +330,10 @@ impl Panel {
         }
         self.outputs.iter().any(|(id, _)| id == &self.output)
     }
+    /// Looks for the sound devices again.
+    pub fn rescan(&mut self) {
+        self.devices = None;
+    }
     pub fn setup(&mut self, ui: &mut Ui, en: bool, voice: bool, real: bool) {
         let t = |cs, en_| tr(en, cs, en_);
         if self.devices.is_none() && real {
@@ -380,13 +384,13 @@ impl Panel {
         list.extend(self.outputs.clone());
         controls::combo(
             ui,
-            r.with_max_x(r.right() - 84.),
+            if voice { r.with_max_x(r.right() - 84.) } else { r },
             "output",
             "",
             &mut self.output,
             &list,
         );
-        if controls::choice(
+        if voice && controls::choice(
             ui,
             r.with_min_x(r.right() - 78.),
             t("Obnovit", "Refresh"),
@@ -426,7 +430,7 @@ impl Panel {
                 return;
             }
         }
-        controls::tabs(
+        pieces::modes(
             ui,
             "voice-mode",
             &mut self.mode,
@@ -462,17 +466,6 @@ impl Panel {
                 }
             }
         }
-        ui.add_enabled_ui(!self.mic.is_empty() && !self.output.is_empty(), |ui| {
-            let r = ui.allocate_space(vec2(width, 34.)).1;
-            if controls::button(ui, r, t("Spustit", "Start"), true, true).clicked() {
-                self.message.clear();
-                self.player = Some(self.start(true));
-                ui.ctx().request_repaint();
-            }
-        });
-        if !self.message.is_empty() {
-            ui.colored_label(RED, &self.message);
-        }
         if self.mode == 0 {
             controls::decimal(ui, t("Půltóny", "Semitones"), &mut self.pitch, -9., 9., 0.5, 1);
             controls::decimal(ui, t("Barva", "Tone"), &mut self.tone, -0.75, 0.75, 0.05, 2);
@@ -485,6 +478,17 @@ impl Panel {
             );
         }
         routing(ui, en);
+        ui.add_enabled_ui(!self.mic.is_empty() && !self.output.is_empty(), |ui| {
+            let r = ui.allocate_space(vec2(width, 34.)).1;
+            if controls::button(ui, r, t("Spustit", "Start"), true, true).clicked() {
+                self.message.clear();
+                self.player = Some(self.start(true));
+                ui.ctx().request_repaint();
+            }
+        });
+        if !self.message.is_empty() {
+            ui.colored_label(RED, &self.message);
+        }
     }
 }
 pub fn routing(ui: &mut Ui, en: bool) {

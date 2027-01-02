@@ -334,9 +334,23 @@ fn move_one(root: &Path, op: &Operation, create: Option<&mut Vec<PathBuf>>) -> R
     if !undo {
         check_dirs(root, &op.folder, create)?;
     }
-    let wide = |p: &Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
+    // The long form also takes paths over 260 characters.
+    let wide = |p: &Path| {
+        let full = std::path::absolute(p).map_err(err)?.into_os_string();
+        let text = full.to_string_lossy();
+        let mut long = std::ffi::OsString::new();
+        match text.strip_prefix(r"\\") {
+            _ if text.starts_with(r"\\?\") => long.push(&full),
+            Some(share) => long.push(format!(r"\\?\UNC\{share}")),
+            None => {
+                long.push(r"\\?\");
+                long.push(&full);
+            }
+        }
+        R::Ok(long.encode_wide().chain([0]).collect::<Vec<u16>>())
+    };
     // Zero flags: same volume only. Existing names are never replaced.
-    if unsafe { MoveFileExW(wide(&from).as_ptr(), wide(&to).as_ptr(), 0) } == 0 {
+    if unsafe { MoveFileExW(wide(&from)?.as_ptr(), wide(&to)?.as_ptr(), 0) } == 0 {
         return Err(err(std::io::Error::last_os_error()));
     }
     Ok(())
@@ -405,7 +419,14 @@ impl History {
             }
         }
         if !b.moves.is_empty() {
-            history.batches.push(b);
+            // Files that are gone would keep every older sort out of reach. Their
+            // batch waits at the bottom, in case they come back.
+            let gone = |op: &Operation| op.paths(&b.root).is_ok_and(|(_, to)| matches!(to.try_exists(), Ok(false)));
+            if undo && b.moves.iter().all(gone) {
+                history.batches.insert(0, b);
+            } else {
+                history.batches.push(b);
+            }
         }
         history.store(path)?;
         Ok(report)
@@ -842,26 +863,37 @@ impl App {
             }
             return;
         }
-        let (where_, pick) = split(row(ui, h), if small { 82. } else { 116. });
         let path = p.root.display().to_string();
-        label(ui, where_, &path, TEXT, true);
-        if choice(ui, pick, t("Změnit", "Change"), false).clicked()
-            && let Some(root) = rfd::FileDialog::new().pick_folder()
-        {
+        let mut pick = false;
+        let rescan;
+        if p.scanned {
+            let (where_, change) = split(row(ui, h), if small { 82. } else { 116. });
+            label(ui, where_, &path, TEXT, true);
+            pick = choice(ui, change, t("Změnit", "Change"), false).clicked();
+        } else {
+            let folders = [user_folder(true), user_folder(false)];
+            let mut place = match folders.iter().position(|folder| *folder == p.root) {
+                _ if !real => 0,
+                Some(place) => place,
+                None => 2,
+            };
+            let names = [t("Plocha", "Desktop"), t("Stažené", "Downloads"), t("Jiná složka…", "Other folder…")];
+            pieces::modes(ui, "sorter-folder", &mut place, &names);
+            if real && place == 2 {
+                // A click on the chosen tab is no change, so the path has its own button.
+                let (where_, change) = split(row(ui, h), if small { 82. } else { 116. });
+                label(ui, where_, &path, TEXT, true);
+                pick = choice(ui, change, t("Změnit", "Change"), false).clicked() || folders.contains(&p.root);
+            } else if real && folders[place] != p.root {
+                p.root = folders[place].clone();
+                p.invalidate();
+            }
+        }
+        if pick && let Some(root) = rfd::FileDialog::new().pick_folder() {
             p.root = root;
             p.invalidate();
         }
-        let rescan;
         if !p.scanned {
-            let (a, b) = split(row(ui, h), ui.available_width() * 0.49);
-            if choice(ui, a, t("Plocha", "Desktop"), false).clicked() && real {
-                p.root = user_folder(true);
-                p.invalidate();
-            }
-            if choice(ui, b, t("Stažené", "Downloads"), false).clicked() && real {
-                p.root = user_folder(false);
-                p.invalidate();
-            }
             let count = rules.iter().filter(|r| r.enabled).count();
             let r = row(ui, 19.);
             label(
@@ -1363,6 +1395,45 @@ mod tests {
         assert!(!root.join("Photos").exists());
         assert!(root.join("Unrelated").is_dir());
         assert!(History::load(&journal).unwrap().batches.is_empty());
+    }
+    #[test]
+    fn a_deleted_file_does_not_block_older_undos() {
+        let tmp = tempfile::tempdir().unwrap();
+        let journal = tmp.path().join("history.json");
+        let root = tmp.path().join("Desk");
+        fs::create_dir(&root).unwrap();
+        for name in ["old.pdf", "new.jpg"] {
+            fs::write(root.join(name), "ok").unwrap();
+            let (items, _) = scan(&root, &defaults(true)).unwrap();
+            History::run(&journal, Some(Batch::from_items(&root, &items))).unwrap();
+        }
+        // The file of the newest sort is deleted, for now into the Recycle Bin.
+        let (gone, bin) = (root.join("Photos/new.jpg"), tmp.path().join("new.jpg"));
+        fs::rename(&gone, &bin).unwrap();
+        assert_eq!(History::run(&journal, None).unwrap().failed, ["new.jpg"]);
+        assert_eq!(History::run(&journal, None).unwrap().success, 1);
+        assert!(root.join("old.pdf").is_file());
+        // Restored later, it can still go back.
+        fs::create_dir_all(gone.parent().unwrap()).unwrap();
+        fs::rename(&bin, &gone).unwrap();
+        assert_eq!(History::run(&journal, None).unwrap().success, 1);
+        assert!(root.join("new.jpg").is_file());
+        assert!(History::load(&journal).unwrap().batches.is_empty());
+    }
+    #[test]
+    fn long_paths_are_sorted_and_restored() {
+        let tmp = tempfile::tempdir().unwrap();
+        let journal = tmp.path().join("history.json");
+        let root = tmp.path().join("Desk");
+        fs::create_dir(&root).unwrap();
+        let name = format!("{}.pdf", "n".repeat(220));
+        fs::write(root.join(&name), "ok").unwrap();
+        let (items, _) = scan(&root, &defaults(true)).unwrap();
+        let result = History::run(&journal, Some(Batch::from_items(&root, &items))).unwrap();
+        assert_eq!((result.success, result.failed.len()), (1, 0));
+        assert!(root.join("Documents").join(&name).is_file());
+        assert_eq!(History::run(&journal, None).unwrap().success, 1);
+        assert!(root.join(&name).is_file());
     }
     #[test]
     fn no_clobber_changed_files_or_unsafe_paths() {

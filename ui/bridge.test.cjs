@@ -8,10 +8,10 @@ async function exercise(cfg,mode){
   try{
     write({...cfg,script:null,mode});
     const {url,obs}=await next(),origin=new URL(url).origin;
-    let api=url,revision,policy;
+    let api=url,revision,policy,tooLong;
     const get=(op,data='',status=200,id='c'.repeat(32),source=origin,headers={})=>new Promise((resolve,reject)=>{
       const req=http.request(op?api+op:url,{method:op?'POST':'GET',headers:{Origin:source,'X-QUANT':id,...headers},ca:cfg.cert},r=>{
-        revision=r.headers['x-revision'];
+        revision=r.headers['x-revision'];tooLong=r.headers['x-too-long'];
         if(!op)policy=r.headers['content-security-policy'];
         const parts=[];r.on('data',x=>parts.push(x));r.on('end',()=>{if(r.statusCode!==status)reject(Error(op+' '+r.statusCode));else resolve(Buffer.concat(parts))});
       });req.on('error',reject);req.end(data);
@@ -83,6 +83,11 @@ async function exercise(cfg,mode){
       write({text:'PC to phone'});await new Promise(r=>setTimeout(r,35));
       assert.equal((await get('get')).toString(),'PC to phone');
       await get('get','',204,undefined,undefined,{'X-Revision':revision});
+      // A text that stayed on the PC is marked, so the phone does not look empty by mistake.
+      write({text:'',long:true});await new Promise(r=>setTimeout(r,35));
+      assert.equal((await get('get')).toString(),'');assert.equal(tooLong,'1');
+      write({text:'short again'});await new Promise(r=>setTimeout(r,35));
+      await get('get');assert.equal(tooLong,undefined);
     }else if(mode==='touchpad'){
       await get('put','{"k":"move","x":10}');assert.equal((await next()).input.x,10);
       await get('get','',404);
@@ -92,7 +97,18 @@ async function exercise(cfg,mode){
     }else if(mode==='second'){
       await get('put','',404);write({frame:'YWJj'});await new Promise(r=>setTimeout(r,35));
       assert.equal((await get('get')).toString(),'abc');
-      await get('get','',204,undefined,undefined,{'X-Revision':revision});
+      const shown=revision;
+      await get('get','',204,undefined,undefined,{'X-Revision':shown});
+      assert.equal(page.includes("'1'==='1'"),!!cfg.sound);
+      if(cfg.sound){
+        // A waiting picture request and a waiting sound request must not end each other.
+        const picture=get('get','',200,undefined,undefined,{'X-Revision':shown,'X-Wait':'1'});
+        const heard=get('sound');
+        await new Promise(r=>setTimeout(r,35));
+        write({sound:'ZGVm'});assert.equal((await heard).toString(),'def');
+        write({frame:'YWJk'});assert.equal((await picture).toString(),'abd');
+        await get('sound','',204);
+      }else{write({sound:'ZGVm'});await get('sound','',404)}
     }else if(mode==='wificam'){
       const jpg=Buffer.from(cfg.jpeg,'base64');
       await get('put',jpg);assert.equal((await next()).jpeg,cfg.jpeg);
@@ -133,6 +149,7 @@ async function exercise(cfg,mode){
 async function run(){
   const cfg=JSON.parse(require('node:fs').readFileSync(0,'utf8'));
   for(const mode of ['clipboard','touchpad','second','wificam','wifimic','speaker','deck','portal'])await exercise(cfg,mode);
+  await exercise({...cfg,sound:true},'second');
   cfg.bookmark='a'.repeat(32);
   await exercise(cfg,'clipboard');
   await exercise(cfg,'second');

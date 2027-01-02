@@ -366,6 +366,15 @@ impl Session {
         }
     }
 }
+/// Starts the program in its own folder, like a double click. Many games look
+/// for their files there.
+fn program(path: &Path) -> std::process::Command {
+    let mut command = std::process::Command::new(path);
+    if let Some(folder) = path.parent() {
+        command.current_dir(folder);
+    }
+    command
+}
 fn perform(app: &AppHandle, k: &KeySpec) -> Result<String> {
     match k.action.as_str() {
         "record" | "replay" | "clip" => capture::dispatch(app, &k.action)?,
@@ -391,12 +400,17 @@ fn perform(app: &AppHandle, k: &KeySpec) -> Result<String> {
             {
                 return Err("EXE".into());
             }
-            std::process::Command::new(path).spawn().map_err(err)?;
+            program(path).spawn().map_err(err)?;
         }
         "pulse" => app.emit("deck-pulse", true)?,
         _ => return Err("Action".into()),
     }
     Ok(format!("✓  {}", k.action))
+}
+#[test]
+fn a_launched_program_starts_in_its_own_folder() {
+    let folder = Path::new(r"C:\Games\Demo");
+    assert_eq!(program(&folder.join("game.exe")).get_current_dir(), Some(folder));
 }
 #[test]
 fn deck_only_resolves_local_keys_in_current_profile() {

@@ -1,5 +1,5 @@
 <h1 align="center">QUANT</h1>
-<p align="center">Record game clips, translate chat and connect your phone.<br><b>106 tools in one Windows app.</b><br><a href="#linux-beta">Linux beta</a> and <a href="#macos-beta">macOS beta</a> builds.</p>
+<p align="center">Record game clips, translate chat and connect your phone.<br><b>114 tools in one Windows app.</b><br><a href="#linux-beta">Linux beta</a> and <a href="#macos-beta">macOS beta</a> builds.</p>
 
 <p align="center">
   <a href="https://github.com/noqter/QUANT/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/noqter/QUANT?style=flat-square&amp;label=Release&amp;labelColor=19191d&amp;color=60e5a0"></a>
@@ -17,7 +17,7 @@
 
 ## One app, two layouts
 
-Press <kbd>Ctrl</kbd> + <kbd>M</kbd> to switch at any time. Both layouts include all 106 tools.
+Press <kbd>Ctrl</kbd> + <kbd>M</kbd> to switch at any time. Both layouts include all 114 tools.
 
 <table>
   <tr>
@@ -54,7 +54,7 @@ Select a screenshot for a closer look. These previews use demo data.
 </table>
 
 <details>
-<summary><b>Explore all 106 tools & screenshots</b></summary>
+<summary><b>Explore all 114 tools & screenshots</b></summary>
 
 Select any tool name to see its window.
 
@@ -64,26 +64,26 @@ Select any tool name to see its window.
 | **Audio & voice** (14) | Voice Split · Record Voice · [Microphone](docs/tools/microphone.png) · [App mixer](docs/tools/mixer.png) · [AI Voice Changer](docs/tools/voice.png) · [Audio volume](docs/tools/volume.png) · [Extract audio](docs/tools/extract.png) · [Normalize audio](docs/tools/normalize.png) · [Reduce noise](docs/tools/denoise.png) · [Mono audio](docs/tools/mono.png) · [Audio speed](docs/tools/tempo.png) · [Bass boost](docs/tools/bass.png) · [Fade in](docs/tools/fade.png) · [Shorten pauses](docs/tools/silence.png) |
 | **Phone & sharing** (9) | [Phone transfer](docs/tools/phone.png) · [File link](docs/tools/filelink.png) · [Virtual Microphone](docs/tools/wifimic.png) · [Virtual Camera](docs/tools/wificam.png) · [Remote Touchpad](docs/tools/touchpad.png) · [Universal Clipboard](docs/tools/clipboard.png) · [Virtual Display](docs/tools/second.png) · [Wi-Fi Speaker](docs/tools/speaker.png) · [Create QR code](docs/tools/qr.png) |
 | **Screen & colour** (10) | Screenshot · [Display colour](docs/tools/display.png) · [Live OCR](docs/tools/ocr.png) · [Live Translator](docs/tools/translate.png) · [Color Finder](docs/tools/finder.png) · [Photo palette](docs/tools/palette.png) · [Color contrast](docs/tools/contrast.png) · [Color shades](docs/tools/shades.png) · [Gradient maker](docs/tools/gradient.png) · [Color picker](docs/tools/color.png) |
-| **Photos & images** (13) | [Image info](docs/tools/imageinfo.png) · [Rotate image](docs/tools/rotate.png) · [Remove background](docs/tools/cutout.png) · [Convert image](docs/tools/convert.png) · [Resize image](docs/tools/resize.png) · [Crop image](docs/tools/crop.png) · [Photo filters](docs/tools/effects.png) · [Blur image](docs/tools/blur.png) · [JPEG compression](docs/tools/jpeg.png) · [Pixelate](docs/tools/pixel.png) · [Sharpen](docs/tools/sharpen.png) · [Round avatar](docs/tools/avatar.png) · [White border](docs/tools/border.png) |
+| **Photos & images** (14) | Upscaler · [Image info](docs/tools/imageinfo.png) · [Rotate image](docs/tools/rotate.png) · [Remove background](docs/tools/cutout.png) · [Convert image](docs/tools/convert.png) · [Resize image](docs/tools/resize.png) · [Crop image](docs/tools/crop.png) · [Photo filters](docs/tools/effects.png) · [Blur image](docs/tools/blur.png) · [JPEG compression](docs/tools/jpeg.png) · [Pixelate](docs/tools/pixel.png) · [Sharpen](docs/tools/sharpen.png) · [Round avatar](docs/tools/avatar.png) · [White border](docs/tools/border.png) |
 | **Online media** (16) | Streamable → MP4 / MP3 · Dailymotion → MP4 / MP3 · X (Twitter) → MP4 / MP3 · Instagram → MP4 · Instagram → MP3 · [YouTube → MP4](docs/tools/ytvideo.png) · [YouTube → MP3](docs/tools/ytaudio.png) · [TikTok → MP4](docs/tools/tiktokvideo.png) · [TikTok → MP3](docs/tools/tiktokaudio.png) · [Twitch → MP4](docs/tools/twitchvideo.png) · [Twitch → MP3](docs/tools/twitchaudio.png) · [Kick → MP4](docs/tools/kickvideo.png) · [Kick → MP3](docs/tools/kickaudio.png) |
-| **Files & automation** (9) | Isolate · Internet speed · Limiter · Duplicate · Restore · [Disk map](docs/tools/disk.png) · [Uninstaller](docs/tools/uninstall.png) · [Auto Sorter](docs/tools/sorter.png) · [Auto clicker](docs/tools/clicker.png) |
-| **Documents** (1) | Word, Excel and images to PDF · PDF pages to images · Text from scans · Smaller PDF |
+| **Files & automation** (14) | VPN & proxy · PC setup · Bulk rename · File in use · Keep awake · Isolate · Internet speed · Limiter · Duplicate · Restore · [Disk map](docs/tools/disk.png) · [Uninstaller](docs/tools/uninstall.png) · [Auto Sorter](docs/tools/sorter.png) · [Auto clicker](docs/tools/clicker.png) |
+| **Documents** (1) | Word, Excel and images to PDF · PDF pages to images · Text from scans · Smaller PDF · PDF pages (reorder, remove, turn) · Merge PDFs · PDF password · Page numbers · Watermark |
 | **Text & developer tools** (10) | Hash generator · [Word count](docs/tools/count.png) · [Letter case](docs/tools/case.png) · [Clean lines](docs/tools/lines.png) · [JSON formatter](docs/tools/json.png) · [Base64](docs/tools/b64.png) · [URL encoding](docs/tools/urlencode.png) · [Password maker](docs/tools/password.png) · [UUID generator](docs/tools/uuid.png) · [Unix time](docs/tools/epoch.png) |
-| **Everyday utilities** (7) | Anti screen share · Symbol library · [Data size](docs/tools/units.png) · [Percentages](docs/tools/percent.png) · [Stopwatch](docs/tools/watch.png) · [Countdown](docs/tools/countdown.png) · [Random picker](docs/tools/draw.png) |
+| **Everyday utilities** (9) | Always on top · Screen ruler · Anti screen share · Symbol library · [Data size](docs/tools/units.png) · [Percentages](docs/tools/percent.png) · [Stopwatch](docs/tools/watch.png) · [Countdown](docs/tools/countdown.png) · [Random picker](docs/tools/draw.png) |
 
 </details>
 
 ## First launch
 
-Run **QUANT-Setup.exe**, then open **QUANT** from Start. Press <kbd>Ctrl</kbd> + <kbd>K</kbd> to find a tool. Select its star to pin it to **Favorites**.
+Run **QUANT-Setup.exe**, then open **QUANT** from Start. Press <kbd>Ctrl</kbd> + <kbd>K</kbd> to find a tool. Select its star to pin it to **Favorites**. The arrow next to **Favorites** in the menu opens them from any page.
 
 > [!TIP]
-> QUANT buffers clips in the background by default. To turn this off, go to **Settings → General → Auto-start clips**.
+> QUANT buffers clips in the background by default. To turn this off, go to **Settings → General → Recording and clips → Auto-start clips**.
 
 <details>
 <summary><b>How do I update QUANT?</b></summary>
 
-Save any clips you want to keep, then select **Update now** when prompted. QUANT verifies the download and closes for installation. Reopen it from Start. You can also use **Settings → General → Check now**.
+Save any clips you want to keep, then select **Update now** when prompted. QUANT verifies the download and closes for installation. Reopen it from Start. You can also use **Settings → General → Updates and about → Check now**.
 
 </details>
 
@@ -132,7 +132,7 @@ QUANT is open source under the [MIT license](LICENSE). Download the [source ZIP]
 git clone https://github.com/noqter/QUANT.git
 ```
 
-The [Windows build guide](docs/build.md) covers compilation, testing and packaging. The app is in [src](src), the Windows capture and networking code in [src/native](src/native), and the interface resources and Node.js helpers in [ui](ui). Third-party components retain their [own licenses](THIRD_PARTY.md).
+The [Windows build guide](docs/build.md) covers compilation, testing and packaging. The app is in [src](src), the Windows capture code in [src/native](src/native), the bandwidth limiter in [src/limiter](src/limiter), and the interface resources and Node.js helpers in [ui](ui). Third-party components retain their [own licenses](THIRD_PARTY.md).
 
 [Czech guide](docs/guide-cs.md) · [MCP setup](docs/mcp.md) · [Report an issue](https://github.com/noqter/QUANT/issues)
 

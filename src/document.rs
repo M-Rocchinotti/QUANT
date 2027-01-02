@@ -17,6 +17,16 @@ pub fn options(ext: &str, en: bool) -> Vec<(String, String)> {
             ["pdf-png", "Stránky jako obrázky", "Pages to images"],
             ["ocr-pdf", "Přečíst text ze skenu", "Read text from a scan"],
             ["compress-pdf", "Zmenšit PDF", "Make the PDF smaller"],
+            #[cfg(windows)]
+            ["pdf-pages", "Stránky", "Pages"],
+            #[cfg(windows)]
+            ["pdf-merge", "Spojit PDF", "Merge PDFs"],
+            #[cfg(windows)]
+            ["pdf-password", "Heslo", "Password"],
+            #[cfg(windows)]
+            ["pdf-number", "Čísla stránek", "Page numbers"],
+            #[cfg(windows)]
+            ["pdf-mark", "Vodoznak", "Watermark"],
         ],
         _ => &[["to-pdf", "Převést do PDF", "Convert to PDF"]],
     };
@@ -56,6 +66,33 @@ pub fn explain(en: bool, e: &str) -> Option<&'static str> {
             "Tohle PDF už menší nebude.",
             "This PDF can't get any smaller.",
         ),
+        "paper-range" => (
+            "Stránky zapiš např. 3, 1, 5-7. Musí v PDF být a aspoň jedna musí zbýt.",
+            "Write the pages like 3, 1, 5-7. They must exist, and at least one must remain.",
+        ),
+        "paper-locked" => (
+            "PDF je chráněné heslem nebo má omezení. Nejdřív heslo odeber v akci Heslo.",
+            "This PDF has a password or restrictions. Remove it first with the Password action.",
+        ),
+        "paper-password" => ("Heslo nesouhlasí.", "The password is wrong."),
+        "paper-nopassword" => ("Tohle PDF žádné heslo nemá.", "This PDF has no password."),
+        "paper-haspassword" => (
+            "Tohle PDF už heslo má. Nejdřív ho odeber.",
+            "This PDF already has a password. Remove it first.",
+        ),
+        "paper-secret" => (
+            "Tohle heslo nejde použít. Zkus jiné.",
+            "This password can't be used. Try another one.",
+        ),
+        "paper-letters" => (
+            "Některé znaky neumím do PDF napsat. Uprav text.",
+            "Some characters can't be written into a PDF. Change the text.",
+        ),
+        "paper-empty" => ("V tomhle PDF nejsou žádné stránky.", "This PDF has no pages."),
+        "paper-big" => (
+            "PDF je moc velké: nejvýš 512 MB na soubor, 1 GB dohromady a 20 000 stránek.",
+            "Too large: at most 512 MB per file, 1 GB together and 20,000 pages.",
+        ),
         "paper-wrong" => (
             "Tahle akce pro tenhle soubor nejde.",
             "This action doesn't work with this file.",
@@ -92,6 +129,76 @@ fn file_url(path: &Path) -> String {
         }
     }
     url
+}
+
+/// A source of the PDF actions: an existing PDF given by its full path.
+#[cfg(windows)]
+fn is_pdf(path: &Path) -> bool {
+    let pdf = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+    pdf && path.is_absolute() && path.is_file()
+}
+
+/// Publishes the PDF which `make` writes, as `name` or the next free name after it.
+#[cfg(windows)]
+fn publish<E>(
+    output: &Path,
+    name: &str,
+    failed: impl Fn(String) -> E,
+    make: impl FnOnce(&Path) -> std::result::Result<(), E>,
+) -> std::result::Result<PathBuf, E> {
+    let docs = output.join(crate::engine::subfolder(name));
+    fs::create_dir_all(&docs).map_err(|e| failed(err(e)))?;
+    let temp = crate::engine::workdir_in(&docs).map_err(&failed)?;
+    let dest = temp.path().join(name);
+    make(&dest)?;
+    crate::engine::publish(&dest, &docs).map_err(failed)
+}
+
+/// The start of the file name, which the result is named after.
+#[cfg(windows)]
+fn stem(path: &Path) -> String {
+    path.file_stem().unwrap_or_default().to_string_lossy().chars().take(80).collect()
+}
+
+/// Joins PDFs into one, in the given order. An error says which file it is about.
+#[cfg(windows)]
+pub fn merge(
+    sources: &[String],
+    output: &Path,
+    cancel: &AtomicBool,
+) -> std::result::Result<PathBuf, (Option<String>, String)> {
+    let sources: Vec<PathBuf> = sources.iter().map(PathBuf::from).collect();
+    if sources.len() < 2 {
+        return Err((None, "paper-wrong".into()));
+    }
+    if let Some(path) = sources.iter().find(|p| !is_pdf(p)) {
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+        return Err((name, "paper-wrong".into()));
+    }
+    let name = format!("{} - merged.pdf", stem(&sources[0]));
+    // From src/pdf/pages.rs: joins the pages of all files.
+    publish(output, &name, |e| (None, e), |dest| crate::pdf::merge(&sources, dest, cancel))
+}
+
+/// Adds a password to a copy of the PDF, or removes it from one. The password does not
+/// go through a job, so it is never written anywhere.
+#[cfg(windows)]
+pub fn password(
+    source: &str,
+    secret: &crate::pdf::Secret,
+    add: bool,
+    output: &Path,
+    cancel: &AtomicBool,
+) -> Result<PathBuf> {
+    let source = Path::new(source);
+    if !is_pdf(source) {
+        return Err("paper-wrong".into());
+    }
+    let tag = if add { "locked" } else { "unlocked" };
+    let name = format!("{} - {tag}.pdf", stem(source));
+    // From src/pdf/lock.rs: sets or drops the file's encryption.
+    let change = if add { crate::pdf::lock } else { crate::pdf::unlock };
+    publish(output, &name, |e| e, |dest| change(source, dest, secret, cancel))
 }
 
 /// The result is one file, or a folder when a PDF has a file for every page.
@@ -138,6 +245,33 @@ pub fn process(job: &Job, dir: &Path, stem: &str, cancel: &AtomicBool) -> Result
                 .join("\n");
             let dest = dir.join(format!("{stem} - OCR.txt"));
             fs::write(&dest, text).map_err(err)?;
+            Ok(dest)
+        }
+        #[cfg(windows)]
+        (action, "pdf") if action.starts_with("pdf-pages:") => {
+            // "pdf-pages:keep or drop:angle:pages:pages to turn"
+            let mut parts = action.splitn(5, ':').skip(1);
+            let mut next = || parts.next().ok_or("paper-range");
+            let without = next()? == "drop";
+            let angle = next()?.parse().map_err(|_| "paper-wrong")?;
+            let change = crate::pdf::Change { without, angle, order: next()?.into(), turn: next()?.into() };
+            let dest = dir.join(format!("{stem} - pages.pdf"));
+            // From src/pdf/pages.rs: chooses, orders and turns pages.
+            crate::pdf::rewrite(src, &dest, &change, cancel)?;
+            Ok(dest)
+        }
+        #[cfg(windows)]
+        ("pdf-number:page" | "pdf-number:total", "pdf") => {
+            let dest = dir.join(format!("{stem} - numbered.pdf"));
+            // From src/pdf/stamp.rs: writes the number on every page.
+            crate::pdf::numbers(src, &dest, job.option.ends_with("total"), cancel)?;
+            Ok(dest)
+        }
+        #[cfg(windows)]
+        (action, "pdf") if action.starts_with("pdf-mark:") => {
+            let dest = dir.join(format!("{stem} - watermark.pdf"));
+            // From src/pdf/stamp.rs: writes the text across every page.
+            crate::pdf::watermark(src, &dest, &action["pdf-mark:".len()..], cancel)?;
             Ok(dest)
         }
         (action, "pdf") if action == "compress-pdf" || action.starts_with("compress-pdf:") => {
@@ -374,6 +508,6 @@ mod tests {
         let made = process(&job, d.path(), "a", &AtomicBool::new(false));
         assert_eq!(made.unwrap_err(), "paper-wrong");
         assert_eq!(file_url(Path::new("C:\\a b\\ž")), "file:///C:/a%20b/%C5%BE");
-        assert_eq!(options("pdf", true).len(), 3);
+        assert_eq!(options("pdf", true).len(), if cfg!(windows) { 8 } else { 3 });
     }
 }
