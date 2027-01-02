@@ -2,7 +2,7 @@
 
 For the Linux build see [linux.md](linux.md).
 
-Install stable Rust with the MSVC toolchain, Visual Studio Build Tools with **Desktop development with C++**, and the Windows SDK. Use PowerShell from the project root. The GitHub repository contains the app, UI, native code, tests, and packaging scripts.
+Install stable Rust with the MSVC toolchain, Visual Studio Build Tools with **Desktop development with C++**, and the Windows SDK. QUANT has no C++ code of its own on Windows, but Rust links with these tools and the `ring` crate compiles C with them. Use PowerShell from the project root. The GitHub repository contains the app, UI, native code, tests, and packaging scripts.
 
 ## Compile from source
 

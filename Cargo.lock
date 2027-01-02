@@ -3194,7 +3194,6 @@ dependencies = [
  "arboard",
  "base64",
  "bzip2",
- "cc",
  "chrono",
  "cosmic-text",
  "cpal",
