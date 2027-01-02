@@ -1411,6 +1411,10 @@ impl App {
             self.vpn.ui(ui, en);
             return;
         }
+        if ty == "remote" {
+            self.remote.ui(ui, en);
+            return;
+        }
         if ty == "setup" {
             self.setup.ui(ui, en);
             return;

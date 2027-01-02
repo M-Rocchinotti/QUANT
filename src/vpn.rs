@@ -1,6 +1,6 @@
 //! VPN and proxy: free servers of VPN Gate by country, own VPNs, the VPNs of
-//! Windows and a proxy. Only one of them is on at a time. The page is here, the
-//! work is in `vpn/`.
+//! Windows and a proxy. Only one of them is on at a time. Tailscale has its own
+//! switch. The page is here, the work is in `vpn/`.
 use super::{
     controls,
     layout::{self, MUTED, RED, TEXT, green, tr},
@@ -20,6 +20,7 @@ pub mod guard;
 mod proxy;
 mod ras;
 mod servers;
+pub mod tailscale;
 use proxy::{Proxy, Setting};
 use ras::Kind;
 use servers::{Place, Server};
@@ -144,6 +145,7 @@ pub struct Panel {
     socks: bool,
     /// A wrong entry in a form.
     wrong: String,
+    tailscale: tailscale::Panel,
 }
 
 fn seal(text: &str) -> Option<String> {
@@ -316,6 +318,7 @@ impl Panel {
     }
     /// Turns off what is on when QUANT ends. Windows gets a few seconds for it.
     pub fn stop(&mut self) {
+        self.tailscale.quit();
         let Some(worker) = self.worker.take() else { return };
         worker.stop.store(true, SeqCst);
         let begun = Instant::now();
@@ -403,20 +406,12 @@ impl Panel {
             }
             _ => state.name.clone(),
         };
-        let small = controls::compact(ui);
-        let rect = ui.allocate_space(vec2(ui.available_width(), if small { 46. } else { 58. })).1;
-        ui.painter().rect_filled(rect, 12, Color32::WHITE.gamma_multiply(0.05));
-        ui.painter().circle_filled(rect.left_center() + vec2(18., 0.), 5., tint);
-        let off = state.phase != Phase::Off;
-        let button = Rect::from_center_size(rect.right_center() - vec2(if small { 45. } else { 59. }, 0.), vec2(if small { 74. } else { 100. }, 32.));
-        let width = if off { button.left() } else { rect.right() } - rect.left() - 42.;
-        let lines = [(title, controls::font(if small { 13. } else { 15. }, true), TEXT, -0.95), (detail, controls::font(if small { 11. } else { 12.5 }, false), MUTED, 0.05)];
-        for (text, font, color, at) in lines {
-            let line = controls::single_line(ui, &text, font, color, width);
-            ui.painter().galley(pos2(rect.left() + 34., rect.center().y + at * 17.), line, color);
-        }
-        let ready = state.phase != Phase::Stopping;
-        off && ui.add_enabled_ui(ready, |ui| controls::choice(ui, button, if state.phase == Phase::Starting { t("Zrušit", "Cancel") } else { t("Vypnout", "Turn off") }, false).clicked()).inner
+        let button = match state.phase {
+            Phase::Off => None,
+            Phase::Starting => Some(t("Zrušit", "Cancel")),
+            _ => Some(t("Vypnout", "Turn off")),
+        };
+        ui.add_enabled_ui(state.phase != Phase::Stopping, |ui| banner(ui, &title, &detail, tint, button)).inner
     }
     fn countries(&mut self, ui: &mut Ui, en: bool) -> Option<Job> {
         let t = |a, b| tr(en, a, b);
@@ -616,7 +611,9 @@ impl Panel {
                 });
             }
         }
-        if self.status(ui, en) && let Some(worker) = &self.worker {
+        if self.tab == 3 {
+            self.tailscale.head(ui, en);
+        } else if self.status(ui, en) && let Some(worker) = &self.worker {
             worker.stop.store(true, SeqCst);
         }
         let (error, leaks) = {
@@ -629,14 +626,18 @@ impl Panel {
                 "IPv6 goes past the VPN. Some websites still see your real address.",
             )).color(RED)).wrap());
         }
-        if controls::tabs(ui, "vpn", &mut self.tab, &[t("Země", "Countries"), t("Moje VPN", "My VPNs"), "Proxy"]) {
+        if controls::tabs(ui, "vpn", &mut self.tab, &[t("Země", "Countries"), t("Moje VPN", "My VPNs"), "Proxy", "Tailscale"]) {
             self.wrong.clear();
         }
         ui.add_space(if controls::compact(ui) { 3. } else { 8. });
         let job = match self.tab {
             0 => self.countries(ui, en),
             1 => self.own(ui, en),
-            _ => self.proxies(ui, en),
+            2 => self.proxies(ui, en),
+            _ => {
+                self.tailscale.body(ui, en);
+                None
+            }
         };
         for text in [&error, &self.wrong] {
             if !text.is_empty() {
@@ -659,12 +660,27 @@ fn ready(own: &Own) -> Option<Own> {
     let key = if own.l2tp { seal(&own.key)? } else { String::new() };
     Some(Own { name: name.into(), l2tp: own.l2tp, server: server.into(), user: own.user.trim().into(), password: seal(&own.password)?, key })
 }
+/// What is on, with one button. Returns whether it was clicked.
+pub fn banner(ui: &mut Ui, title: &str, detail: &str, tint: Color32, button: Option<&str>) -> bool {
+    let small = controls::compact(ui);
+    let rect = ui.allocate_space(vec2(ui.available_width(), if small { 46. } else { 58. })).1;
+    ui.painter().rect_filled(rect, 12, Color32::WHITE.gamma_multiply(0.05));
+    ui.painter().circle_filled(rect.left_center() + vec2(18., 0.), 5., tint);
+    let area = Rect::from_center_size(rect.right_center() - vec2(if small { 50. } else { 59. }, 0.), vec2(if small { 84. } else { 100. }, 32.));
+    let width = if button.is_some() { area.left() } else { rect.right() } - rect.left() - 42.;
+    let lines = [(title, controls::font(if small { 13. } else { 15. }, true), TEXT, -0.95), (detail, controls::font(if small { 11. } else { 12.5 }, false), MUTED, 0.05)];
+    for (text, font, color, at) in lines {
+        let line = controls::single_line(ui, text, font, color, width);
+        ui.painter().galley(pos2(rect.left() + 34., rect.center().y + at * 17.), line, color);
+    }
+    button.is_some_and(|label| controls::choice(ui, area, label, false).clicked())
+}
 /// One saved VPN or proxy with a small and a main button. Returns their clicks.
-fn entry(ui: &mut Ui, name: &str, detail: &str, second: Option<&str>, main: &str) -> [bool; 2] {
+pub fn entry(ui: &mut Ui, name: &str, detail: &str, second: Option<&str>, main: &str) -> [bool; 2] {
     let small = controls::compact(ui);
     let rect = ui.allocate_space(vec2(ui.available_width(), 42.)).1;
     ui.painter().rect_filled(rect, 9, Color32::WHITE.gamma_multiply(0.04));
-    let width = if small { 66. } else { 88. };
+    let width = if small { 78. } else { 88. };
     let first = Rect::from_min_size(pos2(rect.right() - width - 5., rect.top() + 5.), vec2(width, 32.));
     let other = first.translate(vec2(-width - 5., 0.));
     let left = if second.is_some() { other.left() } else { first.left() };
@@ -672,11 +688,13 @@ fn entry(ui: &mut Ui, name: &str, detail: &str, second: Option<&str>, main: &str
         let line = controls::single_line(ui, text, controls::font(size, false), color, left - rect.left() - 18.);
         ui.painter().galley(rect.min + vec2(10., y), line, color);
     }
-    ui.push_id((name, detail), |ui| {
+    let clicks = ui.push_id((name, detail), |ui| {
         let second = second.is_some_and(|label| controls::choice(ui, other, label, false).clicked());
         [second, controls::button(ui, first, main, true, false).clicked()]
-    })
-    .inner
+    });
+    // The buttons lie in the row above and need no space of their own.
+    ui.add_space(-ui.spacing().item_spacing.y);
+    clicks.inner
 }
 
 #[cfg(test)]
@@ -699,6 +717,10 @@ impl Panel {
         drop(state);
         if tab == 3 {
             self.tab = 0;
+        }
+        if tab >= 5 {
+            self.tab = 3;
+            self.tailscale.demo(if tab == 5 { tailscale::Phase::On } else { tailscale::Phase::Missing });
         }
         if tab == 4 {
             (self.tab, self.form) = (1, Some((Own { l2tp: true, ..Default::default() }, None)));

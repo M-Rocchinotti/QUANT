@@ -1508,7 +1508,16 @@
     "title": "VPN & proxy",
     "sub": "Another country, your own VPN or a proxy",
     "type": "vpn",
-    "tags": "vpn proxy ip country země zeme adresa address socks http sstp l2tp server geoblock region unblock",
+    "tags": "vpn proxy tailscale ip country země zeme adresa address socks http sstp l2tp server geoblock region unblock",
+    "group": "utils",
+    "category": "other"
+  },
+  {
+    "id": "remote",
+    "title": "Remote desktop",
+    "sub": "Control another PC from anywhere",
+    "type": "remote",
+    "tags": "remote desktop rdp mstsc vzdálená vzdalena plocha control pc ovládat ovladat počítač pocitac tailscale connect připojit pripojit teamviewer anydesk",
     "group": "utils",
     "category": "other"
   },

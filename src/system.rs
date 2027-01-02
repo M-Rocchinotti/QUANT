@@ -15,6 +15,24 @@ mod platform {
         s.encode_utf16().chain([0]).collect()
     }
 
+    /// A text that Windows keeps for the whole PC (HKEY_LOCAL_MACHINE).
+    pub fn machine_text(path: &str, name: &str) -> Option<String> {
+        let mut buf = [0u16; 2048];
+        let mut size = (buf.len() * 2) as u32;
+        let found = unsafe {
+            RegGetValueW(HKEY_LOCAL_MACHINE, wide(path).as_ptr(), wide(name).as_ptr(), RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut size)
+        };
+        (found == ERROR_SUCCESS).then(|| String::from_utf16_lossy(&buf[..(size as usize / 2).saturating_sub(1)]))
+    }
+    /// A number that Windows keeps for the whole PC (HKEY_LOCAL_MACHINE).
+    pub fn machine_number(path: &str, name: &str) -> Option<u32> {
+        let (mut value, mut size) = (0u32, 4);
+        let found = unsafe {
+            RegGetValueW(HKEY_LOCAL_MACHINE, wide(path).as_ptr(), wide(name).as_ptr(), RRF_RT_REG_DWORD, std::ptr::null_mut(), (&raw mut value).cast(), &mut size)
+        };
+        (found == ERROR_SUCCESS).then_some(value)
+    }
+
     /// Command line stored under HKCU\...\Run, if any.
     pub fn autostart(name: &str) -> Option<String> {
         let (key, value) = (wide(RUN), wide(name));

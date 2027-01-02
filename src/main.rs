@@ -33,6 +33,7 @@ mod shot;
 mod sorter;
 mod sound;
 mod isolate;
+mod remote;
 mod vpn;
 mod setup;
 mod inuse;
@@ -634,6 +635,7 @@ struct App {
     vision: vision::Panel,
     isolate: isolate::Panel,
     vpn: vpn::Panel,
+    remote: remote::Panel,
     setup: setup::Panel,
     ontop: ontop::Panel,
     awake: awake::Panel,
@@ -758,6 +760,7 @@ impl App {
             vision: Default::default(),
             isolate: Default::default(),
             vpn: Default::default(),
+            remote: Default::default(),
             setup: Default::default(),
             ontop: Default::default(),
             awake: Default::default(),

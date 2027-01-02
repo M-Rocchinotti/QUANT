@@ -59,6 +59,7 @@ pub(super) fn mock() -> App {
         vision: Default::default(),
         isolate: Default::default(),
         vpn: Default::default(),
+        remote: Default::default(),
         setup: Default::default(),
         ontop: Default::default(),
         awake: Default::default(),
@@ -122,7 +123,7 @@ fn screens() {
     for en in [false, true] {
         a.p.en = en;
         a.items = catalog(en);
-        assert_eq!(a.items.len(), 114);
+        assert_eq!(a.items.len(), 115);
         for id in ["island", "portal", "deck", "pulse", "pocket"] {
             assert!(!a.items.iter().any(|t| t["id"] == id));
         }
@@ -364,6 +365,11 @@ fn preview() {
             ("vpnproxy", 0),
             ("vpnstart", 0),
             ("vpnform", 0),
+            ("vpntail", 0),
+            ("vpntailnew", 0),
+            ("remote", 0),
+            ("remotehost", 0),
+            ("remotehome", 0),
             ("setup", 0),
             ("setupamd", 0),
             ("setuprun", 0),
@@ -471,6 +477,11 @@ fn preview() {
                     | "vpnproxy"
                     | "vpnstart"
                     | "vpnform"
+                    | "vpntail"
+                    | "vpntailnew"
+                    | "remote"
+                    | "remotehost"
+                    | "remotehome"
                     | "setup"
                     | "setupamd"
                     | "setuprun"
@@ -548,14 +559,15 @@ fn preview() {
                 "symbols" => 101,
                 "cover" => 102,
                 "isolate" => 104,
-                "vpn" | "vpnown" | "vpnproxy" | "vpnstart" | "vpnform" => 106,
-                "setup" | "setuprun" | "setupstore" | "setupamd" => 107,
-                "ontop" => 108,
-                "awake" => 109,
-                "bulkrename" => 110,
-                "inuse" => 111,
-                "ruler" => 112,
-                "upscale" | "upscaleoff" | "upscaleget" | "upscalerun" => 113,
+                "vpn" | "vpnown" | "vpnproxy" | "vpnstart" | "vpnform" | "vpntail" | "vpntailnew" => 106,
+                "remote" | "remotehost" | "remotehome" => 107,
+                "setup" | "setuprun" | "setupstore" | "setupamd" => 108,
+                "ontop" => 109,
+                "awake" => 110,
+                "bulkrename" => 111,
+                "inuse" => 112,
+                "ruler" => 113,
+                "upscale" | "upscaleoff" | "upscaleget" | "upscalerun" => 114,
                 "wifimic" => 73,
                 "wificam" => 74,
                 "touchpad" => 75,
@@ -593,7 +605,8 @@ fn preview() {
             a.vision.demo(&ctx, name);
             a.storage.demo(name);
             if name == "isolate" { a.isolate.demo(); }
-            if let Some(tab) = ["vpn", "vpnown", "vpnproxy", "vpnstart", "vpnform"].iter().position(|n| *n == name) { a.vpn.demo(tab); }
+            if let Some(tab) = ["vpn", "vpnown", "vpnproxy", "vpnstart", "vpnform", "vpntail", "vpntailnew"].iter().position(|n| *n == name) { a.vpn.demo(tab); }
+            if let Some(page) = ["remote", "remotehost", "remotehome"].iter().position(|n| *n == name) { a.remote.demo(page); }
             if let Some(tab) = ["setup", "setuprun", "setupstore", "setupamd"].iter().position(|n| *n == name) { a.setup.demo(tab); }
             if name == "ontop" { a.ontop.demo(); }
             if name == "bulkrename" { a.rename.demo(); }
