@@ -80,7 +80,7 @@ struct MacTool: Identifiable, Decodable, Hashable {
 /// A single read per process, also used without SwiftUI in export fixtures.
 struct ToolCatalog {
     /// Tools without a Mac page yet. The Mac app trims videos in Library.
-    static let windowsOnly: Set<String> = ["cut", "isolate", "hash", "vpn", "remote", "setup", "ontop", "awake", "rename", "inuse", "ruler", "upscale"]
+    static let windowsOnly: Set<String> = ["cut", "isolate", "hash", "vpn", "remote", "setup", "ontop", "awake", "rename", "inuse", "ruler", "upscale", "phonecontrol"]
     let tools: [MacTool]
     let byID: [String: MacTool]
 

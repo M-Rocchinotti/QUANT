@@ -1,6 +1,6 @@
 # QUANT 1.27.0
 
-QUANT je sada 115 nástrojů pro Windows x64. Spusť **QUANT.exe** vedle složky **tools**.
+QUANT je sada 116 nástrojů pro Windows x64. Spusť **QUANT.exe** vedle složky **tools**.
 
 ## Stažení
 
@@ -157,6 +157,17 @@ Vyber nebo přetáhni soubor či složku a uvidíš programy, které je mají ot
 2. Vyber nebo přetáhni obrázky a videa, zvětšení **2×, 3×, 4×** a druh: **Rychlé** (hlavně videa), **Detailní** (fotky, u videa velmi pomalé) nebo **Kresby a anime**.
 3. **Zvětšit** uloží nový soubor do složky Images (PNG, průhlednost zůstane) nebo Videos (MP4 s původním zvukem). Originál se nemění. HDR video podporované není.
 4. **Odebrat** dole smaže stažený program.
+
+## Telefon na počítači
+
+Obraz telefonu s Androidem v okně, ovládaný myší a klávesnicí počítače. Na telefon se nic neinstaluje.
+
+1. Klikni na **Nainstalovat scrcpy (11 MB)**. QUANT stáhne program [scrcpy](https://github.com/Genymobile/scrcpy) do vlastní složky a zkontroluje ho.
+2. Zapni v telefonu ladění přes USB (postup je na stránce), připoj ho kabelem a na telefonu povol tento počítač.
+3. U telefonu ve stavu **Připravený** klikni na **Start**. Můžeš spustit i víc telefonů najednou. V **Možnostech** zvolíš kvalitu, zvuk, zhasnutý displej telefonu, okno navrchu, jen sledování nebo nahrávání do složky QUANT.
+4. **Přes Wi-Fi:** u telefonu na kabelu klikni na **Na Wi-Fi**, nebo ho na Androidu 11 a novějším spáruj kódem z Bezdrátového ladění. Wi-Fi ovládání otevírá telefon v síti, po skončení ho vypni.
+
+QUANT má vlastní server adb na jiném portu než Android Studio a při ukončení ho zastaví.
 
 ## Sdílení odkazem
 

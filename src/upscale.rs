@@ -6,13 +6,15 @@ use super::{
     layout::{self, LINE, MUTED, RED, TEXT, green, tr},
 };
 use eframe::egui::*;
+#[cfg(test)]
+use std::sync::mpsc::channel;
 use quant::system;
 use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering::SeqCst},
-        mpsc::{Receiver, channel},
+        mpsc::Receiver,
     },
     thread::JoinHandle,
     time::Instant,
@@ -21,13 +23,13 @@ use std::{
 mod install;
 mod picture;
 mod probe;
-mod process;
+use crate::process_group as process;
 #[cfg(test)]
 mod tests;
 mod tool;
 mod video;
 mod work;
-use process::Stop;
+use process::{Stop, ask};
 use tool::Kind;
 use work::{Job, Progress};
 
@@ -52,16 +54,6 @@ fn measure(path: &Path, en: bool) -> Result<(u32, u32, bool)> {
     let (w, h) = decoder.dimensions();
     let turned = matches!(decoder.orientation(), Ok(Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH));
     Ok(if turned { (h, w, false) } else { (w, h, false) })
-}
-/// Runs `work` on its own thread and wakes the window with the answer.
-fn ask<T: Send + 'static>(ctx: &Context, work: impl FnOnce() -> T + Send + 'static) -> (Receiver<T>, JoinHandle<()>) {
-    let (tx, rx) = channel();
-    let ctx = ctx.clone();
-    let thread = std::thread::spawn(move || {
-        let _ = tx.send(work());
-        ctx.request_repaint();
-    });
-    (rx, thread)
 }
 /// A finished job: the new files and what went wrong.
 type Outcome = (Vec<PathBuf>, Option<String>);

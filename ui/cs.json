@@ -1583,5 +1583,14 @@
     "tags": "upscaler upscale enlarge bigger resolution 4k ai video image photo anime video2x esrgan zvetsit zvetseni rozliseni vetsi obrazek fotka",
     "group": "video",
     "category": "images"
+  },
+  {
+    "id": "phonecontrol",
+    "title": "Telefon na počítači",
+    "sub": "Obraz a ovládání Androidu, kabelem i Wi-Fi",
+    "type": "phonecontrol",
+    "tags": "phone android mirror screen control scrcpy adb usb wifi wireless telefon mobil zrcadleni obrazovka ovladani ovladat",
+    "group": "utils",
+    "category": "other"
   }
 ]
