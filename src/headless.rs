@@ -66,6 +66,7 @@ pub(super) fn mock() -> App {
         ruler: Default::default(),
         setup: Default::default(),
         vpn: Default::default(),
+        remote: Default::default(),
         storage: Default::default(),
         indicators: Default::default(),
         voice: Default::default(),
@@ -122,7 +123,7 @@ fn screens() {
     for en in [false, true] {
         a.p.en = en;
         a.items = catalog(en);
-        assert_eq!(a.items.len(), 114);
+        assert_eq!(a.items.len(), 115);
         for id in ["island", "portal", "deck", "pulse", "pocket"] {
             assert!(!a.items.iter().any(|t| t["id"] == id));
         }
@@ -377,6 +378,11 @@ fn preview() {
             ("vpnproxy", 0),
             ("vpnstart", 0),
             ("vpnform", 0),
+            ("vpntail", 0),
+            ("vpntailnew", 0),
+            ("remote", 0),
+            ("remotehost", 0),
+            ("remotehome", 0),
             ("rules", 0),
             ("editrule", 0),
             ("review", 0),
@@ -481,6 +487,11 @@ fn preview() {
                     | "vpnproxy"
                     | "vpnstart"
                     | "vpnform"
+                    | "vpntail"
+                    | "vpntailnew"
+                    | "remote"
+                    | "remotehost"
+                    | "remotehome"
                     | "rules"
                     | "editrule"
                     | "review"
@@ -555,7 +566,8 @@ fn preview() {
                 "inuse" => 110,
                 "ruler" => 111,
                 "setup" | "setuprun" | "setupstore" | "setupamd" => 112,
-                "vpn" | "vpnown" | "vpnproxy" | "vpnstart" | "vpnform" => 113,
+                "vpn" | "vpnown" | "vpnproxy" | "vpnstart" | "vpnform" | "vpntail" | "vpntailnew" => 113,
+                "remote" | "remotehost" | "remotehome" => 114,
                 "wifimic" => 73,
                 "wificam" => 74,
                 "touchpad" => 75,
@@ -599,7 +611,8 @@ fn preview() {
             if name == "inuse" { a.inuse.demo(); }
             if name == "ruler" { a.ruler.demo(); }
             if let Some(tab) = ["setup", "setuprun", "setupstore", "setupamd"].iter().position(|n| *n == name) { a.setup.demo(tab); }
-            if let Some(tab) = ["vpn", "vpnown", "vpnproxy", "vpnstart", "vpnform"].iter().position(|n| *n == name) { a.vpn.demo(tab); }
+            if let Some(tab) = ["vpn", "vpnown", "vpnproxy", "vpnstart", "vpnform", "vpntail", "vpntailnew"].iter().position(|n| *n == name) { a.vpn.demo(tab); }
+            if let Some(page) = ["remote", "remotehost", "remotehome"].iter().position(|n| *n == name) { a.remote.demo(page); }
             a.sorter.demo(name, a.p.en);
             a.tool = Default::default();
             a.display.tab = match name {
