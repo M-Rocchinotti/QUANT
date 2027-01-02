@@ -15,6 +15,31 @@ const LONGEST: Duration = Duration::from_secs(7200);
 const LIMIT: u64 = 2 * 1024 * 1024 * 1024;
 const PAGE: &str = include_str!("../ui/phone.html");
 
+/// The own address of this PC in the Tailscale network of the user. Some internet
+/// providers use the same numbers, so the name of the adapter has to fit too.
+pub(super) fn is_tailscale(nic: &if_addrs::Interface) -> bool {
+    nic.name == "Tailscale" && matches!(nic.ip(), IpAddr::V4(ip) if vpn::tailscale::is_address(ip))
+}
+/// Whether the phone tools may listen on this address: the local network or Tailscale.
+pub(super) fn may_listen(ip: Ipv4Addr) -> bool {
+    let tailscale = || if_addrs::get_if_addrs().unwrap_or_default().iter().any(|nic| nic.ip() == ip && is_tailscale(nic));
+    ip.is_private() || vpn::tailscale::is_address(ip) && tailscale()
+}
+/// Whether a visitor comes from the network that the user chose.
+fn same_network(own: Ipv4Addr, peer: IpAddr) -> bool {
+    let IpAddr::V4(peer) = peer else { return false };
+    if vpn::tailscale::is_address(own) {
+        return vpn::tailscale::is_address(peer);
+    }
+    peer.is_private() || own.is_loopback() && peer.is_loopback()
+}
+/// Says what the phone needs when Tailscale is chosen.
+pub(super) fn tailscale_hint(ui: &mut Ui, ip: &str, en: bool) {
+    if ip.parse().is_ok_and(vpn::tailscale::is_address) {
+        controls::hint(ui, tr(en, "Funguje odkudkoli, když má telefon zapnutý Tailscale ve stejné síti.", "Works from anywhere while the phone has Tailscale on in the same network."));
+    }
+}
+
 fn safe_name(name: &str) -> String {
     // A cut extension would leave a file that nothing opens.
     let dot = name.rfind('.').filter(|i| name[*i..].chars().count() <= 17);
@@ -217,7 +242,7 @@ impl Share {
         Self { state, url, qr }
     }
     fn start(ip: Ipv4Addr, folder: PathBuf, files: Vec<PathBuf>) -> io::Result<Self> {
-        if !ip.is_private() && !ip.is_loopback() {
+        if !may_listen(ip) && !ip.is_loopback() {
             return Err(io::ErrorKind::AddrNotAvailable.into());
         }
         fs::create_dir_all(&folder)?;
@@ -231,7 +256,7 @@ impl Share {
                 match socket.accept() {
                     Ok((stream, peer)) => {
                         idle = 2;
-                        if !matches!(peer.ip(), IpAddr::V4(v) if v.is_private() || (ip.is_loopback() && v.is_loopback()))
+                        if !same_network(ip, peer.ip())
                             || s.clients.load(SeqCst) >= 6
                         {
                             continue;
@@ -702,7 +727,7 @@ impl Panel {
         self.devices.clear();
         for nic in if_addrs::get_if_addrs().unwrap_or_default() {
             if let IpAddr::V4(ip) = nic.ip()
-                && ip.is_private()
+                && (ip.is_private() || is_tailscale(&nic))
                 && nic.is_oper_up()
             {
                 let id = ip.to_string();
@@ -722,9 +747,11 @@ impl Panel {
             )
         });
         if !self.devices.iter().any(|(ip, _)| ip == &self.ip) {
+            // Tailscale reaches further than the home, so only the user chooses it.
             self.ip = self
                 .devices
-                .first()
+                .iter()
+                .find(|(ip, _)| ip.parse().is_ok_and(|ip: Ipv4Addr| ip.is_private()))
                 .map(|d| d.0.clone())
                 .unwrap_or_default();
         }
@@ -931,6 +958,7 @@ impl App {
                     self.p.mobile.ip = p.ip.clone();
                 }
             }
+            tailscale_hint(ui, &p.ip, en);
             p.add_ui(ui, en, h + if small { 10. } else { 24. });
             if p.files.is_empty() {
                 controls::hint(
@@ -942,7 +970,7 @@ impl App {
                 );
             }
             let start = ui
-                .add_enabled_ui(!p.devices.is_empty(), |ui| {
+                .add_enabled_ui(!p.ip.is_empty(), |ui| {
                     let r = line(ui, width, h + 3.);
                     button(
                         ui,
@@ -1035,6 +1063,33 @@ mod tests {
     }
     fn content(data: &[u8]) -> &[u8] {
         &data[data.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4..]
+    }
+    #[test]
+    fn only_the_chosen_network_gets_in() {
+        let nic = |name: &str, ip: [u8; 4]| if_addrs::Interface {
+            name: name.into(),
+            addr: if_addrs::IfAddr::V4(if_addrs::Ifv4Addr { ip: ip.into(), netmask: [255; 4].into(), prefixlen: 32, broadcast: None }),
+            index: None,
+            oper_status: if_addrs::IfOperStatus::Up,
+            is_p2p: false,
+            adapter_name: String::new(),
+            mac_addr: None,
+        };
+        assert!(is_tailscale(&nic("Tailscale", [100, 64, 0, 10])));
+        // A mobile internet provider can give out the same numbers.
+        assert!(!is_tailscale(&nic("Ethernet", [100, 64, 0, 10])));
+        assert!(!is_tailscale(&nic("Tailscale", [8, 8, 8, 8])));
+        // No adapter of this PC has these, so nobody may listen there.
+        assert!(!may_listen([100, 100, 100, 100].into()) && !may_listen([8, 8, 8, 8].into()));
+        assert!(may_listen([192, 168, 1, 40].into()));
+        let (home, far) = ([192, 168, 1, 40].into(), [100, 64, 0, 10].into());
+        for (own, peer, fine) in [
+            (home, [192, 168, 1, 50], true), (home, [100, 64, 0, 12], false), (home, [8, 8, 8, 8], false), (home, [127, 0, 0, 1], false),
+            (far, [100, 64, 0, 12], true), (far, [192, 168, 1, 50], false), (far, [100, 128, 0, 1], false), (Ipv4Addr::LOCALHOST, [127, 0, 0, 1], true),
+        ] {
+            assert_eq!(same_network(own, IpAddr::V4(peer.into())), fine, "{own} {peer:?}");
+        }
+        assert!(!same_network(far, "fd7a:115c:a1e0::1".parse().unwrap()));
     }
     #[test]
     fn phone_roundtrip() {

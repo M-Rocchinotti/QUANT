@@ -138,7 +138,7 @@ impl Host {
             .into_iter()
             .filter(|nic| nic.is_oper_up())
             .filter_map(|nic| match nic.ip() {
-                IpAddr::V4(ip) if tailscale::is_address(ip) => Some((ip.to_string(), true)),
+                IpAddr::V4(ip) if super::phone::is_tailscale(&nic) => Some((ip.to_string(), true)),
                 IpAddr::V4(ip) if ip.is_private() => Some((ip.to_string(), false)),
                 _ => None,
             })

@@ -184,6 +184,8 @@ Na kartě **Obraz** zvedni stíny a případně stáhni světla. Teplota posouv�
 3. Porovnej šestimístný kód na PC a telefonu a potvrď připojení v QUANT. Je povolený jediný telefon a jen funkce vybraného nástroje. Přenos probíhá přímo v místní síti.
 4. Nech stránku telefonu otevřenou. PC můžeš přepnout do hry. Tlačítko Stop, křížek v QUANT nebo odchod z nástroje relaci ukončí. Při ztrátě spojení se ukončí asi za 20 sekund, Portal počká až tři minuty. QR čeká na spojení 3 minuty, celá relace trvá nejvýše dvě hodiny. Po odpojení vygeneruj nový QR kód.
 
+**Mimo domov** to jde přes Tailscale: zapni ho na počítači i v telefonu a v seznamu sítí vyber **Tailscale**. QUANT ho sám nikdy nevybere. Připojit se pak mohou jen zařízení z tvojí sítě Tailscale a kód pro párování platí dál. Stejně funguje i **Přenos souborů**.
+
 QUANT si pamatuje zvolenou místní adresu pro mobilní nástroje i přenos souborů, číslo obrazovky, výstup virtuálního mikrofonu a jeho hlasitost. Před sdílením obrazovky zkontroluj její číslo, zvlášť po změně monitorů.
 
 **Rychlejší párování** zapneš volbou **Stejný odkaz pro mobilní nástroje**. Naskenuj QR jednou a stránku si v telefonu přidej do záložek. Příště na PC vyber jeden z šesti nástrojů níže, klikni na **Spustit párování** a na telefonu otevři záložku. Při stejné IP používají všechny stejnou adresu na portu 47658. Prohlížeč si může uložit náhodný identifikátor a QUANT si zapamatuje jeho otisk. I když jej pozná, nový kód ověř a potvrď při každém připojení. Prohlížeč si u tohoto odkazu může pamatovat rozlišení a přední či zadní kameru. Při změně IP ulož novou záložku. Vypnutím volby odkaz zrušíš a vrátíš se k jednorázovému QR kódu. **Přenos souborů** vždy používá vlastní jednorázový odkaz.
