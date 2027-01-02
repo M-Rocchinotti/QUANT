@@ -1208,7 +1208,8 @@ fn main() -> eframe::Result {
             viewport = viewport.with_position(pos)
         }
     }
-    eframe::run_native(
+    let en = p.en;
+    let result = eframe::run_native(
         title,
         eframe::NativeOptions {
             viewport,
@@ -1216,7 +1217,23 @@ fn main() -> eframe::Result {
             ..Default::default()
         },
         Box::new(move |cc| Ok(Box::new(App::new(cc, p)))),
-    )
+    );
+    // Nobody wants this message at every start of Windows.
+    if let Err(error) = &result && !autostart_launch() {
+        say_why_it_does_not_start(en, &error.to_string());
+    }
+    result
+}
+/// Without a graphics driver there is no window that could explain the problem.
+fn say_why_it_does_not_start(en: bool, error: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_SETFOREGROUND, MB_TOPMOST, MessageBoxW};
+    let text = layout::tr(
+        en,
+        "QUANT nemohl otevřít svoje okno. Potřebuje ovladač grafické karty s OpenGL 2 nebo novějším. Nainstaluj nebo aktualizuj ho ze stránek výrobce karty nebo přes Windows Update a spusť QUANT znovu.",
+        "QUANT could not open its window. It needs a graphics driver with OpenGL 2 or newer. Install or update it from the website of the card's maker or with Windows Update, then start QUANT again.",
+    );
+    let text = system::wide(&format!("{text}\n\n{error}"));
+    unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), system::wide("QUANT").as_ptr(), MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST) };
 }
 
 #[cfg(test)]
