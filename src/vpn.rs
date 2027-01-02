@@ -318,7 +318,7 @@ impl Panel {
     }
     /// Turns off what is on when QUANT ends. Windows gets a few seconds for it.
     pub fn stop(&mut self) {
-        self.tailscale.stop();
+        self.tailscale.quit();
         let Some(worker) = self.worker.take() else { return };
         worker.stop.store(true, SeqCst);
         let begun = Instant::now();

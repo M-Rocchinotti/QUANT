@@ -214,7 +214,8 @@ impl Job {
         match self {
             Self::Install => {
                 let args = ["install", "--id", "Tailscale.Tailscale", "-e", "--source", "winget", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"];
-                run(program, &args, LONG, stop, |_| {})?;
+                // Runs to its end even when QUANT closes, a half installation helps nobody.
+                run(program, &args, LONG, &AtomicBool::new(false), |_| {})?;
             }
             Self::On => {
                 let done = run(program, &["up"], LONG, stop, |line| match sign_in_link(line) {
@@ -290,8 +291,16 @@ impl Panel {
         state.status.clone()
     }
     /// Ends a waiting sign-in. Tailscale itself stays as it is.
-    pub fn stop(&self) {
+    fn stop(&self) {
         self.stop.store(true, SeqCst);
+    }
+    /// Like `stop`, and waits until the waiting program is gone.
+    pub fn quit(&self) {
+        self.stop();
+        let begun = Instant::now();
+        while lock(&self.shared).job == Some(Job::On) && begun.elapsed() < Duration::from_millis(500) {
+            thread::sleep(Duration::from_millis(20));
+        }
     }
     fn start(&mut self, job: Job, ctx: &Context, en: bool) {
         let mut state = lock(&self.shared);
@@ -336,7 +345,7 @@ impl Panel {
             (_, Phase::SignedOut) => (t("Nepřihlášeno", "Signed out"), t("Přihlas se ke svému účtu Tailscale.", "Sign in to your Tailscale account.").into(), MUTED, Some(t("Přihlásit", "Sign in"))),
             (_, Phase::Approval) => (t("Čeká na schválení", "Waiting for approval"), t("Správce sítě musí tenhle počítač povolit.", "The admin of the network has to allow this PC.").into(), TEXT, None),
             (_, Phase::Taken) => (t("Používá ho jiný uživatel", "Used by somebody else"), t("Tailscale je zapnutý u jiného uživatele Windows.", "Another Windows user has Tailscale on.").into(), MUTED, None),
-            (_, Phase::Silent) => (t("Tailscale neodpovídá", "Tailscale does not answer"), t("Jeho služba neběží.", "Its service is not running.").into(), RED, None),
+            (_, Phase::Silent) => (t("Tailscale neodpovídá", "Tailscale does not answer"), t("Jeho služba nebo aplikace neběží.", "Its service or app is not running.").into(), RED, None),
             (_, Phase::Missing) => (t("Tailscale tu není", "Tailscale is not installed"), t("Je zdarma pro osobní použití.", "It is free for personal use.").into(), MUTED, None),
             (_, Phase::Looking) => (t("Hledám Tailscale…", "Looking for Tailscale…"), String::new(), MUTED, None),
         };
@@ -532,6 +541,8 @@ fn a_fake_tailscale_gets_the_right_commands() {
 fn the_real_programs_answer() {
     let status = look();
     assert!(!matches!(status.phase, Phase::Looking | Phase::Missing | Phase::Silent), "{:?}", status.phase);
-    assert!(status.phase != Phase::On || status.me.is_some());
+    // The phone tools find the same address at the adapter of Tailscale.
+    let found = status.me.is_some_and(|d| matches!(d.address, IpAddr::V4(ip) if crate::phone::may_listen(ip)));
+    assert!(status.phase != Phase::On || found);
     assert!(run(&winget().unwrap(), &["--version"], SHORT, &AtomicBool::new(false), |_| {}).unwrap().starts_with('v'));
 }
