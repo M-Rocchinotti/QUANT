@@ -61,6 +61,11 @@ impl Hub {
         }
         Ok(())
     }
+    /// Whether the server runs. Never waits for it.
+    pub fn serving(&self) -> bool {
+        let Ok(mut server) = self.server.try_lock() else { return false };
+        server.as_mut().is_some_and(|child| matches!(child.0.try_wait(), Ok(None)))
+    }
     /// One adb command on our server.
     pub fn adb(&self, args: &[&str], input: Option<&str>) -> Result<String> {
         self.serve()?;

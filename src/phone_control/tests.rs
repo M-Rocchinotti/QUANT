@@ -47,6 +47,16 @@ fn record(hub: &Hub, serial: &str, file: &Path, extra: &[&str]) -> Session {
     let options = Options { quality: 0, sound: false, stay_awake: false, record: true, ..Default::default() };
     Session::start(&hub.adb, serial, "QUANT test", &options, Some(file.into()), extra).unwrap()
 }
+/// The window of a session appears once the phone has sent its first picture.
+fn shown_window() {
+    let title: Vec<u16> = "QUANT test\0".encode_utf16().collect();
+    let until = Instant::now() + Duration::from_secs(30);
+    while unsafe { windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW(std::ptr::null(), title.as_ptr()) }.is_null() {
+        assert!(Instant::now() < until, "no window");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::thread::sleep(Duration::from_secs(2));
+}
 fn size(file: &Path) -> u64 {
     std::fs::metadata(file).map_or(0, |m| m.len())
 }
@@ -64,8 +74,11 @@ fn a_real_phone_shows_stops_and_vanishes() {
     // Two windows at once, without a window and with one.
     let files = [out.join("a.mkv"), out.join("b.mkv")];
     let mut hidden = record(&hub, &address, &files[0], &["--no-window"]);
+    // Two servers started on one phone at the same moment disturb each other.
+    assert_eq!(wait(&mut hidden, 4), None);
     let mut shown = record(&hub, &address, &files[1], &[]);
-    assert_eq!(wait(&mut hidden, 6), None);
+    shown_window();
+    assert_eq!(wait(&mut hidden, 1), None);
     assert_eq!(wait(&mut shown, 1), None);
     // Closing the window ends scrcpy by itself, long before it would be killed.
     let asked = Instant::now();
@@ -79,6 +92,15 @@ fn a_real_phone_shows_stops_and_vanishes() {
     // A killed recording is lost, a closed window has its video.
     println!("killed: {} bytes, closed: {} bytes", size(&files[0]), size(&files[1]));
     assert!(size(&files[1]) > 1000);
+
+    // QUANT closing ends the windows and finishes their videos.
+    let last = out.join("e.mkv");
+    let mut panel = Panel::default();
+    panel.sessions.insert(address.clone(), record(&hub, &address, &last, &[]));
+    shown_window();
+    panel.stop();
+    println!("closed by QUANT: {} bytes", size(&last));
+    assert!(panel.sessions.is_empty() && size(&last) > 1000);
 
     // The phone goes away while it runs.
     let mut gone = record(&hub, &address, &out.join("c.mkv"), &["--no-window"]);
@@ -94,6 +116,11 @@ fn a_real_phone_shows_stops_and_vanishes() {
     println!("missing phone: {end:?}");
     assert!(matches!(end, Some(session::End::Failed(ref why)) if !why.is_empty()));
     hub.end();
+    assert!(!hub.serving());
+    // Nothing holds the programs any more, so they can be removed.
+    let folder = hub.adb.folder.clone();
+    std::thread::sleep(Duration::from_millis(500));
+    std::fs::remove_dir_all(&folder).unwrap();
 }
 /// Run as a child of the test below, which kills it.
 #[test]
