@@ -235,20 +235,31 @@ pub fn execute(
 }
 /// The steps of the running rename. It is only there after QUANT ended in the middle.
 const JOURNAL: &str = "rename-unfinished.jsonl";
-/// `execute`, with every step written down before it is made.
+/// `execute`, with every step written down before it is made. The steps of an earlier
+/// rename whose drive is not connected stay above them, see `recover`.
 fn noted(folder: &Path, moves: &[(PathBuf, PathBuf)], mut mover: impl FnMut(&Path, &Path) -> io::Result<()>) -> Result<(), Failed> {
     let path = folder.join(JOURNAL);
-    let mut journal = fs::create_dir_all(folder)
-        .and_then(|_| fs::File::create(&path))
-        .map_err(|e| Failed { reason: e.to_string(), stuck: vec![] })?;
+    let open = || {
+        fs::create_dir_all(folder)?;
+        let mut journal = fs::OpenOptions::new().write(true).create(true).truncate(false).open(&path)?;
+        let waiting = io::Seek::seek(&mut journal, io::SeekFrom::End(0))?;
+        if waiting > 0 {
+            writeln!(journal)?;
+        }
+        Ok((journal, waiting))
+    };
+    let (mut journal, waiting) = open().map_err(|e: io::Error| Failed { reason: e.to_string(), stuck: vec![] })?;
     let result = execute(moves, |from, to| {
         // Only for the case of a crash. It must not stop the way back of a failure.
         let _ = writeln!(journal, "{}", serde_json::to_string(&(from, to))?);
         mover(from, to)
     });
-    drop(journal);
     // Files that could not be put back are named to the user instead.
-    let _ = fs::remove_file(path);
+    let _ = journal.set_len(waiting);
+    drop(journal);
+    if waiting == 0 {
+        let _ = fs::remove_file(path);
+    }
     result
 }
 /// Takes back a rename that QUANT did not finish, so no file keeps a temporary name.
@@ -570,6 +581,34 @@ mod tests {
         noted(&journal, &[(files[0].clone(), dir.path().join("b"))], move_file).unwrap();
         recover(&journal);
         assert_eq!(fs::read_to_string(dir.path().join("b")).unwrap(), "a");
+    }
+    #[test]
+    fn a_rename_which_waits_for_its_drive_survives_the_next_one() {
+        let (dir, files) = folder(&["a", "b"]);
+        let journal = dir.path().join("appdata");
+        let drive = dir.path().join("drive");
+        fs::create_dir(&drive).unwrap();
+        let photo = drive.join("photo");
+        fs::write(&photo, "photo").unwrap();
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut step = 0;
+            noted(&journal, &[(photo.clone(), drive.join("new"))], |from, to| {
+                step += 1;
+                assert!(step < 2, "the power of QUANT ends here");
+                move_file(from, to)
+            })
+        }));
+        assert!(!photo.exists());
+        // The drive is away while QUANT starts and renames something else.
+        let away = dir.path().join("away");
+        fs::rename(&drive, &away).unwrap();
+        recover(&journal);
+        noted(&journal, &[(files[0].clone(), dir.path().join("c"))], move_file).unwrap();
+        fs::rename(&away, &drive).unwrap();
+        recover(&journal);
+        assert_eq!(fs::read_to_string(&photo).unwrap(), "photo");
+        assert_eq!(fs::read_to_string(dir.path().join("c")).unwrap(), "a");
+        assert!(!journal.join(JOURNAL).exists());
     }
     #[test]
     fn names_follow_the_options() {
