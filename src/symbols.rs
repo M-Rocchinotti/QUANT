@@ -81,6 +81,7 @@ pub fn ui(ui: &mut Ui, en: bool, p: &mut Panel) {
     let count = match list.len() {
         1 => label("1 symbol", "1 symbol").to_owned(),
         n if en => format!("{n} symbols"),
+        n @ 2..=4 => format!("{n} symboly"),
         n => format!("{n} symbolů"),
     };
     let copied = p
@@ -141,4 +142,18 @@ fn symbols_are_found_by_group_or_by_themselves() {
     }
     p.query = "€".into();
     assert_eq!(shown(&p), ["€"]);
+}
+
+#[test]
+fn czech_counts_of_symbols_take_the_right_form() {
+    let ctx = Context::default();
+    for (n, note) in [(2, "2 symboly"), (4, "4 symboly"), (5, "5 symbolů")] {
+        let mut p = Panel::default();
+        p.drawable = vec![vec!["+"; n]];
+        let out = ctx.run(Default::default(), |ctx| {
+            eframe::egui::CentralPanel::default().show(ctx, |u| ui(u, false, &mut p));
+        });
+        let shown = |s: &eframe::egui::epaint::ClippedShape| matches!(&s.shape, eframe::egui::Shape::Text(t) if t.galley.text() == note);
+        assert!(out.shapes.iter().any(shown), "{note}");
+    }
 }
