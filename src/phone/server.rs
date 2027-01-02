@@ -49,7 +49,7 @@ fn safe_name(name: &str) -> String {
     }
     let lower = new.to_ascii_lowercase();
     if lower == "desktop.ini"
-        || [".lnk", ".scf", ".url", ".library-ms", ".search-ms"]
+        || [".lnk", ".scf", ".url", ".library-ms", ".search-ms", ".searchconnector-ms"]
             .iter()
             .any(|e| lower.ends_with(e))
     {
@@ -739,5 +739,6 @@ pub mod tests {
         assert_eq!(safe_name(&format!("{}.lnk", "a".repeat(200))).len(), 129);
         assert_eq!(safe_name("A:stream"), "A_stream");
         assert_eq!(safe_name("test.lnk"), "test.lnk.download");
+        assert_eq!(safe_name("a.SearchConnector-ms"), "a.SearchConnector-ms.download");
     }
 }
