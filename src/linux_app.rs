@@ -3639,7 +3639,7 @@ fn run_cli(args: &[String]) -> i32 {
                 workshop::separate(
                     Path::new(source),
                     &folder,
-                    &cache_dir().join("Models"),
+                    &config_dir().join("Models"),
                     option == "three",
                     &cancel,
                 )
