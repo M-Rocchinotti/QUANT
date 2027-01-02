@@ -28,17 +28,31 @@ enum MediaFormats {
     static let subtitleInput = table?.subtitle.input ?? []
     static let megaInput = videoInput + audioInput + imageInput + subtitleInput
 
+    // SOURCE_FORMATS in engine.rs. A playlist or manifest named like a video
+    // would make FFmpeg open the files it lists. Stands before every -i.
+    static let demuxers: [String] = ["-format_whitelist", [
+        "mov,matroska,avi,asf,wtv,mpeg,mpegts,mpegvideo,m4v,h261,h263,h264,hevc,vvc,av1,obu,ivf,vc1,",
+        "mjpeg,mjpeg_2000,flv,live_flv,ogg,mxf,gxf,rm,nut,dv,yuv4mpegpipe,bink,smk,roq,mp3,wav,w64,",
+        "flac,aac,loas,ac3,eac3,truehd,mlp,dts,dtshd,aiff,caf,amr,amrnb,amrwb,ape,tta,tak,wv,mpc,",
+        "mpc8,au,voc,dsf,iff,aax,shn,ircam,sox,spdif,qcp,gsm,xwma,gif,apng,ico,image2,jpeg_mpf,",
+        "webp_anim,jpegxl_anim,fits,bmp_pipe,cri_pipe,dds_pipe,dpx_pipe,exr_pipe,gem_pipe,gif_pipe,",
+        "hdr_pipe,j2k_pipe,jpeg_pipe,jpegls_pipe,jpegxl_pipe,jpegxs_pipe,pam_pipe,pbm_pipe,pcx_pipe,",
+        "pfm_pipe,pgm_pipe,pgmyuv_pipe,pgx_pipe,phm_pipe,photocd_pipe,pictor_pipe,png_pipe,ppm_pipe,",
+        "psd_pipe,qdraw_pipe,qoi_pipe,rw2_pipe,sgi_pipe,sunrast_pipe,tiff_pipe,vbn_pipe,webp_pipe,",
+        "xbm_pipe,xpm_pipe,xwd_pipe,srt,webvtt,ass,microdvd,subviewer,subviewer1,sami,mpl2,lrc,sup"
+    ].joined(separator: "")]
+
     // See media_input_options in engine.rs. A selected file named "Photo %03d.png"
     // must not be interpreted as a sequence, even when the % is in a folder.
     static func input(_ source: URL) -> [String] {
         // Very short MP3s can look like raw H.263. Match the engine's threshold.
         if source.pathExtension.lowercased() == "mp3",
            let size = try? source.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 16 * 1024 {
-            return ["-f", "mp3", "-i", source.path]
+            return demuxers + ["-f", "mp3", "-i", source.path]
         }
         let literal = source.path.contains("%") &&
             table?.image2.contains(source.pathExtension.lowercased()) == true
-        return (literal ? ["-f", "image2", "-pattern_type", "none"] : []) + ["-i", source.path]
+        return demuxers + (literal ? ["-f", "image2", "-pattern_type", "none"] : []) + ["-i", source.path]
     }
 
     static func folder(for ext: String) -> String {

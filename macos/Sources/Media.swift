@@ -280,8 +280,8 @@ struct MediaJob {
            let info = try? await MediaInfo.probe(source),
            info.video?.canCopyToSilentMP4(preserveHEVC: preserveHEVC) == true {
             try Task.checkCancellation()
-            let args = Self.ffmpeg + ["-abort_on", "empty_output", "-i", source.path, "-map", "0:V:0",
-                                      "-an", "-sn", "-dn", "-c:v", "copy", "-map_metadata", "-1",
+            let args = Self.ffmpeg + ["-abort_on", "empty_output"] + MediaFormats.input(source) +
+                                     ["-map", "0:V:0", "-an", "-sn", "-dn", "-c:v", "copy", "-map_metadata", "-1",
                                       "-map_chapters", "-1", "-movflags", "+faststart"]
             do {
                 return try await render(args, tracks: [("mute", "")], ext: "mp4")

@@ -198,10 +198,57 @@ fn same_filesystem(device: &Device, destination: &Path) -> bool {
         return false;
     };
     let dev = meta.dev();
-    device
+    if device
         .mounts
         .iter()
         .any(|(mount, _)| fs::metadata(mount).map(|m| m.dev() == dev).unwrap_or(false))
+    {
+        return true;
+    }
+    // A whole disk and an encrypted volume have no mount of their own.
+    let mounts = fs::read_to_string("/proc/mounts")
+        .map(|text| parse_mounts(&text))
+        .unwrap_or_default();
+    let real = fs::canonicalize(ancestor).unwrap_or_else(|_| ancestor.to_owned());
+    mounts
+        .iter()
+        .filter(|m| real.starts_with(&m.target))
+        .max_by_key(|m| m.target.len())
+        .and_then(|m| fs::canonicalize(&m.source).ok())
+        .and_then(|p| Some(p.file_name()?.to_str()?.to_owned()))
+        .is_some_and(|name| rests_on(name, below).contains(&device.name))
+}
+
+/// A block device and every one it rests on.
+fn rests_on(name: String, below: impl Fn(&str) -> Vec<String>) -> Vec<String> {
+    let mut all = vec![name];
+    let mut next = 0;
+    while next < all.len() {
+        for found in below(&all[next]) {
+            if !all.contains(&found) {
+                all.push(found);
+            }
+        }
+        next += 1;
+    }
+    all
+}
+/// The disk of a partition, or the parts of an encrypted or combined volume.
+fn below(name: &str) -> Vec<String> {
+    let dir = Path::new("/sys/class/block").join(name);
+    let mut found: Vec<String> = fs::read_dir(dir.join("slaves"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    if dir.join("partition").exists()
+        && let Ok(real) = fs::canonicalize(&dir)
+        && let Some(disk) = real.parent().and_then(Path::file_name)
+    {
+        found.push(disk.to_string_lossy().into_owned());
+    }
+    found
 }
 
 fn filter_formats(filter: &str) -> Option<&'static [&'static str]> {
@@ -669,5 +716,17 @@ mod tests {
         };
         assert!(same_filesystem(&device, &tmp.path().join("new/child")));
         assert!(!same_filesystem(&Device::default(), tmp.path()));
+    }
+
+    #[test]
+    fn a_volume_rests_on_its_partition_and_disk() {
+        let below = |name: &str| match name {
+            "dm-1" => vec!["dm-0".to_owned()],
+            "dm-0" => vec!["nvme0n1p3".to_owned()],
+            "nvme0n1p3" => vec!["nvme0n1".to_owned()],
+            _ => vec![],
+        };
+        let found = rests_on("dm-1".into(), below);
+        assert_eq!(found, ["dm-1", "dm-0", "nvme0n1p3", "nvme0n1"]);
     }
 }

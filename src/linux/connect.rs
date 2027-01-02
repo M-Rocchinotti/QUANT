@@ -33,7 +33,6 @@ use std::{
 enum Event {
     Info(V),
     Error(String),
-    Closed,
 }
 
 /// What a mode needs on this computer besides the bridge.
@@ -134,6 +133,8 @@ struct Link {
     browser: String,
     code: String,
     ready: bool,
+    /// The text on the PC is too long for the phone.
+    long: bool,
     fingerprint: String,
     latest: Arc<Mutex<Option<(ColorImage, u64)>>>,
     fps: u64,
@@ -164,16 +165,32 @@ fn camera(encoded: &str) -> Option<ColorImage> {
     ))
 }
 
-fn watch_clipboard(live: Arc<AtomicBool>, tx: mpsc::SyncSender<V>) {
-    let mut last = String::new();
+/// The clipboard as the phone gets it. A longer text than the bridge takes in
+/// either direction stays on the PC, and the message says so.
+fn clip_message(mut text: String) -> V {
+    let long = text.len() > 65536;
+    if long {
+        text.clear();
+    }
+    json!({"text": text, "long": long})
+}
+
+fn watch_clipboard(
+    live: Arc<AtomicBool>,
+    tx: mpsc::SyncSender<V>,
+    events: mpsc::SyncSender<Event>,
+) {
+    let mut last = clip_message(String::new());
     while live.load(SeqCst) {
-        let mut value = arboard::Clipboard::new()
-            .and_then(|mut c| c.get_text())
-            .unwrap_or_default();
-        if value.len() > 65536 {
-            value.clear();
-        }
-        if value != last && tx.try_send(json!({"text": value})).is_ok() {
+        let value = clip_message(
+            arboard::Clipboard::new()
+                .and_then(|mut c| c.get_text())
+                .unwrap_or_default(),
+        );
+        if value != last && tx.try_send(value.clone()).is_ok() {
+            if value["long"] != last["long"] {
+                let _ = events.try_send(Event::Info(json!({"long": value["long"]})));
+            }
             last = value;
         }
         thread::sleep(Duration::from_millis(330));
@@ -265,8 +282,8 @@ impl Link {
                     ready = true;
                     if mode == "clipboard" {
                         let running = active.clone();
-                        let relay = to_node.clone();
-                        thread::spawn(move || watch_clipboard(running, relay));
+                        let (relay, report) = (to_node.clone(), send.clone());
+                        thread::spawn(move || watch_clipboard(running, relay, report));
                     }
                     if matches!(mode.as_str(), "speaker" | "second") {
                         let (running, relay, report) =
@@ -327,13 +344,13 @@ impl Link {
                         continue;
                     }
                 }
-                if send.try_send(Event::Info(v)).is_err() {
+                // A minimized window takes no messages. A full queue must not end the session.
+                if let Err(mpsc::TrySendError::Disconnected(_)) = send.try_send(Event::Info(v)) {
                     break;
                 }
                 repaint.request_repaint();
             }
             active.store(false, SeqCst);
-            let _ = send.try_send(Event::Closed);
             repaint.request_repaint();
         });
         Ok(Self {
@@ -350,6 +367,7 @@ impl Link {
             browser: String::new(),
             code: String::new(),
             ready: false,
+            long: false,
             latest,
             fps: 0,
             preview: None,
@@ -365,17 +383,10 @@ impl Link {
                 self.preview = Some(ctx.load_texture("camera", img, TextureOptions::LINEAR));
             }
         }
+        let live = self.live.load(SeqCst);
         while let Ok(ev) = self.events.try_recv() {
             match ev {
                 Event::Error(e) => return Err(e),
-                Event::Closed => {
-                    return Err(if self.url.is_empty() {
-                        tr(en, "Síť není dostupná", "Network unavailable")
-                    } else {
-                        tr(en, "Relace skončila", "Session ended")
-                    }
-                    .into());
-                }
                 Event::Info(v) => {
                     if let Some(url) = v["url"].as_str() {
                         self.url = url.into();
@@ -392,11 +403,22 @@ impl Link {
                         self.ready = true;
                         self.qr = None;
                     }
+                    if let Some(long) = v["long"].as_bool() {
+                        self.long = long;
+                    }
                     if v["clear"] == true {
                         self.preview = None;
                     }
                 }
             }
+        }
+        if !live {
+            return Err(if self.url.is_empty() {
+                tr(en, "Síť není dostupná", "Network unavailable")
+            } else {
+                tr(en, "Relace skončila", "Session ended")
+            }
+            .into());
         }
         Ok(())
     }
@@ -595,6 +617,15 @@ impl Panel {
                             let sz = tex.size_vec2();
                             ui.image((tex.id(), sz * (width / sz.x).min(1.)));
                         }
+                    }
+                    if link.long {
+                        ui.colored_label(
+                            RED,
+                            t(
+                                "Text ve schránce je pro telefon moc dlouhý (nejvýš 64 KB).",
+                                "The copied text is too long for the phone (64 KB at most).",
+                            ),
+                        );
                     }
                     ui.label(describe(en, mode));
                     ui.colored_label(
@@ -811,6 +842,16 @@ mod tests {
     }
 
     #[test]
+    fn a_too_long_clipboard_text_is_named_not_emptied_silently() {
+        let fits = "ž".repeat(32768);
+        assert_eq!(
+            clip_message(fits.clone()),
+            json!({"text": fits, "long": false})
+        );
+        assert_eq!(clip_message(fits + "a"), json!({"text": "", "long": true}));
+    }
+
+    #[test]
     fn camera_decodes_jpeg() {
         let mut jpeg = Vec::new();
         image::codecs::jpeg::JpegEncoder::new(&mut jpeg)
@@ -849,6 +890,42 @@ mod tests {
         assert!(link.obs.starts_with("http://127.0.0.1:"), "{}", link.obs);
         assert!(!link.fingerprint.is_empty());
         assert!(link.qr.is_some());
+    }
+
+    /// The camera page clears the picture whenever the phone looks away. With
+    /// QUANT minimized nobody takes these messages, and the link must stay.
+    #[test]
+    fn a_minimized_window_keeps_the_camera_connected() {
+        if !node_available() {
+            return;
+        }
+        let ctx = Context::default();
+        let local = Local::default();
+        let mut link = Link::start(ctx.clone(), "wificam", "127.0.0.1", true, "", local).unwrap();
+        poll(&mut link, &ctx, &|l| !l.url.is_empty());
+        let script = r#"
+process.env.NODE_TLS_REJECT_UNAUTHORIZED='0';
+const u=new URL(process.argv[1]);
+const post=(a,h={})=>fetch(u.href+a,{method:'POST',headers:{origin:u.origin,'x-quant':'a'.repeat(32),...h}}).then(async r=>[r.status,await r.text()]);
+(async()=>{
+ while((await post('pair'))[1]!=='ok')await new Promise(r=>setTimeout(r,30));
+ for(let i=1;i<=30;i++){const [s]=await post('clear',{'x-sequence':String(i)});if(s!==200)throw s}
+ await new Promise(r=>setTimeout(r,300));
+ console.log((await post('ping'))[0]);
+})().catch(e=>{console.log('lost',e);process.exit(1)});
+"#;
+        let child = Command::new("node")
+            .args(["-e", script, &link.url])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        poll(&mut link, &ctx, &|l| !l.code.is_empty());
+        link.tx.send(json!({"allow": link.code})).unwrap();
+        // From here on the window is minimized and reads nothing.
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "200");
+        assert!(link.live.load(SeqCst));
     }
 
     const ID: &str = "0123456789abcdef0123456789abcdef";
