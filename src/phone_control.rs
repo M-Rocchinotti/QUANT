@@ -296,24 +296,28 @@ impl Panel {
     }
     /// One line with a name, its state and up to two buttons. The clicked one.
     fn row(ui: &mut Ui, name: &str, state: &str, colour: Color32, buttons: &[&str]) -> Option<usize> {
-        let small = controls::compact(ui);
-        let row = ui.allocate_space(vec2(ui.available_width(), if small { 38. } else { 44. })).1;
-        let mut right = row.right();
-        let mut clicked = None;
-        for (i, label) in buttons.iter().enumerate() {
-            let width = ui.painter().layout_no_wrap((*label).into(), controls::font(13., true), TEXT).size().x + 24.;
-            let place = Rect::from_min_max(pos2(right - width, row.top() + 5.), pos2(right, row.bottom() - 5.));
-            if ui.push_id((name, i), |ui| controls::choice(ui, place, label, false).clicked()).inner {
-                clicked = Some(i);
+        let row = ui.allocate_space(vec2(ui.available_width(), 42.)).1;
+        ui.painter().rect_filled(row, 9, Color32::WHITE.gamma_multiply(0.04));
+        let mut right = row.right() - 5.;
+        let clicked = ui.push_id(name, |ui| {
+            let mut clicked = None;
+            for (i, label) in buttons.iter().enumerate() {
+                let width = ui.painter().layout_no_wrap((*label).into(), controls::font(13., true), TEXT).size().x + 24.;
+                let place = Rect::from_min_size(pos2(right - width, row.top() + 5.), vec2(width, 32.));
+                if controls::choice(ui, place, label, false).clicked() {
+                    clicked = Some(i);
+                }
+                right -= width + 5.;
             }
-            right -= width + 6.;
+            clicked
+        });
+        // The buttons lie in the row above and need no space of their own.
+        ui.add_space(-ui.spacing().item_spacing.y);
+        for (text, size, colour, y) in [(name, 13.5, TEXT, 5.), (state, 11., colour, 23.)] {
+            let line = controls::single_line(ui, text, controls::font(size, false), colour, right - row.left() - 18.);
+            ui.painter().galley(row.min + vec2(10., y), line, colour);
         }
-        let room = right - row.left() - 4.;
-        for (text, size, colour, y) in [(name, 14., TEXT, -8.), (state, 12., colour, 9.)] {
-            let galley = controls::single_line(ui, text, controls::font(size, size > 13.), colour, room);
-            ui.painter().galley(pos2(row.left(), row.center().y + y - galley.size().y / 2.), galley, colour);
-        }
-        clicked
+        clicked.inner
     }
     fn phones_ui(&mut self, ui: &mut Ui, en: bool, settings: &Settings, output: &Path) {
         let t = |c, e| tr(en, c, e);
