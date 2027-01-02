@@ -4,8 +4,15 @@ use layout::{green, MUTED, RED, TEXT, tr};
 use std::net::Ipv4Addr;
 
 mod server;
-pub use server::{Progress, networks, paint_code};
+pub use server::{Progress, is_tailscale, is_tailscale_address, may_listen, networks, paint_code};
 use server::{Share, TTL};
+
+/// Says what the phone needs when Tailscale is chosen.
+pub(super) fn tailscale_hint(ui: &mut Ui, ip: &str, en: bool) {
+    if ip.parse().is_ok_and(is_tailscale_address) {
+        controls::hint(ui, tr(en, "Funguje odkudkoli, když má telefon zapnutý Tailscale ve stejné síti.", "Works from anywhere while the phone has Tailscale on in the same network."));
+    }
+}
 
 #[derive(Default)]
 pub struct Panel {
@@ -250,8 +257,10 @@ impl Panel {
     pub(super) fn scan(&mut self, preferred: &str) {
         self.scanned = true;
         self.devices = networks();
-        let known = self.devices.iter().find(|d| d.0 == preferred).or(self.devices.first());
-        self.ip = known.map(|d| d.0.clone()).unwrap_or_default();
+        let known = self.devices.iter().find(|d| d.0 == preferred);
+        // Tailscale reaches further than the home, so only the user chooses it.
+        let home = || self.devices.iter().find(|d| d.0.parse().is_ok_and(|ip: Ipv4Addr| ip.is_private()));
+        self.ip = known.or_else(home).map(|d| d.0.clone()).unwrap_or_default();
     }
     #[cfg(test)]
     pub fn demo(&mut self, active: bool) {
@@ -428,6 +437,7 @@ impl App {
                     self.p.mobile.ip = p.ip.clone();
                 }
             }
+            tailscale_hint(ui, &p.ip, en);
             p.add_ui(ui, en, if small { 60. } else { 150. });
             if p.files.is_empty() {
                 controls::hint(
@@ -439,7 +449,7 @@ impl App {
                 );
             }
             let start = ui
-                .add_enabled_ui(!p.devices.is_empty(), |ui| {
+                .add_enabled_ui(!p.ip.is_empty(), |ui| {
                     let r = line(ui, width, h + 3.);
                     button(
                         ui,

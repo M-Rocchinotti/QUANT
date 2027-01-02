@@ -41,6 +41,7 @@ mod ontop;
 mod rename;
 mod ruler;
 mod setup;
+mod remote;
 mod vpn;
 mod storage;
 mod suite;
@@ -523,6 +524,7 @@ struct App {
     ruler: ruler::Panel,
     setup: setup::Panel,
     vpn: vpn::Panel,
+    remote: remote::Panel,
     phone_control: phone_control::Panel,
     storage: storage::Panel,
     indicators: Arc<Mutex<overlay::Badge>>,
@@ -648,6 +650,7 @@ impl App {
             ruler: Default::default(),
             setup: Default::default(),
             vpn: Default::default(),
+            remote: Default::default(),
             phone_control: Default::default(),
             storage: Default::default(),
             indicators: Default::default(),

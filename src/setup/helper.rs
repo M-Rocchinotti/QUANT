@@ -10,9 +10,10 @@ use std::{
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HANDLE, WAIT_TIMEOUT},
+    Foundation::{CloseHandle, HANDLE, HWND, WAIT_TIMEOUT},
     System::Threading::WaitForSingleObject,
     UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW},
+    UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId},
 };
 
 /// First argument of the copy, followed by the port and the steps.
@@ -41,6 +42,16 @@ fn read(line: &str) -> Option<(usize, Option<Outcome>)> {
     };
     Some((number.parse().ok()?, outcome))
 }
+/// The window of QUANT when the user is in it. Windows shows its question in front
+/// of this window. Without one the question can stay a blinking button in the taskbar.
+fn window() -> HWND {
+    let mut owner = 0;
+    unsafe {
+        let window = GetForegroundWindow();
+        GetWindowThreadProcessId(window, &mut owner);
+        if owner == std::process::id() { window } else { std::ptr::null_mut() }
+    }
+}
 struct Process(HANDLE);
 impl Process {
     /// Windows asks the user first.
@@ -52,6 +63,7 @@ impl Process {
             let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
             info.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
             info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+            info.hwnd = window();
             (info.lpVerb, info.lpFile, info.lpParameters) = (verb.as_ptr(), file.as_ptr(), args.as_ptr());
             if ShellExecuteExW(&mut info) == 0 || info.hProcess.is_null() {
                 return Err(std::io::Error::last_os_error().to_string());

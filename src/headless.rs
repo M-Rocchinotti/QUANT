@@ -66,6 +66,7 @@ pub(super) fn mock() -> App {
         ruler: Default::default(),
         setup: Default::default(),
         vpn: Default::default(),
+        remote: Default::default(),
         phone_control: Default::default(),
         storage: Default::default(),
         indicators: Default::default(),
@@ -123,7 +124,7 @@ fn screens() {
     for en in [false, true] {
         a.p.en = en;
         a.items = catalog(en);
-        assert_eq!(a.items.len(), 115);
+        assert_eq!(a.items.len(), 116);
         for id in ["island", "portal", "deck", "pulse", "pocket"] {
             assert!(!a.items.iter().any(|t| t["id"] == id));
         }
@@ -378,6 +379,12 @@ fn preview() {
             ("vpnproxy", 0),
             ("vpnstart", 0),
             ("vpnform", 0),
+            ("vpntail", 0),
+            ("vpntailnew", 0),
+            ("vpntailget", 0),
+            ("remote", 0),
+            ("remotehost", 0),
+            ("remotehome", 0),
             ("phonecontrol", 0),
             ("phonecontroloff", 0),
             ("phonecontrolget", 0),
@@ -485,6 +492,12 @@ fn preview() {
                     | "vpnproxy"
                     | "vpnstart"
                     | "vpnform"
+                    | "vpntail"
+                    | "vpntailnew"
+                    | "vpntailget"
+                    | "remote"
+                    | "remotehost"
+                    | "remotehome"
                     | "phonecontrol" | "phonecontroloff" | "phonecontrolget"
                     | "rules"
                     | "editrule"
@@ -560,8 +573,9 @@ fn preview() {
                 "inuse" => 110,
                 "ruler" => 111,
                 "setup" | "setuprun" | "setupstore" | "setupamd" => 112,
-                "vpn" | "vpnown" | "vpnproxy" | "vpnstart" | "vpnform" => 113,
-                "phonecontrol" | "phonecontroloff" | "phonecontrolget" => 114,
+                "vpn" | "vpnown" | "vpnproxy" | "vpnstart" | "vpnform" | "vpntail" | "vpntailnew" | "vpntailget" => 113,
+                "remote" | "remotehost" | "remotehome" => 114,
+                "phonecontrol" | "phonecontroloff" | "phonecontrolget" => 115,
                 "wifimic" => 73,
                 "wificam" => 74,
                 "touchpad" => 75,
@@ -605,7 +619,8 @@ fn preview() {
             if name == "inuse" { a.inuse.demo(); }
             if name == "ruler" { a.ruler.demo(); }
             if let Some(tab) = ["setup", "setuprun", "setupstore", "setupamd"].iter().position(|n| *n == name) { a.setup.demo(tab); }
-            if let Some(tab) = ["vpn", "vpnown", "vpnproxy", "vpnstart", "vpnform"].iter().position(|n| *n == name) { a.vpn.demo(tab); }
+            if let Some(tab) = ["vpn", "vpnown", "vpnproxy", "vpnstart", "vpnform", "vpntail", "vpntailnew", "vpntailget"].iter().position(|n| *n == name) { a.vpn.demo(tab); }
+            if let Some(page) = ["remote", "remotehost", "remotehome"].iter().position(|n| *n == name) { a.remote.demo(page); }
             if name.starts_with("phonecontrol") { a.phone_control.demo(name); }
             a.sorter.demo(name, a.p.en);
             a.tool = Default::default();

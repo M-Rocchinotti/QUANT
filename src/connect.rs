@@ -213,7 +213,7 @@ impl Link {
     ) -> Result<Self> {
         if !ip
             .parse::<std::net::Ipv4Addr>()
-            .is_ok_and(|a| a.is_private() || cfg!(test) && a.is_loopback())
+            .is_ok_and(|a| phone::may_listen(a) || cfg!(test) && a.is_loopback())
         {
             return Err("LAN".into());
         }
@@ -735,6 +735,7 @@ impl Panel {
             net.scan(&settings.ip);
             voice.rescan();
         }
+        phone::tailscale_hint(ui, &net.ip, en);
         let mut monitor = None;
         if mode == "second" {
             let screens = vision::screens(en);

@@ -15,7 +15,7 @@ use std::{
     thread,
 };
 
-mod apps;
+pub mod apps;
 pub mod helper;
 mod tiles;
 mod tweaks;
@@ -103,6 +103,21 @@ impl Action {
             }
         }
     }
+}
+/// Installs one program for another page. Windows asks at once and not in the middle
+/// of the installation, when its question would hide in the taskbar.
+pub fn install(app: &'static App) -> Result<(), String> {
+    let mut result = Err("QUANT".into());
+    helper::run(&[Action::Install(app).code()], &AtomicBool::new(false), |_, outcome| match outcome {
+        Some(Outcome::Failed(e)) => result = Err(e),
+        Some(_) => result = Ok(()),
+        None => {}
+    })?;
+    result
+}
+/// Helps to find a question for administrator rights that did not come to the front.
+pub fn shield_hint(en: bool) -> &'static str {
+    tr(en, "Nic se neukázalo? Klikni na blikající štít na hlavním panelu.", "Nothing appeared? Click the blinking shield in the taskbar.")
 }
 #[derive(Serialize, Deserialize, Clone, Default)]
 #[serde(default)]
@@ -307,6 +322,7 @@ impl Panel {
                 "Velké programy trvají několik minut. Instalátor se může ještě zeptat.",
                 "Big programs take some minutes. An installer may still ask you something.",
             ));
+            controls::hint(ui, shield_hint(en));
         }
         for step in &state.steps {
             let (mark, tint, note) = match &step.status {
