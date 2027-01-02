@@ -510,6 +510,11 @@ struct Prefs {
     /// The version that last ran, to say once that QUANT was updated.
     seen: String,
 }
+/// Czech and Slovak Windows start in Czech, all others in English.
+fn english(language: u16) -> bool {
+    // The lower ten bits are the language, the rest is the country.
+    !matches!(language & 0x3ff, 0x05 | 0x1b)
+}
 impl Default for Prefs {
     fn default() -> Self {
         let original = dir()
@@ -1164,6 +1169,12 @@ fn running_window() -> windows_sys::Win32::Foundation::HWND {
     unsafe { FindWindowW(windows_sys::w!("Window Class"), windows_sys::w!("QUANT")) }
 }
 #[test]
+fn the_first_language_follows_windows() {
+    // cs-CZ, sk-SK, then en-US, de-CH and Croatian.
+    assert!(!english(0x0405) && !english(0x041b));
+    assert!(english(0x0409) && english(0x0807) && english(0x041a));
+}
+#[test]
 fn other_windows_named_quant_are_not_quant() {
     let null = std::ptr::null_mut();
     unsafe {
@@ -1285,7 +1296,11 @@ fn main() -> eframe::Result {
     updates::clear_staged();
     rename::recover(&dir()); // from rename.rs: takes back a rename that a crash cut off
     let mut p: Prefs = read("preferences");
-    if !dir().join("preferences.json").exists() || std::env::args_os().any(|a| a == "--first-run") {
+    let fresh = !dir().join("preferences.json").exists();
+    if fresh {
+        p.en = english(unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() });
+    }
+    if fresh || std::env::args_os().any(|a| a == "--first-run") {
         p.toured = false;
     }
     p.folder = system::shell_path(&p.folder);
