@@ -4,6 +4,7 @@
 //! a window of QUANT that belongs to the desktop, below all other windows.
 use super::*;
 use layout::tr;
+use quant::system::wide;
 use std::{
     collections::BTreeMap,
     ptr::{null, null_mut},
@@ -251,9 +252,6 @@ pub fn write_on(out: &mut [u8], (w, h): (i32, i32), mut area: RECT, text: &str, 
         DeleteDC(dc);
     }
     Some(())
-}
-pub fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain([0]).collect()
 }
 /// The last window behind everything. Its children survive "Show desktop".
 fn program_manager() -> HWND {
