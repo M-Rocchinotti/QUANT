@@ -302,13 +302,13 @@ pub fn dependencies() -> std::collections::BTreeMap<&'static str, Vec<&'static s
         "ocr",
         "sorter",
         "isolate",
-        "vpn",
-        "setup",
         "ontop",
         "awake",
         "rename",
         "inuse",
         "ruler",
+        "setup",
+        "vpn",
         "island",
         "pocket",
         "pulse",
@@ -2148,6 +2148,17 @@ fn rename_preserves_files() {
     assert_eq!(fs::read(new).unwrap(), b"a");
     assert!(!old.exists());
 }
+#[cfg(windows)]
+#[test]
+fn a_name_that_is_too_long_for_the_folder_is_named_as_the_reason() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("a.mp4"), "video").unwrap();
+    let entry = library(dir.path()).remove(0);
+    let room = 259 - dir.path().to_string_lossy().encode_utf16().count() - "/.mp4".len();
+    let rename = |name: String| rename_entry(dir.path(), &entry, &name, &dir.path().join("thumbs"));
+    assert_eq!(rename("n".repeat(room + 1)).unwrap_err(), "nameTooLong");
+    assert!(rename("n".repeat(room)).unwrap().is_file());
+}
 
 #[test]
 fn a_turned_photo_is_previewed_upright() {
@@ -2273,15 +2284,4 @@ fn an_unusable_output_folder_gets_a_plain_message() {
         let error = process(job, &tmp.path().join(output), &AtomicBool::new(false)).unwrap_err();
         assert_eq!(english(&error), "Can't save to the output folder. Check it or choose another one.", "{output}");
     }
-}
-#[cfg(windows)]
-#[test]
-fn a_name_that_is_too_long_for_the_folder_is_named_as_the_reason() {
-    let dir = tempfile::tempdir().unwrap();
-    fs::write(dir.path().join("a.mp4"), "video").unwrap();
-    let entry = library(dir.path()).remove(0);
-    let room = 259 - dir.path().to_string_lossy().encode_utf16().count() - "/.mp4".len();
-    let rename = |name: String| rename_entry(dir.path(), &entry, &name, &dir.path().join("thumbs"));
-    assert_eq!(rename("n".repeat(room + 1)).unwrap_err(), "nameTooLong");
-    assert!(rename("n".repeat(room)).unwrap().is_file());
 }

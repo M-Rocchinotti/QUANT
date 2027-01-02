@@ -3,7 +3,7 @@
 //! `upscale/`.
 use super::{
     controls,
-    layout::{self, LINE, MUTED, RED, TEXT, green, tr},
+    layout::{self, FIELD, LINE, MUTED, RED, TEXT, green, tr},
 };
 use eframe::egui::*;
 use quant::system;
@@ -279,9 +279,23 @@ impl Panel {
                 self.message.clear();
             }
         } else {
-            let title = t("Vybrat nebo přetáhnout obrázky a videa", "Select or drop pictures and videos");
-            let height = if small { 70. } else { 166. };
-            pick = crate::pieces::drop_zone(ui, height, title, "PNG, JPG, WebP, BMP · MP4, MKV, MOV, WebM…").clicked();
+            let (zone, response) = ui.allocate_exact_size(vec2(ui.available_width(), if small { 70. } else { 150. }), Sense::click());
+            let over = response.hovered() || ui.input(|i| !i.raw.hovered_files.is_empty());
+            let glow = controls::hover(ui.ctx(), response.id.with("over"), over);
+            ui.painter().rect(zone, 11, FIELD.lerp_to_gamma(LINE, glow), Stroke::new(1.0_f32, LINE.lerp_to_gamma(green(), glow)), StrokeKind::Inside);
+            for (i, (text, colour)) in [
+                (t("Vybrat nebo přetáhnout obrázky a videa", "Select or drop pictures and videos"), TEXT),
+                ("PNG, JPG, WebP, BMP · MP4, MKV, MOV, WebM…", MUTED),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let size = if small { 13. - i as f32 } else { 16. - 2. * i as f32 };
+                let galley = controls::single_line(ui, text, controls::font(size, i == 0), colour, zone.width() - 20.);
+                let at = zone.center() + vec2(-galley.size().x / 2., if i == 0 { -11. } else { 11. } - galley.size().y / 2.);
+                ui.painter().galley(at, galley, colour);
+            }
+            pick = response.on_hover_cursor(CursorIcon::PointingHand).clicked();
         }
         if pick {
             let kinds = ["png", "jpg", "jpeg", "webp", "bmp", "mp4", "mkv", "mov", "webm", "avi", "m4v", "wmv", "ts", "mts", "m2ts", "flv", "mpg", "mpeg", "3gp"];

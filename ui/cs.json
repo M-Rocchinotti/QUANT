@@ -1504,22 +1504,13 @@
     "category": "other"
   },
   {
-    "id": "vpn",
-    "title": "VPN a proxy",
-    "sub": "Jiná země, vlastní VPN nebo proxy",
-    "type": "vpn",
-    "tags": "vpn proxy ip country země zeme adresa address socks http sstp l2tp server geoblock region unblock",
-    "group": "utils",
-    "category": "other"
-  },
-  {
-    "id": "setup",
-    "title": "Nastavení PC",
-    "sub": "Programy, ovladače a nastavení naráz",
-    "type": "setup",
-    "tags": "setup install installer nastavení instalace programy apps gaming hry ovladače drivers winget power performance výkon steam discord nvidia amd windows",
-    "group": "utils",
-    "category": "other"
+    "id": "upscale",
+    "title": "Upscaler",
+    "sub": "Zvětší obrázky a videa pomocí AI",
+    "type": "upscale",
+    "tags": "upscaler upscale enlarge bigger resolution 4k ai video image photo anime video2x esrgan zvetsit zvetseni rozliseni vetsi obrazek fotka",
+    "group": "video",
+    "category": "images"
   },
   {
     "id": "ontop",
@@ -1567,12 +1558,21 @@
     "category": "other"
   },
   {
-    "id": "upscale",
-    "title": "Upscaler",
-    "sub": "Zvětší obrázky a videa pomocí AI",
-    "type": "upscale",
-    "tags": "upscaler upscale enlarge bigger resolution 4k ai video image photo anime video2x esrgan zvetsit zvetseni rozliseni vetsi obrazek fotka",
-    "group": "video",
-    "category": "images"
+    "id": "setup",
+    "title": "Nastavení PC",
+    "sub": "Programy, ovladače a nastavení naráz",
+    "type": "setup",
+    "tags": "setup install installer nastavení instalace programy apps gaming hry ovladače drivers winget power performance výkon steam discord nvidia amd windows",
+    "group": "utils",
+    "category": "other"
+  },
+  {
+    "id": "vpn",
+    "title": "VPN a proxy",
+    "sub": "Jiná země, vlastní VPN nebo proxy",
+    "type": "vpn",
+    "tags": "vpn proxy ip country země zeme adresa address socks http sstp l2tp server geoblock region unblock",
+    "group": "utils",
+    "category": "other"
   }
 ]

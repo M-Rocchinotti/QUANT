@@ -1,4 +1,4 @@
-# QUANT 1.27.0
+# QUANT 1.28.0
 
 QUANT je sada 114 nástrojů pro Windows x64. Spusť **QUANT.exe** vedle složky **tools**.
 
@@ -106,14 +106,12 @@ Po dokončení průvodce zvol **Zkontrolovat znovu**. Po zmizení aplikace ze se
 4. **Smazat** odstraní přihlášení a nastavení profilu, tvoje soubory zůstanou. Nejdřív zavři programy, které v něm běží.
 5. U aplikací s poznámkou „bez profilu“ řídí spuštění samotný Windows. Programy, které ukládají přihlášení do registru nebo Správce přihlašovacích údajů, mají účet společný. Profily jsou v `%USERPROFILE%\.isolate\profiles`.
 
-## VPN a proxy
+## Upscaler (zvětšení obrázků a videí)
 
-1. Karta **Země** používá servery zdarma od [VPN Gate](https://www.vpngate.net/en/), výzkumného projektu Univerzity Cukuba. Vyber zemi a klikni na **Připojit**. Nahoře uvidíš, jakou zemi a adresu vidí weby.
-2. Servery provozují dobrovolníci a ukládají záznamy o připojení. Hodí se pro obsah z jiné země, ne pro anonymitu, banku nebo důležitá hesla.
-3. VPN Gate přenáší jen IPv4. **Blokovat IPv6** zabrání tomu, aby weby viděly tvoji skutečnou adresu. Windows se může zeptat na práva správce. Blokování skončí s VPN.
-4. Karta **Moje VPN** přidá vlastní server SSTP nebo L2TP/IPsec. Heslo se ukládá zašifrované. VPN z nastavení Windows, například IKEv2, se ukážou samy.
-5. Karta **Proxy** nastaví HTTP nebo SOCKS4 proxy ve Windows. Nejdřív se vyzkouší. Po vypnutí se vrátí původní nastavení.
-6. Zapnutá je vždy jen jedna možnost. Ukončení QUANTu ji vypne.
+1. Poprvé klikni na **Nainstalovat upscaler (197 MB)**. QUANT stáhne program Video2X do vlastní složky a zkontroluje ho. Nic dalšího instalovat nemusíš. Je potřeba grafická karta s Vulkanem a procesor s AVX2.
+2. Vyber nebo přetáhni obrázky a videa, zvětšení **2×, 3×, 4×** a druh: **Rychlé** (hlavně videa), **Detailní** (fotky, u videa velmi pomalé) nebo **Kresby a anime**.
+3. **Zvětšit** uloží nový soubor do složky Images (PNG, průhlednost zůstane) nebo Videos (MP4 s původním zvukem). Originál se nemění. HDR video podporované není.
+4. **Odebrat** dole smaže stažený program.
 
 ## Vždy navrchu
 
@@ -142,12 +140,14 @@ Vyber nebo přetáhni soubor či složku a uvidíš programy, které je mají ot
 
 **Měřit na obrazovce** zmrazí plochu. Tažením změříš šířku × výšku v pixelech, se **Shift** zůstane čára vodorovná nebo svislá. Kliknutí zkopíruje poslední rozměr, Esc nebo pravé tlačítko pravítko zavře.
 
-## Upscaler (zvětšení obrázků a videí)
+## VPN a proxy
 
-1. Poprvé klikni na **Nainstalovat upscaler (197 MB)**. QUANT stáhne program Video2X do vlastní složky a zkontroluje ho. Nic dalšího instalovat nemusíš. Je potřeba grafická karta s Vulkanem a procesor s AVX2.
-2. Vyber nebo přetáhni obrázky a videa, zvětšení **2×, 3×, 4×** a druh: **Rychlé** (hlavně videa), **Detailní** (fotky, u videa velmi pomalé) nebo **Kresby a anime**.
-3. **Zvětšit** uloží nový soubor do složky Images (PNG, průhlednost zůstane) nebo Videos (MP4 s původním zvukem). Originál se nemění. HDR video podporované není.
-4. **Odebrat** dole smaže stažený program.
+1. Karta **Země** používá servery zdarma od [VPN Gate](https://www.vpngate.net/en/), výzkumného projektu Univerzity Cukuba. Vyber zemi a klikni na **Připojit**. Nahoře uvidíš, jakou zemi a adresu vidí weby.
+2. Servery provozují dobrovolníci a ukládají záznamy o připojení. Hodí se pro obsah z jiné země, ne pro anonymitu, banku nebo důležitá hesla.
+3. VPN Gate přenáší jen IPv4. **Blokovat IPv6** zabrání tomu, aby weby viděly tvoji skutečnou adresu. Windows se může zeptat na práva správce. Blokování skončí s VPN.
+4. Karta **Moje VPN** přidá vlastní server SSTP nebo L2TP/IPsec. Heslo se ukládá zašifrované. VPN z nastavení Windows, například IKEv2, se ukážou samy.
+5. Karta **Proxy** nastaví HTTP nebo SOCKS4 proxy ve Windows. Nejdřív se vyzkouší. Po vypnutí se vrátí původní nastavení.
+6. Zapnutá je vždy jen jedna možnost. Ukončení QUANTu ji vypne.
 
 ## Sdílení odkazem
 
@@ -325,7 +325,7 @@ Pokud Windows při zamknutí nebo přepnutí relace dočasně odmítne přístup
 
 ## Vývoj
 
-Po klonování repozitáře a instalaci [QUANT 1.27.0](https://github.com/noqter/QUANT/releases/tag/v1.27.0) spusť v kořeni projektu následující příkazy. Skript převezme jen potřebné nástroje z instalace a ověří každý soubor podle **tools.sha256**. Máš-li přenosný ZIP, můžeš místo přepínače **-Installed** použít **-Archive** s cestou k ZIPu.
+Po klonování repozitáře a instalaci [QUANT 1.28.0](https://github.com/noqter/QUANT/releases/tag/v1.28.0) spusť v kořeni projektu následující příkazy. Skript převezme jen potřebné nástroje z instalace a ověří každý soubor podle **tools.sha256**. Máš-li přenosný ZIP, můžeš místo přepínače **-Installed** použít **-Archive** s cestou k ZIPu.
 
 ```powershell
 .\restore-tools.ps1 -Installed

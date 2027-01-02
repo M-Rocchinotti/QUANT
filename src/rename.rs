@@ -175,7 +175,7 @@ fn moves(items: &[Item]) -> Vec<(PathBuf, PathBuf)> {
 }
 
 /// Renames a file and fails when the new name is taken, unlike `fs::rename`.
-pub(super) fn move_file(from: &Path, to: &Path) -> io::Result<()> {
+fn move_file(from: &Path, to: &Path) -> io::Result<()> {
     // The long form also takes paths over 260 characters.
     let wide = |path: &Path| -> io::Result<Vec<u16>> {
         let full = std::path::absolute(path)?.into_os_string();
@@ -408,18 +408,13 @@ impl Panel {
         let t = |a, b| tr(en, a, b);
         let dropped: Vec<PathBuf> = ui.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
         self.add(dropped);
-        // Nothing to set before there is a file. An earlier rename can still be undone.
-        if self.files.is_empty() && self.last.is_empty() {
-            let height = if controls::compact(ui) { 74. } else { 166. };
-            let title = t("Vybrat nebo přetáhnout soubory", "Select or drop files");
-            let note = t("Nic se nepřepíše a přejmenování jde vrátit", "Nothing is overwritten and you can undo it");
-            if crate::pieces::drop_zone(ui, height, title, note).clicked()
-                && let Some(paths) = rfd::FileDialog::new().pick_files()
-            {
-                self.add(paths);
-            }
-            return;
-        }
+        controls::hint(
+            ui,
+            t(
+                "Přetáhni sem soubory nebo je vyber. Nic se nepřepíše a poslední přejmenování jde vrátit.",
+                "Drop files here or add them. Nothing is overwritten and the last rename can be undone.",
+            ),
+        );
         let width = ui.available_width();
         let row = ui.allocate_space(vec2(width, 32.)).1;
         let half = (width - 5.) / 2.;
@@ -449,8 +444,8 @@ impl Panel {
             &mut o.case,
             &[t("Beze změny", "Same case"), t("malá", "lower"), t("VELKÁ", "UPPER"), t("Každé Slovo", "Each Word")],
         );
-        ui.add_space(4.);
-        crate::pieces::modes(
+        ui.add_space(2.);
+        controls::tabs(
             ui,
             "rename-number",
             &mut o.number,
