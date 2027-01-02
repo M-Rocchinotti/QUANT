@@ -842,23 +842,7 @@ impl App {
                     .iter()
                     .position(|v| *v == c.seconds)
                     .unwrap_or(4);
-                let (_, area) = row(
-                    ui,
-                    t("Posledních", "Last"),
-                    "",
-                    if self.p.compact { 178. } else { 300. },
-                    true,
-                );
-                let mut sub = ui.new_child(
-                    UiBuilder::new()
-                        .max_rect(area.expand2(vec2(0., if self.p.compact { 2. } else { 3. }))),
-                );
-                if tabs(
-                    &mut sub,
-                    "times",
-                    &mut preset,
-                    &["15 s", "30 s", "1 min", "2 min"],
-                ) {
+                if tab_row(ui, t("Posledních", "Last"), 178., "times", &mut preset, &["15 s", "30 s", "1 min", "2 min"]) {
                     c.seconds = [15, 30, 60, 120][preset];
                     self.a.hub.clip_length(c.seconds);
                     self.p.record.seconds = c.seconds;
@@ -869,40 +853,13 @@ impl App {
                 } else {
                     rates.iter().position(|v| *v == c.clip_fps).unwrap_or(4)
                 };
-                let (_, area) = row(
-                    ui,
-                    "FPS",
-                    "",
-                    if self.p.compact { 178. } else { 300. },
-                    true,
-                );
-                let mut sub = ui.new_child(
-                    UiBuilder::new()
-                        .max_rect(area.expand2(vec2(0., if self.p.compact { 2. } else { 3. }))),
-                );
-                if tabs(&mut sub, "rates", &mut rate, &["30", "60", "120", "144"]) {
+                if tab_row(ui, "FPS", 178., "rates", &mut rate, &["30", "60", "120", "144"]) {
                     c.clip_fps = rates[rate];
                     c.eco_replay = false;
                 }
                 let heights = [0, 1080, 720, 480, 360];
                 let mut height = heights.iter().position(|v| *v == c.clip_height).unwrap_or(5);
-                let (_, area) = row(
-                    ui,
-                    t("Rozlišení", "Resolution"),
-                    "",
-                    if self.p.compact { 214. } else { 300. },
-                    true,
-                );
-                let mut sub = ui.new_child(
-                    UiBuilder::new()
-                        .max_rect(area.expand2(vec2(0., if self.p.compact { 2. } else { 3. }))),
-                );
-                if tabs(
-                    &mut sub,
-                    "heights",
-                    &mut height,
-                    &[t("Plné", "Full"), "1080p", "720p", "480p", "360p"],
-                ) {
+                if tab_row(ui, t("Rozlišení", "Resolution"), 214., "heights", &mut height, &[t("Plné", "Full"), "1080p", "720p", "480p", "360p"]) {
                     c.clip_height = heights[height];
                 }
                 self.key_row(ui, t("Uložit klip", "Save clip"), 2);
@@ -2009,33 +1966,7 @@ impl App {
             )
         };
         if !small || s.tab == 0 || s.active() {
-            let banner = ui
-                .allocate_space(vec2(ui.available_width(), if small { 54. } else { 72. }))
-                .1;
-            let accent = if s.active() { green() } else { TEXT };
-            ui.painter().rect_filled(
-                banner,
-                9,
-                if s.active() {
-                    BG.lerp_to_gamma(green(), 0.15)
-                } else {
-                    FIELD
-                },
-            );
-            ui.painter()
-                .circle_filled(banner.left_center() + vec2(16., -10.), 4., accent);
-            for (text, offset, size, color, bold) in [
-                (&status, -10., if small { 14. } else { 16. }, accent, true),
-                (&detail, 11., if small { 12. } else { 14. }, MUTED, false),
-            ] {
-                ui.painter().text(
-                    banner.left_center() + vec2(29., offset),
-                    Align2::LEFT_CENTER,
-                    text,
-                    font(size, bold),
-                    color,
-                );
-            }
+            status_banner(ui, s.active(), &status, &detail);
         }
         if s.active() {
             if primary(
@@ -2308,21 +2239,6 @@ impl App {
         let t = |a, b| tr(en, a, b);
         let small = controls::compact(ui);
         let running = cover::active();
-        let banner = ui
-            .allocate_space(vec2(ui.available_width(), if small { 54. } else { 72. }))
-            .1;
-        let accent = if running { green() } else { TEXT };
-        ui.painter().rect_filled(
-            banner,
-            9,
-            if running {
-                BG.lerp_to_gamma(green(), 0.15)
-            } else {
-                FIELD
-            },
-        );
-        ui.painter()
-            .circle_filled(banner.left_center() + vec2(16., -10.), 4., accent);
         let (status, detail) = if running {
             (
                 t("Krytí běží", "Cover is on"),
@@ -2340,18 +2256,7 @@ impl App {
                 ),
             )
         };
-        for (text, offset, size, color, bold) in [
-            (status, -10., if small { 14. } else { 16. }, accent, true),
-            (detail, 11., if small { 12. } else { 14. }, MUTED, false),
-        ] {
-            ui.painter().text(
-                banner.left_center() + vec2(29., offset),
-                Align2::LEFT_CENTER,
-                text,
-                font(size, bold),
-                color,
-            );
-        }
+        status_banner(ui, running, status, detail);
         ui.add_space(if small { 6. } else { 12. });
         let label = if running {
             t("Vypnout krytí", "Turn cover off")
@@ -2400,6 +2305,29 @@ fn automatic_clips_are_independent_of_previous_pause() {
     );
     assert_eq!(launch_actions([true, true], [false, false]), [false, true]);
     assert_eq!(launch_actions([true, true], [true, false]), [true, true]);
+}
+/// The coloured field on top of a tool: what it does now, and a line about it.
+fn status_banner(ui: &mut Ui, on: bool, status: &str, detail: &str) {
+    let small = controls::compact(ui);
+    let banner = ui.allocate_space(vec2(ui.available_width(), if small { 54. } else { 72. })).1;
+    let accent = if on { green() } else { TEXT };
+    let fill = if on { BG.lerp_to_gamma(green(), 0.15) } else { FIELD };
+    let painter = ui.painter();
+    painter.rect_filled(banner, 9, fill);
+    painter.circle_filled(banner.left_center() + vec2(16., -10.), 4., accent);
+    for (text, offset, size, color, bold) in [
+        (status, -10., if small { 14. } else { 16. }, accent, true),
+        (detail, 11., if small { 12. } else { 14. }, MUTED, false),
+    ] {
+        painter.text(banner.left_center() + vec2(29., offset), Align2::LEFT_CENTER, text, font(size, bold), color);
+    }
+}
+/// A row with a few values to choose from. `narrow` is their width in the compact window.
+fn tab_row(ui: &mut Ui, label: &str, narrow: f32, id: &str, value: &mut usize, names: &[&str]) -> bool {
+    let (width, grow) = if controls::compact(ui) { (narrow, 2.) } else { (300., 3.) };
+    let (_, area) = row(ui, label, "", width, true);
+    let mut sub = ui.new_child(UiBuilder::new().max_rect(area.expand2(vec2(0., grow))));
+    tabs(&mut sub, id, value, names)
 }
 /// A row with a key that is chosen by pressing it. Returns the new key.
 fn key_row(ui: &mut Ui, label: &str, help: &str, current: &str, binding: &mut bool) -> Option<String> {
