@@ -6,6 +6,7 @@ pub mod extras;
 pub mod mega;
 pub mod narration_core;
 pub mod search;
+pub mod store;
 #[cfg(not(target_os = "macos"))]
 pub mod netcheck;
 mod pictures;
