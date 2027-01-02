@@ -11,7 +11,7 @@ use super::{
     tool::{self, arguments},
     work::{Job, Progress, needs_space, pad, padded, result_name, result_size, workdir},
 };
-use quant::engine::{self, err, tool as bundled};
+use quant::engine::{self, err, media_input_options, tool as bundled};
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -27,7 +27,7 @@ const PIECE_BYTES: u64 = 4_000_000_000;
 
 fn ffmpeg() -> Command {
     let mut cmd = command(&bundled("ffmpeg.exe"));
-    cmd.args(["-hide_banner", "-v", "error", "-y", "-protocol_whitelist", "file,pipe"]);
+    cmd.args(["-hide_banner", "-v", "error", "-y"]);
     cmd
 }
 fn raw_input(cmd: &mut Command, width: u32, height: u32, rate: &str) {
@@ -42,7 +42,7 @@ pub fn piece_frames(fps: f64, seconds: f64, width: u32, height: u32) -> u64 {
 /// Decodes the whole input at a constant rate into plain RGB, upright.
 fn decoder(source: &Path, info: &Video) -> Command {
     let mut cmd = ffmpeg();
-    cmd.arg("-i").arg(source).args(["-map", "0:V:0", "-vf"]);
+    cmd.args(media_input_options(source)).arg("-i").arg(source).args(["-map", "0:V:0", "-vf"]);
     // Starting at zero keeps a late video in step with its sound.
     cmd.arg(format!(
         "fps=fps={}:start_time=0,scale=in_color_matrix={}:flags=accurate_rnd+full_chroma_int,format=bgr0",
@@ -55,7 +55,7 @@ fn decoder(source: &Path, info: &Video) -> Command {
 fn encoder(source: &Path, info: &Video, size: (u32, u32), out: &Path) -> Command {
     let mut cmd = ffmpeg();
     raw_input(&mut cmd, size.0, size.1, &info.rate);
-    cmd.arg("-i").arg(source).args(["-map", "0:v:0"]);
+    cmd.args(media_input_options(source)).arg("-i").arg(source).args(["-map", "0:v:0"]);
     for (i, codec) in info.audio.iter().enumerate() {
         cmd.args(["-map", &format!("1:a:{i}")]);
         if matches!(codec.as_str(), "aac" | "mp3" | "ac3" | "eac3" | "alac") {

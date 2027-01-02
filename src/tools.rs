@@ -791,13 +791,12 @@ impl FramePreview {
                                 .args([
                                     "-v",
                                     "error",
-                                    "-protocol_whitelist",
-                                    "file,pipe",
                                     "-show_entries",
                                     "format=duration",
                                     "-of",
                                     "csv=p=0",
                                 ])
+                                .args(engine::media_input_options(&file))
                                 .arg(&file)
                                 .output()
                                 .ok()?;
@@ -907,14 +906,13 @@ fn preview_frame(path: &Path, t: u64) -> Option<ColorImage> {
     let out = engine::hidden(std::process::Command::new(engine::tool("ffmpeg.exe")))
         .args([
             "-nostdin",
-            "-protocol_whitelist",
-            "file,pipe",
             "-v",
             "error",
             "-ss",
             &format!("{:.2}", t as f64 / 100.),
-            "-i",
         ])
+        .args(engine::media_input_options(path))
+        .arg("-i")
         .arg(path)
         .args([
             "-map",

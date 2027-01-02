@@ -315,7 +315,7 @@ struct OnlineDownload {
             do {
                 _ = try await Q.run("ffmpeg", [
                     "-nostdin", "-v", "error", "-xerror", "-abort_on", "empty_output",
-                    "-sseof", "-1", "-protocol_whitelist", "file,pipe", "-i", file.path,
+                    "-sseof", "-1", "-protocol_whitelist", "file,pipe"] + MediaFormats.input(file) + [
                     "-map", tool.audio ? "0:a:0" : "0:V:0", "-c", "copy", "-copyinkf", "-f", "null", "-"
                 ])
             } catch {
@@ -328,8 +328,9 @@ struct OnlineDownload {
             await report("Encoding MP3 at \(rate) kb/s…", nil)
             let encoded = stage.appendingPathComponent("encoded.mp3")
             _ = try await Q.run("ffmpeg", [
-                "-nostdin", "-hide_banner", "-v", "error", "-n", "-protocol_whitelist", "file,pipe",
-                "-i", file.path, "-map", "0:a:0", "-vn", "-c:a", "libmp3lame", "-b:a", "\(rate)k", encoded.path
+                "-nostdin", "-hide_banner", "-v", "error", "-n", "-protocol_whitelist", "file,pipe"] +
+                MediaFormats.input(file) + [
+                "-map", "0:a:0", "-vn", "-c:a", "libmp3lame", "-b:a", "\(rate)k", encoded.path
             ])
             guard try await verify(encoded).audio?.withinBitrateLimit(rate) == true else {
                 throw QError("Could not encode the selected MP3 bitrate.")
@@ -358,8 +359,9 @@ struct OnlineDownload {
         await report(limit.map { "Resizing to \($0)p…" } ?? "Converting for Mac playback…", nil)
         let output = file.deletingLastPathComponent().appendingPathComponent("converted.mp4")
         var arguments = [
-            "-nostdin", "-hide_banner", "-v", "error", "-n", "-protocol_whitelist", "file,pipe",
-            "-i", file.path, "-map", "0:V:0", "-map", "0:a:0?", "-vf",
+            "-nostdin", "-hide_banner", "-v", "error", "-n", "-protocol_whitelist", "file,pipe"
+        ] + MediaFormats.input(file) + [
+            "-map", "0:V:0", "-map", "0:a:0?", "-vf",
             limit.map { "scale=-2:\($0)" } ?? "pad=ceil(iw/2)*2:ceil(ih/2)*2",
             "-c:v", "libx264", "-preset", "veryfast", "-threads", "2", "-crf", "19", "-pix_fmt", "yuv420p"
         ]
@@ -408,8 +410,8 @@ struct OnlineDownload {
         let result = try await Q.run("ffprobe", [
             "-v", "error", "-protocol_whitelist", "file,pipe",
             "-show_entries", "stream=codec_type,codec_name,width,height,bit_rate:stream_side_data=rotation:stream_disposition=attached_pic:format=format_name,duration",
-            "-of", "json", "-i", file.path
-        ])
+            "-of", "json"
+        ] + MediaFormats.input(file))
         let probe = try JSONDecoder().decode(Probe.self, from: Data(result.utf8))
         guard tool.audio ? probe.audio != nil : probe.videoHeight > 0 else {
             throw QError(tool.audio ? "The post has no audio track." : "The post has no video track.")

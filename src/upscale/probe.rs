@@ -1,6 +1,6 @@
 //! What is in a video file: size as shown, frame rate, colours and tracks.
 use super::{Result, process::command};
-use quant::engine::{err, tool};
+use quant::engine::{err, media_input_options, tool};
 use serde_json::Value as V;
 use std::path::Path;
 
@@ -81,7 +81,8 @@ pub fn parse(info: &V) -> Option<Video> {
 /// Asks ffprobe about a file.
 pub fn read(path: &Path, en: bool) -> Result<Video> {
     let out = command(&tool("ffprobe.exe"))
-        .args(["-v", "error", "-protocol_whitelist", "file,pipe", "-of", "json", "-show_streams", "-show_format"])
+        .args(["-v", "error", "-of", "json", "-show_streams", "-show_format"])
+        .args(media_input_options(path))
         .arg(path)
         .output()
         .map_err(err)?;
@@ -109,4 +110,19 @@ fn rotation_rate_and_tracks() {
     assert_eq!((v.matrix, v.pixel_shape, v.hdr), ("bt709", Some((3, 4)), true));
     assert_eq!((v.audio, v.subtitles), (vec!["aac".to_owned()], vec![4]));
     assert_eq!(parse(&serde_json::json!({"streams": [{"codec_type": "audio"}]})), None);
+}
+#[test]
+fn a_playlist_disguised_as_a_clip_opens_no_other_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let made = command(&tool("ffmpeg.exe"))
+        .current_dir(&dir)
+        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=64x64:r=10:d=2", "-c:v", "libx264"])
+        .args(["-movflags", "+frag_keyframe+empty_moov+default_base_moof", "private.mp4"])
+        .status()
+        .unwrap();
+    assert!(made.success());
+    assert!(read(&dir.path().join("private.mp4"), true).is_ok());
+    let clip = dir.path().join("clip.mp4");
+    std::fs::write(&clip, r#"<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT2S" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011"><Period><AdaptationSet mimeType="video/mp4"><Representation id="1" bandwidth="1000"><BaseURL>private.mp4</BaseURL></Representation></AdaptationSet></Period></MPD>"#).unwrap();
+    assert!(read(&clip, true).is_err());
 }

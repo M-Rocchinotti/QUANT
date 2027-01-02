@@ -39,7 +39,9 @@ pub fn exact(path: PathBuf) -> PathBuf {
 fn ff(src: &Path, dir: &Path) -> Command {
     let mut c = Command::new(tool("ffmpeg.exe"));
     c.current_dir(dir)
-        .args(["-nostdin", "-v", "error", "-y", "-protocol_whitelist", "file,pipe", "-i"])
+        .args(["-nostdin", "-v", "error", "-y"])
+        .args(crate::engine::media_input_options(src))
+        .arg("-i")
         .arg(src);
     c
 }
@@ -49,13 +51,12 @@ pub(crate) fn probe(src: &Path, dir: &Path, cancel: &AtomicBool) -> Result<(f64,
     .args([
         "-v",
         "error",
-        "-protocol_whitelist",
-        "file,pipe",
         "-show_entries",
         "format=format_name,start_time,duration:stream=codec_type",
         "-of",
         "json",
     ])
+    .args(crate::engine::media_input_options(src))
     .arg(src)
     .current_dir(dir)
     .output()
@@ -422,16 +423,10 @@ fn fingerprint(p: &Path, dir: &Path, cancel: &AtomicBool) -> Result<Option<Print
             let mut c = Command::new(tool("ffmpeg.exe"));
             c.current_dir(dir).args(["-nostdin", "-v", "error", "-y"]);
             for fraction in [0.16, 0.5, 0.84] {
-                c.args([
-                    "-protocol_whitelist",
-                    "file,pipe",
-                    "-ss",
-                    &format!("{:.6}", seconds * fraction),
-                    "-threads",
-                    "2",
-                    "-i",
-                ])
-                .arg(p);
+                c.args(["-ss", &format!("{:.6}", seconds * fraction), "-threads", "2"])
+                    .args(crate::engine::media_input_options(p))
+                    .arg("-i")
+                    .arg(p);
             }
             for i in 0..3 {
                 c.args([
