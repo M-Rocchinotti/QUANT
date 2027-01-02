@@ -551,6 +551,10 @@ fn commit(device: &str, before: &Color, c: &Color) -> std::result::Result<(), St
     }
     Ok(())
 }
+/// The full path, as Windows looks for a bare name in the current folder first.
+fn registry_program() -> PathBuf {
+    PathBuf::from(std::env::var_os("SystemRoot").unwrap_or("C:\\Windows".into())).join("System32\\reg.exe")
+}
 /// Asks for administrator rights once to let Windows accept the full ramp range.
 fn allow_full_range() {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
@@ -561,7 +565,7 @@ fn allow_full_range() {
         ShellExecuteW(
             std::ptr::null_mut(),
             wide("runas").as_ptr(),
-            wide("reg.exe").as_ptr(),
+            wide(&registry_program().to_string_lossy()).as_ptr(),
             args.as_ptr(),
             std::ptr::null(),
             0,
@@ -995,6 +999,11 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn administrator_rights_go_to_the_program_of_windows() {
+        let program = registry_program();
+        assert!(program.is_absolute() && program.is_file(), "{}", program.display());
+    }
     #[test]
     fn profile_updates_and_visibility() {
         let mut s = Settings::default();
