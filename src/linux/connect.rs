@@ -133,6 +133,8 @@ struct Link {
     browser: String,
     code: String,
     ready: bool,
+    /// The text on the PC is too long for the phone.
+    long: bool,
     fingerprint: String,
     latest: Arc<Mutex<Option<(ColorImage, u64)>>>,
     fps: u64,
@@ -163,16 +165,32 @@ fn camera(encoded: &str) -> Option<ColorImage> {
     ))
 }
 
-fn watch_clipboard(live: Arc<AtomicBool>, tx: mpsc::SyncSender<V>) {
-    let mut last = String::new();
+/// The clipboard as the phone gets it. A longer text than the bridge takes in
+/// either direction stays on the PC, and the message says so.
+fn clip_message(mut text: String) -> V {
+    let long = text.len() > 65536;
+    if long {
+        text.clear();
+    }
+    json!({"text": text, "long": long})
+}
+
+fn watch_clipboard(
+    live: Arc<AtomicBool>,
+    tx: mpsc::SyncSender<V>,
+    events: mpsc::SyncSender<Event>,
+) {
+    let mut last = clip_message(String::new());
     while live.load(SeqCst) {
-        let mut value = arboard::Clipboard::new()
-            .and_then(|mut c| c.get_text())
-            .unwrap_or_default();
-        if value.len() > 65536 {
-            value.clear();
-        }
-        if value != last && tx.try_send(json!({"text": value})).is_ok() {
+        let value = clip_message(
+            arboard::Clipboard::new()
+                .and_then(|mut c| c.get_text())
+                .unwrap_or_default(),
+        );
+        if value != last && tx.try_send(value.clone()).is_ok() {
+            if value["long"] != last["long"] {
+                let _ = events.try_send(Event::Info(json!({"long": value["long"]})));
+            }
             last = value;
         }
         thread::sleep(Duration::from_millis(330));
@@ -264,8 +282,8 @@ impl Link {
                     ready = true;
                     if mode == "clipboard" {
                         let running = active.clone();
-                        let relay = to_node.clone();
-                        thread::spawn(move || watch_clipboard(running, relay));
+                        let (relay, report) = (to_node.clone(), send.clone());
+                        thread::spawn(move || watch_clipboard(running, relay, report));
                     }
                     if matches!(mode.as_str(), "speaker" | "second") {
                         let (running, relay, report) =
@@ -349,6 +367,7 @@ impl Link {
             browser: String::new(),
             code: String::new(),
             ready: false,
+            long: false,
             latest,
             fps: 0,
             preview: None,
@@ -383,6 +402,9 @@ impl Link {
                     if v["ready"] == true {
                         self.ready = true;
                         self.qr = None;
+                    }
+                    if let Some(long) = v["long"].as_bool() {
+                        self.long = long;
                     }
                     if v["clear"] == true {
                         self.preview = None;
@@ -596,6 +618,15 @@ impl Panel {
                             ui.image((tex.id(), sz * (width / sz.x).min(1.)));
                         }
                     }
+                    if link.long {
+                        ui.colored_label(
+                            RED,
+                            t(
+                                "Text ve schránce je pro telefon moc dlouhý (nejvýš 64 KB).",
+                                "The copied text is too long for the phone (64 KB at most).",
+                            ),
+                        );
+                    }
                     ui.label(describe(en, mode));
                     ui.colored_label(
                         MUTED,
@@ -808,6 +839,16 @@ mod tests {
             .stderr(Stdio::null())
             .status()
             .is_ok_and(|s| s.success())
+    }
+
+    #[test]
+    fn a_too_long_clipboard_text_is_named_not_emptied_silently() {
+        let fits = "ž".repeat(32768);
+        assert_eq!(
+            clip_message(fits.clone()),
+            json!({"text": fits, "long": false})
+        );
+        assert_eq!(clip_message(fits + "a"), json!({"text": "", "long": true}));
     }
 
     #[test]

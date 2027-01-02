@@ -197,18 +197,12 @@ impl Default for Prefs {
 }
 
 fn load_prefs() -> Prefs {
-    fs::read(config_dir().join("preferences.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+    // From store.rs: keeps what still reads of a damaged file.
+    quant::store::read_file(&config_dir().join("preferences.json"))
 }
 
 fn save_prefs(p: &Prefs) -> Result<()> {
-    let dir = config_dir();
-    fs::create_dir_all(&dir).map_err(engine::err)?;
-    let tmp = dir.join("preferences.new");
-    fs::write(&tmp, serde_json::to_vec_pretty(p).map_err(engine::err)?).map_err(engine::err)?;
-    fs::rename(tmp, dir.join("preferences.json")).map_err(engine::err)
+    quant::store::write_to(&config_dir(), "preferences", p)
 }
 
 #[derive(Deserialize, Clone)]
@@ -915,6 +909,8 @@ struct LinuxApp {
     icons: HashMap<String, TextureHandle>,
     p: Prefs,
     last: Prefs,
+    /// The settings that could not be saved, and when.
+    unsaved: Option<(Prefs, Instant)>,
     page: Page,
     selected: Option<usize>,
     selected_id: String,
@@ -928,6 +924,9 @@ struct LinuxApp {
     rx: std::sync::mpsc::Receiver<Msg>,
     notice: String,
     paths: Vec<PathBuf>,
+    /// Tool of the last started job, and its result while another one is open.
+    job_tool: String,
+    waiting: Option<(Vec<PathBuf>, String)>,
     deps: BTreeMap<&'static str, Vec<&'static str>>,
     lib: Vec<engine::Entry>,
     lib_loaded: bool,
@@ -978,6 +977,7 @@ impl LinuxApp {
             items,
             icons: icons(ctx),
             last: p.clone(),
+            unsaved: None,
             p,
             page: Page::Tools,
             selected: None,
@@ -992,6 +992,8 @@ impl LinuxApp {
             rx,
             notice: String::new(),
             paths: Vec::new(),
+            job_tool: String::new(),
+            waiting: None,
             deps,
             lib: Vec::new(),
             lib_loaded: false,
@@ -1045,6 +1047,11 @@ impl LinuxApp {
         self.form = FormState::default();
         self.paths.clear();
         self.notice.clear();
+        if self.job_tool == t.id
+            && let Some((paths, notice)) = self.waiting.take()
+        {
+            (self.paths, self.notice) = (paths, notice);
+        }
         self.page = Page::Tools;
     }
 
@@ -1066,6 +1073,8 @@ impl LinuxApp {
             return;
         }
         self.busy = true;
+        self.job_tool.clone_from(&self.selected_id);
+        self.waiting = None;
         self.cancel.store(false, SeqCst);
         self.paths.clear();
         self.notice.clear();
@@ -1114,11 +1123,21 @@ impl LinuxApp {
             match msg {
                 Msg::Process(paths, error) => {
                     self.busy = false;
-                    self.paths = paths;
-                    if !error.is_empty() {
-                        self.notice = error;
-                    } else if !self.paths.is_empty() {
-                        self.notice = tr(self.p.en, "Hotovo", "Done").into();
+                    let notice = if !error.is_empty() {
+                        error
+                    } else if !paths.is_empty() {
+                        tr(self.p.en, "Hotovo", "Done").into()
+                    } else {
+                        String::new()
+                    };
+                    // Another tool must not show this result as its own.
+                    if self.selected_id == self.job_tool {
+                        self.paths = paths;
+                        if !notice.is_empty() {
+                            self.notice = notice;
+                        }
+                    } else {
+                        self.waiting = Some((paths, notice));
                     }
                     self.lib_loaded = false;
                 }
@@ -2878,15 +2897,15 @@ impl LinuxApp {
             return;
         }
         let folder = self.p.folder.clone();
-        let entries = self.lib.clone();
         let mut trash: Option<engine::Entry> = None;
         let mut open: Option<PathBuf> = None;
         ScrollArea::vertical()
             .id_salt("library-list")
             .auto_shrink([false, false])
-            .show(ui, |ui| {
-                for e in &entries {
-                    let (rect, resp) =
+            // Only the rows in sight, so a long library stays quick.
+            .show_rows(ui, 46., self.lib.len(), |ui, rows| {
+                for e in &self.lib[rows] {
+                    let (rect, _) =
                         ui.allocate_exact_size(vec2(ui.available_width(), 46.), Sense::hover());
                     ui.painter().rect(
                         rect,
@@ -2945,7 +2964,6 @@ impl LinuxApp {
                     {
                         trash = Some(e.clone());
                     }
-                    let _ = resp;
                 }
             });
         if let Some(p) = open
@@ -3477,12 +3495,23 @@ impl LinuxApp {
         self.idle();
     }
 
-    fn persist(&mut self) {
-        if self.p != self.last {
-            if let Err(e) = save_prefs(&self.p) {
+    fn persist(&mut self, ctx: &Context) {
+        // A dragged slider changes the value in every frame. Save it once, at the end.
+        if ctx.input(|i| i.pointer.any_down() && !i.viewport().close_requested()) {
+            return;
+        }
+        // A file that cannot be written is not tried in every frame.
+        let waiting = self.unsaved.as_ref().is_some_and(|(p, at)| {
+            *p == self.p && at.elapsed() < Duration::from_secs(5)
+        });
+        if self.p == self.last || waiting {
+            return;
+        }
+        match save_prefs(&self.p) {
+            Ok(()) => (self.last, self.unsaved) = (self.p.clone(), None),
+            Err(e) => {
+                self.unsaved = Some((self.p.clone(), Instant::now()));
                 self.notice = e;
-            } else {
-                self.last = self.p.clone();
             }
         }
     }
@@ -3495,12 +3524,12 @@ impl eframe::App for LinuxApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.hide();
         }
-        self.persist();
+        self.persist(ctx);
     }
 
     fn background(&mut self, ctx: &Context) {
         self.poll(ctx);
-        self.persist();
+        self.persist(ctx);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -3876,6 +3905,44 @@ mod tests {
             }]),
             |ctx| app.paint(ctx),
         );
+    }
+
+    #[test]
+    fn a_held_slider_is_saved_after_the_release() {
+        let ctx = Context::default();
+        let mut app = LinuxApp::create(&ctx);
+        app.last = app.p.clone();
+        let press = egui::Event::PointerButton {
+            pos: egui::pos2(1., 1.),
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Default::default(),
+        };
+        let input = egui::RawInput {
+            events: vec![press],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |_| {});
+        app.p.en = !app.p.en;
+        app.persist(&ctx);
+        assert!(app.p != app.last, "written while the button is still down");
+    }
+
+    #[test]
+    fn a_result_waits_for_the_tool_which_made_it() {
+        let ctx = Context::default();
+        let mut app = LinuxApp::create(&ctx);
+        app.last = app.p.clone();
+        app.open("compress");
+        app.job_tool = "compress".into();
+        app.open("mute");
+        app.tx
+            .send(Msg::Process(vec!["small.mp4".into()], String::new()))
+            .unwrap();
+        app.poll_messages();
+        assert!(app.paths.is_empty());
+        app.open("compress");
+        assert_eq!(app.paths, [PathBuf::from("small.mp4")]);
     }
 
     #[test]
