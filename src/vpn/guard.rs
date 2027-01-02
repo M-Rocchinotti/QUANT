@@ -101,6 +101,8 @@ impl Copy {
             let mut info: SHELLEXECUTEINFOW = std::mem::zeroed();
             info.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
             info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC;
+            // from setup/helper.rs: the question comes up in front of QUANT
+            info.hwnd = super::super::setup::helper::window();
             (info.lpVerb, info.lpFile, info.lpParameters) = (verb.as_ptr(), file.as_ptr(), args.as_ptr());
             if ShellExecuteExW(&mut info) == 0 || info.hProcess.is_null() {
                 let error = std::io::Error::last_os_error().to_string();

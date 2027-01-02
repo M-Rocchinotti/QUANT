@@ -106,9 +106,9 @@ impl Action {
 }
 /// Installs one program for another page. Windows asks at once and not in the middle
 /// of the installation, when its question would hide in the taskbar.
-pub fn install(app: &'static App) -> Result<(), String> {
+pub fn install(app: &'static App, en: bool) -> Result<(), String> {
     let mut result = Err("QUANT".into());
-    helper::run(&[Action::Install(app).code()], &AtomicBool::new(false), |_, outcome| match outcome {
+    helper::run(&[Action::Install(app).code()], &AtomicBool::new(false), en, |_, outcome| match outcome {
         Some(Outcome::Failed(e)) => result = Err(e),
         Some(_) => result = Ok(()),
         None => {}
@@ -201,7 +201,7 @@ fn work(shared: &Shared, mut actions: Vec<Action>, stop: &AtomicBool, ctx: &Cont
     let admin = actions.iter().take_while(|a| a.admin()).count();
     if admin > 0 {
         let codes: Vec<_> = actions[..admin].iter().map(Action::code).collect();
-        let result = helper::run(&codes, stop, tell);
+        let result = helper::run(&codes, stop, en, tell);
         // Without the rights or after a crash the rest of these steps did not happen.
         let reason = match result {
             Err(e) => Some(e),
