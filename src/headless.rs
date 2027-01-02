@@ -854,6 +854,37 @@ fn favorite_demo(a: &mut App) {
     a.p.favorite_folders = ["Screen".to_owned()].into();
     a.p.favorite_locations = ["ocr", "translate"].map(|id| (id.to_owned(), "Screen".to_owned())).into();
 }
+//// The folder filter stays open after a click and a folder can be picked.
+#[test]
+fn favorites_folder_filter_stays_open() {
+    for (compact, size) in [(true, vec2(476., 300.)), (false, vec2(965., 659.))] {
+        let mut a = mock();
+        (a.p.compact, a.p.free_size, a.p.en) = (compact, false, true);
+        favorite_demo(&mut a);
+        a.go("favorites");
+        let ctx = a.a.ctx.clone();
+        let frame = |a: &mut App, events: Vec<eframe::egui::Event>| {
+            let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, size));
+            ctx.run(RawInput { screen_rect, events, ..Default::default() }, |ctx| a.draw(ctx))
+        };
+        let click = |a: &mut App, text: &str| {
+            let out = frame(a, vec![]);
+            let mut found = out.shapes.iter().filter_map(|s| match &s.shape {
+                Shape::Text(t) if t.galley.text() == text => Some(t.pos + t.galley.size() / 2.),
+                _ => None,
+            });
+            let pos = found.next_back().expect(text);
+            for events in [press(pos, true), press(pos, false), vec![], vec![]] {
+                frame(a, events);
+            }
+        };
+        click(&mut a, "All favorites");
+        assert!(ctx.memory(|m| m.any_popup_open()));
+        click(&mut a, "Screen");
+        assert!(!ctx.memory(|m| m.any_popup_open()));
+        assert_eq!(ctx.data(|d| d.get_temp::<String>(Id::new("favorite-folder"))).as_deref(), Some("Screen"));
+    }
+}
 /// The arrow opens the list, a favorite opens its tool and Escape changes nothing.
 #[test]
 fn favorites_dropdown() {

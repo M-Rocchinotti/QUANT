@@ -948,7 +948,7 @@ fn paired_loopback_only() {
 /// minimized nobody takes these messages, and the camera must stay connected.
 #[test]
 fn a_minimized_window_keeps_the_camera_connected() {
-    let mut link = Link::start(Context::default(), "wificam", "127.0.0.1", None, true, None, "", None, None).unwrap();
+    let mut link = Link::start(Context::default(), "wificam", "127.0.0.1", None, true, None, "", None, None, false).unwrap();
     let ctx = Context::default();
     let wait = |link: &mut Link, done: &dyn Fn(&Link) -> bool| {
         let now = Instant::now();

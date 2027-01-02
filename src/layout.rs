@@ -1127,14 +1127,12 @@ impl App {
         }
         let all = tr(en, "Všechny oblíbené", "All favorites");
         ui.horizontal_wrapped(|ui| {
-            ComboBox::from_id_salt("favorite-filter")
-                .selected_text(if active.is_empty() { all } else { &active })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut active, String::new(), all);
-                    for name in &self.p.favorite_folders {
-                        ui.selectable_value(&mut active, name.clone(), name);
-                    }
-                });
+            // from popup.rs: the window closes every picker that is not its own
+            let choices: Vec<_> = std::iter::once((String::new(), all.to_owned()))
+                .chain(self.p.favorite_folders.iter().map(|name| (name.clone(), name.clone())))
+                .collect();
+            let area = ui.allocate_space(vec2(if controls::compact(ui) { 150. } else { 190. }, ui.spacing().interact_size.y)).1;
+            controls::combo(ui, area, "favorite-filter", tr(en, "Složka oblíbených", "Favorites folder"), &mut active, &choices);
             ui.menu_button(tr(en, "+ Složka", "+ Folder"), |ui| {
                 let draft = key.with("draft");
                 let mut name = ui.data_mut(|d| d.get_temp::<String>(draft)).unwrap_or_default();
