@@ -2,8 +2,10 @@
 //! manager of Windows that downloads and installs them.
 use std::{
     collections::HashSet,
+    ffi::OsStr,
     io::Read,
     os::windows::process::CommandExt,
+    path::Path,
     process::{Command, Stdio},
     thread,
     time::{Duration, Instant},
@@ -222,7 +224,7 @@ impl Card {
 pub const AMD_PAGE: &str = "https://www.amd.com/en/support/download/drivers.html";
 
 /// Runs a program without a window. Returns its exit code and what it printed.
-pub fn run(program: &str, args: &[&str]) -> Result<(u32, String), String> {
+pub fn run(program: impl AsRef<OsStr>, args: &[&str]) -> Result<(u32, String), String> {
     let mut child = Command::new(program)
         .args(args)
         .creation_flags(0x0800_0000)
@@ -255,14 +257,20 @@ pub fn run(program: &str, args: &[&str]) -> Result<(u32, String), String> {
         thread::sleep(Duration::from_millis(50));
     }
 }
+/// By its full path: by name alone, Windows takes a winget.exe in the folder of
+/// QUANT first, and the helper would start it as administrator.
+fn winget(args: &[&str]) -> Result<(u32, String), String> {
+    let folder = std::env::var_os("LOCALAPPDATA").ok_or("LOCALAPPDATA")?;
+    run(Path::new(&folder).join(r"Microsoft\WindowsApps\winget.exe"), args)
+}
 pub fn winget_ready() -> bool {
-    run("winget", &["--version"]).is_ok_and(|(code, _)| code == 0)
+    winget(&["--version"]).is_ok_and(|(code, _)| code == 0)
 }
 /// Packages on this PC that winget knows.
 pub fn installed() -> HashSet<String> {
     let file = std::env::temp_dir().join(format!("quant-setup-{}.json", std::process::id()));
     let path = file.to_string_lossy();
-    let _ = run("winget", &["export", "-o", &path, "--accept-source-agreements", "--disable-interactivity"]);
+    let _ = winget(&["export", "-o", &path, "--accept-source-agreements", "--disable-interactivity"]);
     let list = std::fs::read(&file).ok().and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default();
     let _ = std::fs::remove_file(&file);
     packages(&list)
@@ -283,7 +291,7 @@ pub enum Outcome {
 }
 pub fn install(app: &App) -> Outcome {
     let source = if app.package.contains('.') { "winget" } else { "msstore" };
-    let result = run("winget", &[
+    let result = winget(&[
         "install", "--id", app.package, "-e", "--source", source, "--silent", "--no-upgrade",
         "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity",
     ]);
@@ -366,6 +374,16 @@ fn results_of_winget_are_understood() {
     let list = serde_json::json!({ "Sources": [{ "Packages": [{ "PackageIdentifier": "A.B" }] }, { "Packages": [{ "PackageIdentifier": "9N" }] }] });
     assert_eq!(packages(&list), HashSet::from(["A.B".to_owned(), "9N".to_owned()]));
 }
+#[test]
+fn a_winget_next_to_quant_is_not_started() {
+    // This test program with another name. It lists its tests.
+    let own = std::env::current_exe().unwrap();
+    let planted = own.with_file_name("winget.exe");
+    std::fs::hard_link(own, &planted).unwrap();
+    let result = winget(&["--list"]);
+    std::fs::remove_file(planted).unwrap();
+    assert!(!result.is_ok_and(|(_, text)| text.contains("a_winget_next_to_quant")));
+}
 /// Asks winget for every program of the list. Downloads nothing.
 #[test]
 #[ignore = "Needs the internet"]
@@ -376,7 +394,7 @@ fn winget_knows_every_program() {
             s.spawn(move || for app in part {
                 let source = if app.package.contains('.') { "winget" } else { "msstore" };
                 let args = ["show", "--id", app.package, "-e", "--source", source, "--accept-source-agreements", "--disable-interactivity"];
-                let (code, text) = run("winget", &args).unwrap();
+                let (code, text) = winget(&args).unwrap();
                 assert!(code == 0 && text.contains(app.package), "{}: {code:x}", app.name);
             });
         }
