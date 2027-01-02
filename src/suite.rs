@@ -758,7 +758,11 @@ impl Panel {
 }
 fn archive(files: &[PathBuf], out: &Path) -> Result<PathBuf> {
     fs::create_dir_all(out).map_err(err)?;
-    let dir = tempfile::tempdir_in(out).map_err(err)?;
+    // Named like other unfinished work, so a later start tidies it up after a crash.
+    let dir = tempfile::Builder::new()
+        .prefix(".quant-")
+        .tempdir_in(out)
+        .map_err(err)?;
     let stage = dir.path().join("files");
     fs::create_dir(&stage).map_err(err)?;
     for src in files {

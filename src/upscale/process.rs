@@ -1,43 +1,27 @@
 //! Starts the helper programs of one job and stops all of them at once.
-//! A Windows job object holds them, so none stays behind when QUANT ends.
 use super::Result;
-use quant::engine::{err, hidden};
+use quant::engine::{err, group::Group, hidden};
 use std::{
     fs,
     io::{Read, Seek, SeekFrom},
-    os::windows::io::AsRawHandle,
     path::Path,
     process::{Child, Command},
     sync::atomic::{AtomicBool, Ordering::SeqCst},
-};
-use windows_sys::Win32::{
-    Foundation::{CloseHandle, HANDLE},
-    System::JobObjects::*,
 };
 
 /// The cancel switch of one job and the group of its programs.
 pub struct Stop {
     cancelled: AtomicBool,
-    group: isize,
+    group: Group,
 }
 impl Stop {
     pub fn new() -> Result<Self> {
-        unsafe {
-            let group = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-            if group.is_null() {
-                return Err(err(std::io::Error::last_os_error()));
-            }
-            let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            let size = size_of_val(&limits) as u32;
-            SetInformationJobObject(group, JobObjectExtendedLimitInformation, (&raw const limits).cast(), size);
-            Ok(Self { cancelled: AtomicBool::new(false), group: group as isize })
-        }
+        Ok(Self { cancelled: AtomicBool::new(false), group: Group::new()? })
     }
     /// Kills every program of the job. Blocked pipes then end by themselves.
     pub fn cancel(&self) {
         self.cancelled.store(true, SeqCst);
-        unsafe { TerminateJobObject(self.group as HANDLE, 1) };
+        self.group.end();
     }
     pub fn cancelled(&self) -> bool {
         self.cancelled.load(SeqCst)
@@ -45,10 +29,7 @@ impl Stop {
     /// Programs of the job that still run.
     #[cfg(test)]
     pub fn running(&self) -> u32 {
-        let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
-        let size = size_of_val(&info) as u32;
-        unsafe { QueryInformationJobObject(self.group as HANDLE, JobObjectBasicAccountingInformation, (&raw mut info).cast(), size, std::ptr::null_mut()) };
-        info.ActiveProcesses
+        self.group.running()
     }
     pub fn check(&self) -> Result<()> {
         if self.cancelled() { Err("Cancelled".into()) } else { Ok(()) }
@@ -57,16 +38,11 @@ impl Stop {
     pub fn spawn(&self, mut cmd: Command) -> Result<Proc> {
         self.check()?;
         let child = cmd.spawn().map_err(|e| format!("{}: {e}", cmd.get_program().to_string_lossy()))?;
-        unsafe { AssignProcessToJobObject(self.group as HANDLE, child.as_raw_handle()) };
+        self.group.add(&child);
         let child = Proc(child);
         // A cancel may have come between the check and the assignment.
         self.check()?;
         Ok(child)
-    }
-}
-impl Drop for Stop {
-    fn drop(&mut self) {
-        unsafe { CloseHandle(self.group as HANDLE) };
     }
 }
 
