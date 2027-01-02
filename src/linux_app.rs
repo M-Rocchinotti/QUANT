@@ -2867,15 +2867,15 @@ impl LinuxApp {
             return;
         }
         let folder = self.p.folder.clone();
-        let entries = self.lib.clone();
         let mut trash: Option<engine::Entry> = None;
         let mut open: Option<PathBuf> = None;
         ScrollArea::vertical()
             .id_salt("library-list")
             .auto_shrink([false, false])
-            .show(ui, |ui| {
-                for e in &entries {
-                    let (rect, resp) =
+            // Only the rows in sight, so a long library stays quick.
+            .show_rows(ui, 46., self.lib.len(), |ui, rows| {
+                for e in &self.lib[rows] {
+                    let (rect, _) =
                         ui.allocate_exact_size(vec2(ui.available_width(), 46.), Sense::hover());
                     ui.painter().rect(
                         rect,
@@ -2934,7 +2934,6 @@ impl LinuxApp {
                     {
                         trash = Some(e.clone());
                     }
-                    let _ = resp;
                 }
             });
         if let Some(p) = open
