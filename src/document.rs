@@ -114,7 +114,7 @@ fn command(name: &str, missing: &str) -> Result<Command> {
         let versions = fs::read_dir(root.join("gs")).into_iter().flatten().flatten();
         places.extend(versions.map(|v| v.path().join("bin").join(&file)));
     }
-    let found = places.into_iter().find(|p| p.is_file());
+    let found = places.into_iter().find(|p| p.is_absolute() && p.is_file());
     found.map(Command::new).ok_or_else(|| missing.into())
 }
 
