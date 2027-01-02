@@ -1,22 +1,9 @@
 use super::*;
+// From limiter/meter.rs: received bytes per network interface.
+use meter::{Counter, adapters};
 
 const WINDOW: f32 = 30.;
 const INTERVAL: Duration = Duration::from_millis(500);
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct Counter {
-    id: u64,
-    bytes: u64,
-}
-unsafe extern "C" {
-    fn ql_adapters(out: *mut Counter, capacity: u32) -> i32;
-}
-fn adapters() -> Option<Vec<Counter>> {
-    let mut out = [Counter::default(); 128];
-    let count = unsafe { ql_adapters(out.as_mut_ptr(), out.len() as u32) };
-    (count >= 0).then(|| out[..count as usize].to_vec())
-}
 
 #[derive(Default)]
 pub(super) struct Graph {
@@ -62,7 +49,7 @@ impl Graph {
                     id: 0,
                     bytes: bytes.max(0) as u64,
                 }]),
-                None => adapters(),
+                None => adapters(128),
             };
             if let Some(data) = counters {
                 self.unavailable = false;
@@ -287,9 +274,9 @@ mod tests {
     #[test]
     fn windows_counters() {
         let mut g = Graph::default();
-        g.sample(Instant::now(), adapters().expect("GetIfTable2"));
+        g.sample(Instant::now(), adapters(128).expect("GetIfTable2"));
         std::thread::sleep(INTERVAL);
-        let data = adapters().expect("GetIfTable2");
+        let data = adapters(128).expect("GetIfTable2");
         g.sample(Instant::now(), data.clone());
         assert_eq!(g.rates.len(), 1);
         println!("Current network speed: {}", display(g.peak(), &Settings::default()));

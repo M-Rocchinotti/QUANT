@@ -93,7 +93,6 @@ pub(super) fn media(key: &str) {
 enum Event {
     Info(V),
 
-    Closed,
     Error(String),
 }
 struct Link {
@@ -108,6 +107,8 @@ struct Link {
     browser: String,
     code: String,
     ready: bool,
+    /// The text on the PC is too long for the phone.
+    long: bool,
     fingerprint: String,
     latest: Arc<Mutex<Option<(ColorImage, u64)>>>,
     fps: u64,
@@ -137,6 +138,15 @@ fn camera(encoded: &str) -> Option<ColorImage> {
         &image,
     ))
 }
+/// The clipboard as the phone gets it. A longer text than the bridge takes in
+/// either direction stays on the PC, and the message says so.
+fn clip_message(mut text: String) -> V {
+    let long = text.len() > 65536;
+    if long {
+        text.clear()
+    }
+    json!({"text":text,"long":long})
+}
 fn stream_desktop(
     live: Arc<AtomicBool>,
     tx: mpsc::SyncSender<V>,
@@ -144,7 +154,7 @@ fn stream_desktop(
     events: mpsc::SyncSender<Event>,
 ) {
     thread::spawn(move || {
-        let mut last = String::new();
+        let mut last = clip_message(String::new());
         let mut previous = None;
         while live.load(SeqCst) {
             if let Some(r) = screen {
@@ -172,13 +182,15 @@ fn stream_desktop(
                 }
                 thread::sleep(Duration::from_millis(100));
             } else {
-                let mut value = arboard::Clipboard::new()
-                    .and_then(|mut c| c.get_text())
-                    .unwrap_or_default();
-                if value.len() > 65536 {
-                    value.clear()
-                }
-                if value != last && tx.try_send(json!({"text":value})).is_ok() {
+                let value = clip_message(
+                    arboard::Clipboard::new()
+                        .and_then(|mut c| c.get_text())
+                        .unwrap_or_default(),
+                );
+                if value != last && tx.try_send(value.clone()).is_ok() {
+                    if value["long"] != last["long"] {
+                        let _ = events.try_send(Event::Info(json!({"long":value["long"]})));
+                    }
                     last = value
                 }
                 thread::sleep(Duration::from_millis(330));
@@ -197,10 +209,11 @@ impl Link {
         bookmark: &str,
         portal: Option<String>,
         deck: Option<(AppHandle, deck::Config, bool)>,
+        sound: bool,
     ) -> Result<Self> {
         if !ip
             .parse::<std::net::Ipv4Addr>()
-            .is_ok_and(|a| a.is_private())
+            .is_ok_and(|a| a.is_private() || cfg!(test) && a.is_loopback())
         {
             return Err("LAN".into());
         }
@@ -215,7 +228,7 @@ impl Link {
             let tls = rcgen::generate_simple_self_signed(vec![ip.into()]).map_err(err)?;
             (tls.cert.pem(), tls.key_pair.serialize_pem())
         };
-        let config = json!({"ip":ip,"bookmark":bookmark,"portal":portal,"mode":mode,"en":en,"cert":cert,"key":key,"html":include_str!("../ui/mobile.html")});
+        let config = json!({"ip":ip,"bookmark":bookmark,"portal":portal,"mode":mode,"sound":sound,"en":en,"cert":cert,"key":key,"html":include_str!("../ui/mobile.html")});
         let mut child = engine::hidden(Command::new(engine::tools().join("node.exe")))
             .env_remove("NODE_OPTIONS")
             .args(["-e", include_str!("../ui/bridge.cjs")])
@@ -269,7 +282,8 @@ impl Link {
                         let relay = to_node.clone();
                         thread::spawn(move || session.run(running, relay));
                     }
-                    if mode == "speaker" {
+                    if mode == "speaker" || sound {
+                        let extra = sound;
                         let running = active.clone();
                         let relay = to_node.clone();
                         let report = send.clone();
@@ -277,7 +291,10 @@ impl Link {
                             if let Err(e) = sound::speaker(&running, |buf| {
                                 let _ = relay.try_send(json!({"sound":B64.encode(buf)}));
                             }) {
-                                let _ = report.try_send(Event::Error(e.to_string()));
+                                // The picture goes on without sound.
+                                if !extra {
+                                    let _ = report.try_send(Event::Error(e.to_string()));
+                                }
                             }
                         });
                     }
@@ -335,13 +352,13 @@ impl Link {
                         continue;
                     }
                 }
-                if send.try_send(Event::Info(v)).is_err() {
+                // A minimized window takes no messages. A full queue must not end the session.
+                if let Err(mpsc::TrySendError::Disconnected(_)) = send.try_send(Event::Info(v)) {
                     break;
                 }
                 ctx.request_repaint();
             }
             active.store(false, SeqCst);
-            let _ = send.try_send(Event::Closed);
             ctx.request_repaint();
         });
         Ok(Self {
@@ -357,6 +374,7 @@ impl Link {
             browser: String::new(),
             code: String::new(),
             ready: false,
+            long: false,
             player,
             latest,
             fps: 0,
@@ -377,17 +395,10 @@ impl Link {
                 self.preview = Some(ctx.load_texture("camera", img, TextureOptions::LINEAR))
             }
         }
+        let live = self.live.load(SeqCst);
         while let Ok(ev) = self.events.try_recv() {
             match ev {
                 Event::Error(e) => return Err(e),
-                Event::Closed => {
-                    return Err(if self.url.is_empty() {
-                        tr(en, "Síť není dostupná", "Network unavailable")
-                    } else {
-                        tr(en, "Relace skončila", "Session ended")
-                    }
-                    .into());
-                }
                 Event::Info(v) => {
                     if let Some(url) = v["url"].as_str() {
                         self.url = url.into();
@@ -404,11 +415,22 @@ impl Link {
                         self.ready = true;
                         self.qr = None
                     }
+                    if let Some(long) = v["long"].as_bool() {
+                        self.long = long;
+                    }
                     if v["clear"] == true {
                         self.preview = None;
                     }
                 }
             }
+        }
+        if !live {
+            return Err(if self.url.is_empty() {
+                tr(en, "Síť není dostupná", "Network unavailable")
+            } else {
+                tr(en, "Relace skončila", "Session ended")
+            }
+            .into());
         }
         Ok(())
     }
@@ -422,6 +444,8 @@ pub struct Settings {
     gain: Option<u32>,
     bookmark: String,
     browser: String,
+    /// The virtual display sends the sound of the PC too.
+    sound: bool,
 }
 #[derive(Default)]
 pub struct Panel {
@@ -654,6 +678,15 @@ impl Panel {
                         ui.image((tex.id(), sz * (width / sz.x).min(1.)));
                     }
                 }
+                if link.long {
+                    ui.colored_label(
+                        RED,
+                        t(
+                            "Text ve schránce je pro telefon moc dlouhý (nejvýš 64 KB).",
+                            "The copied text is too long for the phone (64 KB at most).",
+                        ),
+                    );
+                }
                 ui.label(description);
                 ui.colored_label(
                     MUTED,
@@ -699,7 +732,8 @@ impl Panel {
         )
         .clicked()
         {
-            net.scan(&settings.ip)
+            net.scan(&settings.ip);
+            voice.rescan();
         }
         let mut monitor = None;
         if mode == "second" {
@@ -712,6 +746,7 @@ impl Panel {
             monitor = monitors()
                 .get(settings.display.parse::<usize>().unwrap_or_default())
                 .copied();
+            suite::toggle(ui, &mut settings.sound, t("Posílat i zvuk PC", "Send the PC sound too"));
         }
         let output_ready = mode != "wifimic"
             || voice.mobile_setup(ui, en, real, &mut settings.output, &mut settings.gain);
@@ -780,6 +815,7 @@ impl Panel {
                     &settings.bookmark,
                     relay,
                     (mode == "deck").then(|| (app.clone(), tools.deck.clone(), tools.pulse)),
+                    mode == "second" && settings.sound,
                 ) {
                     Ok(link) => {
                         self.link = Some(link);
@@ -807,11 +843,10 @@ impl Panel {
                 ),
             );
         } else {
-            ui.add_space(6.);
-            ui.separator();
+            ui.add_space(10.);
             for (step, heading, hint) in [
                 (
-                    "01",
+                    "1",
                     t("Připojení", "Connect"),
                     t(
                         "Na stejné Wi-Fi otevři QR ve fotoaparátu telefonu. Vyber adresu své domácí sítě.",
@@ -819,7 +854,7 @@ impl Panel {
                     ),
                 ),
                 (
-                    "02",
+                    "2",
                     t("Ověření", "Verify"),
                     t(
                         "Ověř adresu a šestimístný kód. Povol jen svůj telefon. Relace se ukončí při odchodu z nástroje.",
@@ -827,7 +862,7 @@ impl Panel {
                     ),
                 ),
                 (
-                    "03",
+                    "3",
                     t("Použití", "Use"),
                     match mode {
                         "wifimic" | "wificam" => t(
@@ -853,15 +888,18 @@ impl Panel {
                     },
                 ),
             ] {
-                ui.horizontal(|ui| {
-                    ui.colored_label(green(), step);
-                    ui.strong(heading);
-                });
-                ui.colored_label(MUTED, hint);
+                pieces::step(ui, step, heading, hint);
             }
         }
     }
 }
+#[test]
+fn a_too_long_clipboard_text_is_named_not_emptied_silently() {
+    let fits = "ž".repeat(32768);
+    assert_eq!(clip_message(fits.clone()), json!({"text":fits,"long":false}));
+    assert_eq!(clip_message(fits + "a"), json!({"text":"","long":true}));
+}
+
 #[test]
 fn allowed_controls_only() {
     assert!(actions(&json!({"k":"unknown"})).is_empty());
@@ -905,4 +943,45 @@ fn paired_loopback_only() {
         String::from_utf8_lossy(&result.stderr)
     );
     assert_eq!(fs::read(folder.path().join("phone.txt")).unwrap(), b"hello");
+}
+/// The camera page clears the picture whenever the phone looks away. With QUANT
+/// minimized nobody takes these messages, and the camera must stay connected.
+#[test]
+fn a_minimized_window_keeps_the_camera_connected() {
+    let mut link = Link::start(Context::default(), "wificam", "127.0.0.1", None, true, None, "", None, None, false).unwrap();
+    let ctx = Context::default();
+    let wait = |link: &mut Link, done: &dyn Fn(&Link) -> bool| {
+        let now = Instant::now();
+        while !done(link) {
+            assert!(now.elapsed() < Duration::from_secs(20));
+            link.poll(&ctx, true).unwrap();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+    wait(&mut link, &|l| !l.url.is_empty());
+    let phone = r#"
+process.env.NODE_TLS_REJECT_UNAUTHORIZED='0';
+const u=new URL(process.argv[1]);
+const post=(a,h={})=>fetch(u.href+a,{method:'POST',headers:{origin:u.origin,'x-quant':'a'.repeat(32),...h}}).then(async r=>[r.status,await r.text()]);
+(async()=>{
+ while((await post('pair'))[1]!=='ok')await new Promise(r=>setTimeout(r,30));
+ for(let i=1;i<=30;i++){const [s]=await post('clear',{'x-sequence':String(i)});if(s!==200)throw s}
+ await new Promise(r=>setTimeout(r,300));
+ console.log((await post('ping'))[0]);
+})().catch(e=>{console.log('lost',e);process.exit(1)});
+"#;
+    let child = engine::hidden(Command::new(engine::tools().join("node.exe"))).args(["-e", phone, &link.url]).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().unwrap();
+    wait(&mut link, &|l| !l.code.is_empty());
+    link.tx.send(json!({"allow":link.code})).unwrap();
+    // From here on the window is minimized and reads nothing.
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "200");
+    assert!(link.live.load(SeqCst));
+    // The end is still reported, also with a full queue.
+    link.child.kill().unwrap();
+    let now = Instant::now();
+    while link.live.load(SeqCst) && now.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(link.poll(&ctx, true).unwrap_err(), "Session ended");
 }

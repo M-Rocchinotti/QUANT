@@ -453,7 +453,10 @@ struct Folder {
 impl Folder {
     /// None when Windows does not let us list the folder.
     fn read(path: &Path, on_disk: bool, stop: &AtomicBool, buffer: &mut [u64]) -> Option<Self> {
-        let (rows, denied) = list_with_ids(path, buffer, stop).or_else(|| list_by_name(path))?;
+        // From workshop.rs: without it "data." would list the folder "data".
+        use quant::workshop::exact;
+        let real = exact(path.to_owned());
+        let (rows, denied) = list_with_ids(&real, buffer, stop).or_else(|| list_by_name(&real))?;
         let mut folder = Self { denied, ..Default::default() };
         for row in rows {
             if stop.load(SeqCst) {
@@ -475,7 +478,7 @@ impl Folder {
             let size = if dir {
                 0
             } else if on_disk {
-                allocated(&path.join(&name), row.attributes).unwrap_or(row.size)
+                allocated(&exact(real.join(&name)), row.attributes).unwrap_or(row.size)
             } else {
                 row.size
             };
@@ -725,7 +728,11 @@ fn direct(p: &Path) -> bool {
         .all(|a| fs::symlink_metadata(a).is_ok_and(|m| m.file_attributes() & 0x400 == 0))
 }
 fn recycle_stamp(path: &Path) -> Option<u64> {
-    if !path.is_absolute() || path.parent().is_none() || !direct(path) {
+    if !path.is_absolute()
+        || path.parent().is_none()
+        || system::renamed_by_windows(path)
+        || !direct(path)
+    {
         return None;
     }
     let meta = fs::symlink_metadata(path).ok()?;
@@ -1356,7 +1363,7 @@ impl Panel {
             self.choose = false;
             return;
         }
-        ui.checkbox(&mut self.on_disk, t("Velikost na disku", "Size on disk"))
+        controls::checkbox(ui, &mut self.on_disk, t("Velikost na disku", "Size on disk"))
             .on_hover_text(t(
                 "Pomalejší sken. Když nelze zjistit obsazené místo, použije se délka souboru.",
                 "Slower scan. Falls back to file length when allocation is unavailable.",
@@ -1901,7 +1908,7 @@ impl Panel {
         ui.painter().text(
             row.center(),
             Align2::CENTER_CENTER,
-            ids.len().to_string(),
+            format!("{}: {}", t("Aplikace", "Apps"), ids.len()),
             controls::font(13., true),
             MUTED,
         );
@@ -2418,6 +2425,23 @@ fn actual_volume_metadata() {
 }
 
 #[test]
+fn a_name_ending_in_a_dot_never_recycles_its_neighbour() {
+    let d = tempfile::tempdir().unwrap();
+    let plain = d.path().join("report");
+    fs::write(&plain, b"keep me").unwrap();
+    // Only the verbatim form can create such a name on Windows.
+    let raw = PathBuf::from(format!(r"\\?\{}\report.", d.path().display()));
+    fs::write(&raw, b"x").unwrap();
+    for name in ["report.", "report "] {
+        let odd = d.path().join(name);
+        assert!(recycle_stamp(&odd).is_none());
+        assert!(system::trash(&odd).is_err());
+        assert!(system::trash(&odd.join("inside.txt")).is_err());
+    }
+    assert_eq!(fs::read(&plain).unwrap(), b"keep me");
+    fs::remove_file(raw).unwrap();
+}
+#[test]
 fn recycle_updates_map_without_touching_disk() {
     let mut t = Tree::new(PathBuf::from("Demo"));
     let folder = t.add(0, "Pictures", true, 0);
@@ -2429,4 +2453,22 @@ fn recycle_updates_map_without_touching_disk() {
     assert_eq!(t.children(0).len(), 1);
     assert_eq!(t.removed, 2);
     assert!(recycle_stamp(Path::new(&std::env::var_os("SystemRoot").unwrap())).is_none());
+}
+
+#[test]
+fn a_folder_ending_with_a_dot_shows_its_own_content() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("data")).unwrap();
+    fs::write(root.join("data/small"), [0; 10]).unwrap();
+    let dotted = format!(r"\\?\{}\data.", root.display());
+    fs::create_dir(&dotted).unwrap();
+    fs::write(format!(r"{dotted}\big."), [0; 5000]).unwrap();
+    for on_disk in [false, true] {
+        let tree = Tree::scan_with_status(root.into(), &AtomicBool::new(false),
+            &AtomicUsize::new(0), &Mutex::default(), on_disk).unwrap();
+        assert!(tree.nodes[0].size >= 5010, "{}", tree.nodes[0].size);
+        assert!(tree.nodes.iter().enumerate().any(|(i, _)| i != 0 && tree.name(i) == "big."));
+    }
+    fs::remove_dir_all(dotted).unwrap();
 }

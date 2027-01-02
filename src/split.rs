@@ -25,15 +25,15 @@ const FILES: [(&str, &str); 2] = [
     ),
 ];
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn system_curl_tar() -> Result<(PathBuf, PathBuf)> {
+pub(crate) fn system_curl() -> Result<PathBuf> {
     #[cfg(windows)]
     {
         let sys = PathBuf::from(std::env::var_os("SystemRoot").ok_or("Windows")?).join("System32");
-        Ok((sys.join("curl.exe"), sys.join("tar.exe")))
+        Ok(sys.join("curl.exe"))
     }
     #[cfg(not(windows))]
     {
-        Ok((PathBuf::from("curl"), PathBuf::from("tar")))
+        Ok(PathBuf::from("curl"))
     }
 }
 fn valid(dir: &Path) -> bool {
@@ -86,6 +86,26 @@ fn models(cache: &Path, cancel: &AtomicBool) -> Result<PathBuf> {
     Ok(root)
 }
 
+/// Takes the models out of the archive. The tar.exe of Windows 10 cannot read
+/// bzip2 itself. It needs a program for it, which Windows does not have.
+#[cfg(not(target_os = "macos"))]
+fn unpack(archive: &Path, folder: &Path, cancel: &AtomicBool) -> Result<()> {
+    fs::create_dir_all(folder).map_err(err)?;
+    let file = std::io::BufReader::new(fs::File::open(archive).map_err(err)?);
+    let mut files = tar::Archive::new(bzip2::read::BzDecoder::new(file));
+    for entry in files.entries().map_err(err)? {
+        check(cancel)?;
+        let mut entry = entry.map_err(err)?;
+        let name = entry.path().map_err(err)?.file_name().map(|n| n.to_os_string());
+        // Only the two known names are written, whatever else the archive holds.
+        if let Some((name, _)) = FILES.iter().find(|(known, _)| name.as_deref() == Some(known.as_ref())) {
+            let mut out = fs::File::create(folder.join(name)).map_err(err)?;
+            std::io::copy(&mut entry, &mut out).map_err(err)?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(not(target_os = "macos"))]
 fn models(cache: &Path, cancel: &AtomicBool) -> Result<PathBuf> {
     let root = cache.join(MODEL);
@@ -95,7 +115,7 @@ fn models(cache: &Path, cancel: &AtomicBool) -> Result<PathBuf> {
     fs::create_dir_all(cache).map_err(err)?;
     let tmp = tempfile::tempdir_in(cache).map_err(err)?;
     let dir = tmp.path();
-    let (curl, tar) = system_curl_tar()?;
+    let curl = system_curl()?;
     let mut get = Command::new(curl);
     get.current_dir(dir).args(["-q","--fail","--silent","--show-error","--location","--proto","=https","--max-time","300","--retry","2","-o","split.tar.bz2",&format!("https://github.com/k2-fsa/sherpa-onnx/releases/download/source-separation-models/{MODEL}.tar.bz2")]);
     run(get, dir, cancel)?;
@@ -103,10 +123,8 @@ fn models(cache: &Path, cancel: &AtomicBool) -> Result<PathBuf> {
     if format!("{hash:X}") != "C5DC8EDFA08CC9A6D82670FCCA15CFE671E446385E1A28C9DA8C1816D238EA17" {
         return Err("Spleeter SHA-256".into());
     }
-    let mut extract = Command::new(tar);
-    extract.current_dir(dir).args(["-xf", "split.tar.bz2"]);
-    run(extract, dir, cancel)?;
     let tmp_model = dir.join(MODEL);
+    unpack(&dir.join("split.tar.bz2"), &tmp_model, cancel)?;
     if !valid(&tmp_model) {
         return Err("Spleeter SHA-256".into());
     }
@@ -312,7 +330,6 @@ pub fn separate(
     crate::engine::prepare_category(&dest)?;
     let tmp = crate::engine::workdir_in(&dest)?;
     let dir = tmp.path();
-    let model = models(cache, cancel)?;
     let mut decode = Command::new(tool("ffmpeg.exe"));
     decode
         .args(["-v", "error", "-protocol_whitelist", "file,pipe"])
@@ -321,7 +338,9 @@ pub fn separate(
         .arg(src)
         .args(["-map", "0:a:0", "-ar", "44100", "-ac", "2", "-f", "f32le"])
         .arg(dir.join("input.f32"));
+    // First, so a file without sound is refused before the models are downloaded.
     run(decode, dir, cancel)?;
+    let model = models(cache, cancel)?;
     let mut files = vec![];
     for raw in render(dir, &model, three, cancel)? {
         let out = dir.join(format!(
@@ -347,6 +366,50 @@ pub fn separate(
     }
     check(cancel)?;
     files.iter().map(|f| publish(f, &dest)).collect()
+}
+
+#[cfg(not(target_os = "macos"))]
+#[test]
+fn models_are_unpacked_without_other_programs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let archive = tmp.path().join("split.tar.bz2");
+    let mut pack = tar::Builder::new(bzip2::write::BzEncoder::new(
+        fs::File::create(&archive).unwrap(),
+        bzip2::Compression::fast(),
+    ));
+    let data = vec![7_u8; 300_000];
+    for name in [FILES[0].0, "README.md", FILES[1].0] {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(data.len() as u64);
+        pack.append_data(&mut header, format!("{MODEL}/{name}"), &data[..]).unwrap();
+    }
+    pack.into_inner().unwrap().finish().unwrap();
+    let folder = tmp.path().join("models");
+    unpack(&archive, &folder, &AtomicBool::new(false)).unwrap();
+    assert!(FILES.iter().all(|(name, _)| fs::read(folder.join(name)).unwrap() == data));
+    assert_eq!(fs::read_dir(&folder).unwrap().count(), 2);
+    // Half a download is an error, not a hang.
+    let half = fs::read(&archive).unwrap();
+    fs::write(&archive, &half[..half.len() / 2]).unwrap();
+    assert!(unpack(&archive, &folder, &AtomicBool::new(false)).is_err());
+}
+/// The cache is a file here, so asking for the models first would fail with another message.
+#[cfg(not(target_os = "macos"))]
+#[test]
+#[ignore = "Requires FFmpeg"]
+fn a_file_without_sound_downloads_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let video = tmp.path().join("silent.mp4");
+    let made = Command::new(tool("ffmpeg.exe"))
+        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc=s=64x64:d=1"])
+        .arg(&video)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let cache = tmp.path().join("cache");
+    fs::write(&cache, "x").unwrap();
+    let error = separate(&video, tmp.path(), &cache, false, &AtomicBool::new(false)).unwrap_err();
+    assert!(error.contains("požadovanou stopu"), "{error}");
 }
 
 #[test]

@@ -1,6 +1,6 @@
 use super::*;
-use controls::{button, choice, font};
-use layout::{green, MUTED, RED, TEXT, tr};
+use controls::{button, choice};
+use layout::{green, RED, tr};
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
 const PROGRAM: &str = concat!(
@@ -135,25 +135,6 @@ impl App {
         let width = ui.available_width();
         let row = |ui: &mut Ui, h: f32| ui.allocate_space(vec2(width, h)).1;
         if !p.active() {
-            let zone = row(ui, if small { 64. } else { 112. });
-            let hover = ui
-                .interact(zone, ui.id().with("drop-link"), Sense::click())
-                .on_hover_cursor(CursorIcon::PointingHand);
-            let drag = ui.input(|i| !i.raw.hovered_files.is_empty());
-            ui.painter().rect(
-                zone,
-                10,
-                layout::FIELD,
-                Stroke::new(
-                    1_f32,
-                    if drag || hover.hovered() {
-                        green()
-                    } else {
-                        layout::LINE
-                    },
-                ),
-                StrokeKind::Inside,
-            );
             let (title, detail) = match &p.file {
                 Some((path, size)) => (
                     path.file_name()
@@ -167,27 +148,9 @@ impl App {
                     t("nebo ho vyber kliknutím", "or click to browse").into(),
                 ),
             };
-            let g = controls::single_line(
-                ui,
-                &title,
-                font(if small { 14. } else { 17. }, true),
-                TEXT,
-                width - 22.,
-            );
-            ui.painter().galley(
-                zone.center() - vec2(g.size().x / 2., g.size().y + 2.),
-                g,
-                TEXT,
-            );
-            ui.painter().text(
-                zone.center() + vec2(0., 11.),
-                Align2::CENTER_CENTER,
-                detail,
-                font(13., false),
-                green(),
-            );
+            let zone = pieces::drop_zone(ui, if small { 64. } else { 166. }, &title, &detail);
             if let Some((file, _)) = &p.file {
-                controls::tooltip(&hover, &file.display().to_string());
+                controls::tooltip(&zone, &file.display().to_string());
             }
             let dropped = ui.input(|i| {
                 i.raw
@@ -201,22 +164,20 @@ impl App {
                 p.status = "multiple".into();
             } else if let Some(path) = dropped.into_iter().next() {
                 p.select(path);
-            } else if hover.clicked()
+            } else if zone.clicked()
                 && let Some(file) = rfd::FileDialog::new().pick_file()
             {
                 p.select(file);
             }
-            ui.label(t(
-                "Jednorázový odkaz · bez účtu",
-                "One-time link · no account",
-            ));
-            ui.colored_label(MUTED,t("Přes ppng.io může soubor stáhnout první, kdo odkaz otevře. Služba vidí obsah. Nesdílej citlivá data.","The first to open the link downloads via ppng.io. The relay can read the file. Avoid sensitive data."));
-            let start = ui
-                .add_enabled_ui(p.file.is_some(), |ui| {
-                    let r = row(ui, h);
-                    button(ui, r, t("Vytvořit odkaz", "Create link"), true, true).clicked()
-                })
-                .inner;
+            let start = pieces::finish(
+                ui,
+                t(
+                    "Odkaz platí jednou a nepotřebuje účet. Soubor jde přes ppng.io a služba vidí jeho obsah, proto nesdílej citlivá data. Příjemce má 30 minut na zahájení stahování.",
+                    "The link works once and needs no account. The file goes through ppng.io, which can read it, so do not share sensitive data. The recipient has 30 minutes to start downloading.",
+                ),
+                t("Vytvořit odkaz", "Create link"),
+                p.file.is_some(),
+            );
             if start && let Some((path, size)) = &p.file {
                 match Upload::start(path, *size) {
                     Ok(upload) => {
@@ -258,13 +219,6 @@ impl App {
                     status,
                 );
             }
-            controls::hint(
-                ui,
-                t(
-                    "Nech QUANT spuštěný. Příjemce má 30 minut na zahájení stahování.",
-                    "Keep QUANT running. The recipient has 30 minutes to start downloading.",
-                ),
-            );
         } else if let Some(u) = &mut p.upload {
             let (file, len) = p.file.as_ref().unwrap();
             ui.add(

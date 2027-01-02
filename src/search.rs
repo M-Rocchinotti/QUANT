@@ -3,6 +3,9 @@
 //! Everything is folded once, and a query is only ranked when it changes.
 use std::{borrow::Cow, collections::HashMap};
 
+/// A longer query comes from pasted text. Ranking all of it would freeze the window.
+const LONGEST: usize = 200;
+
 /// Words that say nothing about the tool. They help a match but never decide.
 const FILLER: [&str; 34] = [
     "tool", "tools", "app", "apps", "program", "programm", "software", "windows", "a", "an", "the", "my", "i", "to",
@@ -70,7 +73,8 @@ impl Index {
     pub fn find(&mut self, query: &str) -> &[usize] {
         if self.query.as_deref() != Some(query) {
             self.query = Some(query.into());
-            self.found = self.rank(&fold(query));
+            let start: String = query.chars().take(LONGEST).collect();
+            self.found = self.rank(&fold(&start));
         }
         &self.found
     }
@@ -180,6 +184,14 @@ mod tests {
     }
     fn index(tools: &[Value]) -> Index {
         Index::new(tools.iter().map(|t| ["id", "title", "sub", "tags"].map(|k| t[k].as_str().unwrap_or(""))))
+    }
+    #[test]
+    fn a_pasted_book_does_not_freeze_the_search() {
+        let tools = catalog(include_str!("../ui/en.json"));
+        let mut index = index(&tools);
+        let since = std::time::Instant::now();
+        index.find(&"word ".repeat(20_000));
+        assert!(since.elapsed().as_secs() < 2, "{:?}", since.elapsed());
     }
     #[test]
     fn finds_tools_by_other_names_and_with_typos() {

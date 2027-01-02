@@ -48,11 +48,11 @@ pub fn configure(s: &Settings, sounds: bool, en: bool) {
 }
 
 /// A frozen copy of the whole virtual desktop, 32-bit BGRA, top row first.
-struct Frozen {
-    area: RECT,
-    pixels: Vec<u8>,
+pub(super) struct Frozen {
+    pub(super) area: RECT,
+    pub(super) pixels: Vec<u8>,
 }
-fn freeze() -> Result<Frozen> {
+pub(super) fn freeze() -> Result<Frozen> {
     unsafe {
         let (x, y) = (
             GetSystemMetrics(SM_XVIRTUALSCREEN),
@@ -329,7 +329,7 @@ impl Drop for Overlay {
         }
     }
 }
-fn monitor_at(p: POINT) -> RECT {
+pub(super) fn monitor_at(p: POINT) -> RECT {
     let all = monitors();
     all.iter()
         .find(|r| contains(r, p))
@@ -693,10 +693,13 @@ impl App {
     pub fn shot_ui(&mut self, ui: &mut Ui) {
         let en = self.p.en;
         let t = |a, b| tr(en, a, b);
-        if layout::primary(ui, t("Vybrat oblast", "Select area")) {
+        let row = ui.allocate_space(vec2(ui.available_width(), if controls::compact(ui) { 34. } else { 44. })).1;
+        let (area, screen) = row.split_left_right_at_fraction(0.5);
+        let (area, screen) = (area.with_max_x(area.right() - 4.), screen.with_min_x(screen.left() + 4.));
+        if controls::button(ui, area, t("Vybrat oblast", "Select area"), true, true).clicked() {
             start(&self.a, Mode::Pick, true);
         }
-        if layout::action_cell(ui, t("Celá obrazovka", "Whole screen"), false) {
+        if controls::choice(ui, screen, t("Celá obrazovka", "Whole screen"), false).clicked() {
             start(&self.a, Mode::Screen, true);
         }
         controls::hint(

@@ -46,10 +46,13 @@ const SETTINGS: &str = "widgets";
 impl Wanted {
     fn places(&mut self) -> &mut Places {
         self.places.get_or_insert_with(|| {
-            let file = fs::read(dir().join(format!("{SETTINGS}.json")));
-            file.ok().and_then(|data| serde_json::from_slice(&data).ok()).unwrap_or_default()
+            load(&dir())
         })
     }
+}
+fn load(folder: &Path) -> Places {
+    // From main.rs: keeps every value that still reads and a copy of a damaged file.
+    super::read_file(&folder.join(format!("{SETTINGS}.json")))
 }
 /// Moves, adds or (without a position) removes a widget and saves that.
 fn put(app: &AppHandle, id: &str, at: Option<[i32; 2]>) -> Result<()> {
@@ -76,6 +79,9 @@ fn refresh(app: &AppHandle, wanted: &mut Wanted) {
     }
 }
 static STARTED: AtomicBool = AtomicBool::new(false);
+pub fn redraw(app: &AppHandle) {
+    refresh(app, &mut WANTED.lock().unwrap());
+}
 
 /// The tool after `--tool` on the command line.
 pub fn requested() -> Option<String> {
@@ -116,16 +122,22 @@ pub fn picture(id: &str, (w, h): (u32, u32), scale: f32, inner: (f32, f32, f32),
     let (width, height) = (w as f32 / scale, h as f32 / scale);
     let (x, y, size) = inner;
     let radius = width * 0.2;
+    let own = own_pictures::get(id);
+    let shapes = if own.is_some() { String::new() } else { drawing(id)?.replace("currentColor", "#fff") };
     let xml = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}"><rect x=".5" y=".5" width="{}" height="{}" rx="{radius}" fill="#151518" fill-opacity="{opacity}" stroke="#fff" stroke-opacity=".12"/><g transform="translate({x} {y}) scale({})" color="#62ebac" fill="none" stroke="#fff" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">{}</g></svg>"##,
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}"><rect x=".5" y=".5" width="{}" height="{}" rx="{radius}" fill="#151518" fill-opacity="{opacity}" stroke="#fff" stroke-opacity=".12"/><g transform="translate({x} {y}) scale({})" color="#62ebac" fill="none" stroke="#fff" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">{shapes}</g></svg>"##,
         width - 1.,
         height - 1.,
         size / 24.,
-        drawing(id)?.replace("currentColor", "#fff"),
     );
     let tree = resvg::usvg::Tree::from_str(&xml, &Default::default()).ok()?;
     let mut map = resvg::tiny_skia::Pixmap::new(w, h)?;
     resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(scale, scale), &mut map.as_mut());
+    if let Some(own) = own {
+        // An own picture is a little larger than the thin lines of a drawing.
+        let at = |n: f32| (n - 5.) * scale;
+        own_pictures::draw(&mut map, &own, (at(x), at(y)), (size + 10.) * scale, 8. * scale)?;
+    }
     Some(map)
 }
 /// A Windows icon with all common sizes, each stored as PNG.
@@ -198,11 +210,11 @@ pub fn tile(id: &str, title: &str, scale: f32, opacity: f32) -> Option<(i32, i32
     let mut out: Vec<u8> = map.data().chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
     let side = (5. * scale) as i32;
     let area = RECT { left: side, top: (48. * scale) as i32, right: w - side, bottom: h - side };
-    write_on(&mut out, (w, h), area, title, 11. * scale, DT_WORDBREAK)?;
+    write_on(&mut out, (w, h), area, title, 11. * scale, DT_WORDBREAK, [255; 3])?;
     Some((w, h, out))
 }
-/// Writes white text in the middle of an area of a premultiplied BGRA picture.
-pub fn write_on(out: &mut [u8], (w, h): (i32, i32), mut area: RECT, text: &str, size: f32, flags: u32) -> Option<()> {
+/// Writes text in the middle of an area of a premultiplied BGRA picture.
+pub fn write_on(out: &mut [u8], (w, h): (i32, i32), mut area: RECT, text: &str, size: f32, flags: u32, [red, green, blue]: [u8; 3]) -> Option<()> {
     unsafe {
         // GDI has no transparency. White text on black gives the coverage instead.
         let dc = CreateCompatibleDC(null_mut());
@@ -231,8 +243,8 @@ pub fn write_on(out: &mut [u8], (w, h): (i32, i32), mut area: RECT, text: &str, 
         let mask = std::slice::from_raw_parts(bits.cast::<u8>(), out.len());
         for (p, m) in out.chunks_exact_mut(4).zip(mask.chunks_exact(4)) {
             let cover = u32::from(m[1]);
-            for v in p {
-                *v = (cover + u32::from(*v) * (255 - cover) / 255) as u8;
+            for (v, ink) in p.iter_mut().zip([blue, green, red, 255]) {
+                *v = (u32::from(ink) * cover / 255 + u32::from(*v) * (255 - cover) / 255) as u8;
             }
         }
         SelectObject(dc, plain);
@@ -302,11 +314,11 @@ fn open(app: &AppHandle, id: &str) {
     app.visible(true);
 }
 /// Shows a menu at the mouse. Returns the number of the chosen line, from 1.
-pub fn popup_menu(window: HWND, labels: &[&[u16]]) -> i32 {
+pub fn popup_menu(window: HWND, labels: &[&str]) -> i32 {
     unsafe {
         let menu = CreatePopupMenu();
         for (i, label) in labels.iter().enumerate() {
-            AppendMenuW(menu, MF_STRING, i + 1, label.as_ptr());
+            AppendMenuW(menu, MF_STRING, i + 1, wide(label).as_ptr());
         }
         let mut at = POINT::default();
         GetCursorPos(&mut at);
@@ -337,6 +349,8 @@ struct Widget {
     from: Option<(POINT, POINT)>,
     moved: bool,
     hover: bool,
+    /// Version of the own pictures it was drawn with.
+    pictures: u32,
 }
 impl Widget {
     fn create(app: &AppHandle, id: &str, at: [i32; 2], en: bool) -> Option<Box<Self>> {
@@ -359,6 +373,7 @@ impl Widget {
             }
             let mut widget = Box::new(Self {
                 window, id: id.into(), app: app.clone(), en, from: None, moved: false, hover: false,
+                pictures: own_pictures::version(),
             });
             widget.draw();
             SetWindowLongPtrW(window, GWLP_USERDATA, &mut *widget as *mut Self as isize);
@@ -466,13 +481,23 @@ unsafe extern "system" fn widget_proc(h: HWND, msg: u32, w: usize, l: isize) -> 
                 }
             }
             WM_RBUTTONUP => {
-                let labels = [tr(widget.en, "Otevřít", "Open"), tr(widget.en, "Odebrat z plochy", "Remove from desktop")].map(wide);
+                let en = widget.en;
+                let mut labels = vec![
+                    tr(en, "Otevřít", "Open"),
+                    tr(en, "Odebrat z plochy", "Remove from desktop"),
+                    tr(en, "Vlastní obrázek…", "Own picture…"),
+                ];
+                if own_pictures::get(&widget.id).is_some() {
+                    labels.push(tr(en, "Původní ikona", "Original icon"));
+                }
                 // The menu handles other messages of this window, so nothing is borrowed meanwhile.
-                let chosen = popup_menu(h, &[&labels[0], &labels[1]]);
+                let chosen = popup_menu(h, &labels);
                 let widget = &*data;
                 match chosen {
                     1 => open(&widget.app, &widget.id),
                     2 => widget.put(None),
+                    3 => own_pictures::choose(&widget.app, &widget.id, widget.en),
+                    4 => own_pictures::reset(&widget.app, &widget.id),
                     _ => {}
                 }
                 return 0;
@@ -504,8 +529,11 @@ fn run(app: AppHandle) {
             };
             // A widget made while Explorer was still starting has no owner and would
             // vanish with "Show desktop", so it is made again once the desktop is there.
-            let desktop = program_manager();
-            list.retain(|w| {
+            let (desktop, drawn) = (program_manager(), own_pictures::version());
+            list.retain_mut(|w| {
+                if std::mem::replace(&mut w.pictures, drawn) != drawn {
+                    w.draw();
+                }
                 let keep = places.contains_key(&w.id) && w.en == en && GetWindow(w.window, GW_OWNER) == desktop && IsWindow(w.window) != 0;
                 if !keep {
                     SetWindowLongPtrW(w.window, GWLP_USERDATA, 0);
@@ -822,4 +850,12 @@ fn widget_menu_and_drag() {
         SetWindowLongPtrW(widget.window, GWLP_USERDATA, 0);
         DestroyWindow(widget.window);
     }
+}
+#[test]
+fn one_unreadable_widget_keeps_the_others() {
+    let folder = tempfile::tempdir().unwrap();
+    let text = "\u{feff}{\"ocr\":[10,20],\"watch\":\"left\"}";
+    fs::write(folder.path().join("widgets.json"), text).unwrap();
+    assert_eq!(load(folder.path()), Places::from([("ocr".to_owned(), [10, 20])]));
+    assert_eq!(fs::read_to_string(folder.path().join("widgets.broken.json")).unwrap(), text);
 }

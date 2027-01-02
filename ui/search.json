@@ -25,6 +25,7 @@
   "convert": "png jpg webp photo format bild umwandeln konvertieren",
   "compress": "shrink smaller reduce file size handbrake komprimieren verkleinern kleiner",
   "extract": "rip soundtrack video to mp3 ton extrahieren tonspur musik",
+  "upscale": "upscaler upscaling super resolution waifu2x hochskalieren vergrossern scharfer machen quality qualitat",
   "resize": "scale smaller dimensions photo shrink bildgrosse skalieren verkleinern",
   "qr": "barcode scan link qrcode erstellen",
   "speed": "slow motion slowmo timelapse fast forward zeitlupe zeitraffer schneller langsamer geschwindigkeit",
@@ -99,8 +100,15 @@
   "twittervideo": "downloader save herunterladen runterladen",
   "twitteraudio": "downloader save herunterladen runterladen",
   "screenshot": "snipping tool snippet sketch lightshot sharex greenshot printscreen prtsc bildschirmfoto screen shot ausschneiden bildschirm",
+  "setup": "ninite new pc fresh windows neu aufsetzen programme installieren treiber energiesparplan hochstleistung game mode spielmodus einrichten",
+  "vpn": "hide ip change location land wechseln ip adresse andern tunnel anbieter proxyserver socks",
   "netcheck": "speedtest latency lag connection fast geschwindigkeit verbindung leitung schnell testen",
-  "paper": "pdf converter merge document umwandeln dokument zusammenfugen",
+  "paper": "pdf converter merge split rotate reorder password watermark page numbers document otočit heslo vodoznak číslování umwandeln dokument zusammenfugen drehen passwort wasserzeichen seitenzahlen",
   "symbols": "special characters emoji alt codes sonderzeichen zeichen pfeile kopieren",
-  "antiscreenshare": "hide window obs discord stream invisible verstecken verbergen unsichtbar bildschirm teilen"
+  "antiscreenshare": "hide window obs discord stream invisible verstecken verbergen unsichtbar bildschirm teilen",
+  "ontop": "fenster im vordergrund anheften immer oben pin window",
+  "awake": "wach halten ruhezustand energie sparen verhindern bildschirm caffeine mouse jiggler",
+  "rename": "umbenennen dateien mehrere stapel nummerieren ersetzen",
+  "inuse": "datei gesperrt wird verwendet loschen unmoglich prozess beenden entsperren unlocker",
+  "ruler": "lineal messen bildschirm pixel abstand breite hohe"
 }

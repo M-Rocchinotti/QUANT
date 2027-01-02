@@ -5,6 +5,8 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub struct Panel {
     task: Option<(mpsc::Receiver<String>, bool)>,
     last: Option<Instant>,
+    /// The last check got no answer, so the next one comes sooner.
+    missed: bool,
     message: Option<String>,
     dismissed: String,
     transfer: Option<mpsc::Receiver<Option<tempfile::TempDir>>>,
@@ -17,11 +19,11 @@ pub struct Panel {
 }
 /// What changed in this version, shown once after the update.
 const NEWS: [(&str, &str); 5] = [
-    ("Asistent odpoví na otázky a po potvrzení otevře nástroj, spustí nebo zavře program.", "The assistant answers questions and, once you confirm, opens tools and starts or closes programs."),
-    ("Postranní lišta a ikony na ploše mají tvoje nástroje vždy po ruce. Lištu zapneš v Nastavení.", "A side bar and desktop icons keep your tools at hand. Turn the side bar on in Settings."),
-    ("Živý překladač umí překládat celou obrazovku přímo na místě.", "Live Translator can translate the whole screen in place."),
-    ("Nové nástroje na střih videa a hash. Text z obrazovky zkopíruješ zkratkou.", "New video cutter and hash tools. Copy text from the screen with a shortcut."),
-    ("Zkratky fungují i s numerickou klávesnicí.", "Shortcuts work with the number pad too."),
+    ("Nové nástroje: VPN a proxy, nastavení počítače, zvětšení obrázků a videí, hromadné přejmenování a pravítko.", "New tools: VPN and proxy, PC setup, an upscaler for pictures and videos, bulk rename and a screen ruler."),
+    ("PDF umíš spojit, rozdělit, otočit, zamknout heslem a přidat vodoznak.", "Merge, split, rotate and lock PDFs, or add a watermark."),
+    ("Postranní lišta má vzhledy a může být kdekoli. Oblíbené otevřeš šipkou v menu.", "The side bar has designs and can sit anywhere. Open favorites with the arrow in the menu."),
+    ("Virtual Display posílá i zvuk počítače. Automatické klikání umí opakovat klávesu nebo text.", "Virtual Display can send the PC sound. The auto clicker can repeat a key or a text."),
+    ("Výběr barvy v nastavení se už hned nezavře.", "The colour picker in Settings no longer closes right away."),
 ];
 fn version(s: &str) -> Option<[u32; 3]> {
     let v = s.strip_prefix('v').unwrap_or(s);
@@ -192,22 +194,24 @@ impl Panel {
             }
             self.failed = true;
         }
+        if let Some((rx, manual)) = &self.task
+            && let Ok(tag) = rx.try_recv()
+        {
+            self.missed = version(&tag).is_none();
+            if *manual || (auto && version(&tag) > version(VERSION) && tag != self.dismissed) {
+                self.message = Some(tag)
+            }
+            self.task = None;
+        }
         if auto && self.message.is_none() {
-            let period = Duration::from_secs(86400);
+            // At the start of Windows the network may not be up yet.
+            let period = Duration::from_secs(if self.missed { 15 * 60 } else { 86400 });
             if self.last.is_none_or(|t| t.elapsed() >= period) {
                 self.check(ctx.clone(), false)
             }
             if let Some(t) = self.last {
                 ctx.request_repaint_after(period.saturating_sub(t.elapsed()));
             }
-        }
-        if let Some((rx, manual)) = &self.task
-            && let Ok(tag) = rx.try_recv()
-        {
-            if *manual || (auto && version(&tag) > version(VERSION) && tag != self.dismissed) {
-                self.message = Some(tag)
-            }
-            self.task = None;
         }
         let Some(tag) = self.message.clone() else {
             return;
@@ -292,6 +296,23 @@ fn stable_versions() {
     }
 }
 
+#[test]
+fn failed_check_is_repeated_soon() {
+    for (answer, minutes) in [("", 15), (VERSION, 24 * 60)] {
+        let ctx = Context::default();
+        // The first frames always ask for another one at once.
+        for _ in 0..3 {
+            let _ = ctx.run(RawInput::default(), |_| {});
+        }
+        let (tx, rx) = mpsc::channel();
+        tx.send(answer.to_owned()).unwrap();
+        let mut p = Panel { task: Some((rx, false)), last: Some(Instant::now()), ..Default::default() };
+        let output = ctx.run(RawInput::default(), |ctx| p.tick(ctx, true, true, false));
+        assert!(p.task.is_none() && p.message.is_none());
+        let wait = output.viewport_output[&ViewportId::ROOT].repaint_delay.as_secs();
+        assert!((minutes * 60 - 5..=minutes * 60).contains(&wait), "{answer:?}: {wait}");
+    }
+}
 #[test]
 fn update_prompt_is_localized_and_blocks_busy_install() {
     for en in [true, false] {

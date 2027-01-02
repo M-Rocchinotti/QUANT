@@ -17,14 +17,17 @@ use rand::{Rng, rngs::OsRng, seq::SliceRandom};
 mod cut;
 #[derive(Default)]
 pub struct Form {
-    started: bool,
-    copied: Option<Instant>,
+    pub(super) started: bool,
     frame: FramePreview,
-    input: String,
+    pub(super) input: String,
+    /// YouTube asked for a sign-in.
+    sign_in: bool,
+    /// The other number of a calculation.
+    pub(super) second: String,
     pub files: Vec<PathBuf>,
-    output: String,
-    mode: String,
-    n: f64,
+    pub(super) output: String,
+    pub(super) mode: String,
+    pub(super) n: f64,
     photo: Option<Photo>,
     col: Option<[[u8; 3]; 2]>,
     quality: String,
@@ -33,7 +36,21 @@ pub struct Form {
     paper: String,
     orientation: String,
     pdf_dpi: u16,
+    pages: String,
     angle: i32,
+    pdf: PdfForm,
+}
+/// What the PDF actions ask for, apart from the list of pages.
+#[derive(Default)]
+struct PdfForm {
+    without: String,
+    angle: String,
+    turn: String,
+    number: String,
+    mark: String,
+    lock: String,
+    password: String,
+    repeat: String,
 }
 struct Photo {
     texture: TextureHandle,
@@ -41,6 +58,27 @@ struct Photo {
     colors: Vec<[u8; 3]>,
     xy: (u32, u32),
     lens: Lens,
+}
+#[cfg(test)]
+impl Form {
+    /// Filled PDF fields for the preview pictures, some with a mistake to show its message.
+    pub fn demo(&mut self, action: &str) {
+        self.files = vec!["Scan 2026.pdf".into()];
+        match action {
+            "pdf-pages" => {
+                self.pages = "3, 1, 5-7".into();
+                self.pdf.angle = "90".into();
+                self.pdf.turn = "2;".into();
+            }
+            "pdf-merge" => self.files.extend(["Smlouva o dílo – příloha č. 2, podepsaná verze.pdf".into(), "b.pdf".into()]),
+            "pdf-password" => {
+                self.pdf.password = "abcdef".into();
+                self.pdf.repeat = "abc".into();
+            }
+            "pdf-mark" => self.pdf.mark = "KOPIE".into(),
+            _ => {}
+        }
+    }
 }
 #[derive(Default)]
 pub struct Clock {
@@ -51,10 +89,10 @@ pub struct Clock {
 fn paint([r, g, b]: [u8; 3]) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
-fn hex([r, g, b]: [u8; 3]) -> String {
+pub(super) fn hex([r, g, b]: [u8; 3]) -> String {
     format!("#{r:02X}{g:02X}{b:02X}")
 }
-fn rgb(s: &str) -> Option<[u8; 3]> {
+pub(super) fn rgb(s: &str) -> Option<[u8; 3]> {
     let s = s.trim().trim_start_matches('#');
     if s.len() == 6 && s.bytes().all(|b| b.is_ascii_hexdigit()) {
         let x = u32::from_str_radix(s, 16).ok()?;
@@ -70,9 +108,6 @@ fn rgb(s: &str) -> Option<[u8; 3]> {
             .ok()
     }
 }
-fn format_color([r, g, b]: [u8; 3]) -> String {
-    format!("{} · rgb({r}, {g}, {b})", hex([r, g, b]))
-}
 fn lum(col: [u8; 3]) -> f32 {
     col.iter()
         .zip([0.2126, 0.7152, 0.0722])
@@ -86,19 +121,8 @@ fn lum(col: [u8; 3]) -> f32 {
         })
         .sum()
 }
-/// Rounds away binary noise, so 4.1 GB is 4100000000 B and not 4099999999.9999995 B.
-fn tidy(n: f64) -> f64 {
-    format!("{n:.14e}").parse().unwrap_or(n)
-}
-fn transform(id: &str, s: &str, m: &str, n: f64, en: bool) -> Option<String> {
+pub(super) fn transform(id: &str, s: &str, m: &str, n: f64, en: bool) -> Option<String> {
     let mut lines: Vec<_> = s.lines().map(str::trim).filter(|s| !s.is_empty()).collect();
-    let value = || {
-        s.trim()
-            .replace(',', ".")
-            .parse::<f64>()
-            .ok()
-            .filter(|n| n.is_finite())
-    };
     Some(match id {
         "count" => format!(
             "{} {} · {} {} · {} {}",
@@ -188,49 +212,6 @@ fn transform(id: &str, s: &str, m: &str, n: f64, en: bool) -> Option<String> {
             .map(|_| uuid::Uuid::new_v4().to_string())
             .collect::<Vec<_>>()
             .join("\n"),
-        "color" => format_color(rgb(s)?),
-        "epoch" => {
-            let s = s.trim();
-            let d = if let Ok(z) = s.parse::<i64>() {
-                chrono::DateTime::from_timestamp_millis(if s.trim_start_matches('-').len() > 10 {
-                    z
-                } else {
-                    z * 1000
-                })?
-            } else {
-                chrono::DateTime::parse_from_rfc3339(s).ok()?.to_utc()
-            };
-            format!(
-                "{} · {} s\n{}",
-                d.with_timezone(&chrono::Local).format("%d.%m.%Y %T"),
-                d.timestamp(),
-                d.to_rfc3339()
-            )
-        }
-        "units" => {
-            let units = ["B", "KB", "MB", "GB", "TB"];
-            let x = value()? * 1000_f64.powi(units.iter().position(|u| *u == m)? as i32);
-            if x < 0. {
-                return None;
-            }
-            units
-                .iter()
-                .enumerate()
-                .map(|(i, u)| format!("{} {u}", tidy(x / 1000_f64.powi(i as i32))))
-                .collect::<Vec<_>>()
-                .join("\n")
-        }
-        "percent" => {
-            let x = value()?;
-            let y = x * n / 100.;
-            format!(
-                "{n} % → {y}\n{} → {}\n{} → {}",
-                tr(en, "Po slevě", "Discounted"),
-                x - y,
-                tr(en, "Po zvýšení", "Increased"),
-                x + y
-            )
-        }
         "draw" => {
             lines.shuffle(&mut OsRng);
             lines.truncate(n as usize);
@@ -262,7 +243,156 @@ fn shared_actions(files: &[PathBuf], en: bool) -> Vec<(String, String)> {
     let options = |p: &PathBuf| quant::document::options(&extension(p), en);
     let mut list = quant::document::options(&files.first().map(|p| extension(p)).unwrap_or_default(), en);
     list.retain(|o| files.iter().all(|p| options(p).contains(o)));
+    if files.len() < 2 {
+        list.retain(|(key, _)| key != "pdf-merge");
+    }
     list
+}
+/// Every action in sight, the ones which do not fit the selected files greyed.
+fn action_grid(ui: &mut Ui, v: &mut String, all: &[(String, String)], fit: &[(String, String)]) {
+    // Three next to each other, so all nine fit in three rows. The small window has room for two.
+    let columns = if controls::compact(ui) { 2 } else { 3 };
+    // The height a button takes here, or rows would overlap.
+    let height = ui.spacing().interact_size.y;
+    ui.scope(|ui| {
+        // Rows as close as the columns, so the fields below stay in sight.
+        ui.spacing_mut().item_spacing.y = 6.;
+        for group in all.chunks(columns) {
+            let row = ui.allocate_space(vec2(ui.available_width(), height)).1;
+            let width = (row.width() - 6. * (columns - 1) as f32) / columns as f32;
+            for (i, (key, name)) in group.iter().enumerate() {
+                let at = Rect::from_min_size(row.min + vec2(i as f32 * (width + 6.), 0.), vec2(width, height));
+                // A child does not move the cursor, so no extra gap follows each row.
+                let mut cell = ui.new_child(eframe::egui::UiBuilder::new().max_rect(at));
+                if !fit.iter().any(|(k, _)| k == key) {
+                    cell.disable();
+                }
+                if controls::choice(&mut cell, at, name, v == key).clicked() {
+                    v.clone_from(key);
+                }
+            }
+        }
+    });
+}
+/// The fields of the chosen PDF action, and whether it has all it needs.
+fn pdf_fields(ui: &mut Ui, action: &str, pages: &mut String, pdf: &mut PdfForm, en: bool) -> bool {
+    let t = |cs, english| tr(en, cs, english);
+    let problem = |ui: &mut Ui, text: &str| {
+        ui.colored_label(RED, RichText::new(text).size(if controls::compact(ui) { 12. } else { 13. }));
+    };
+    let choice = |ui: &mut Ui, id: &str, label: &str, value: &mut String, list: &[(&str, &str)]| {
+        if value.is_empty() {
+            *value = list[0].0.into();
+        }
+        let list: Vec<_> = list.iter().map(|(key, name)| (key.to_string(), name.to_string())).collect();
+        choose(ui, id, label, value, &list);
+    };
+    // The count of pages is not known here, so only the way of writing is checked.
+    let written = |text: &str| text.trim().is_empty() || quant::pdf::page_ranges(text, u32::MAX).is_some();
+    let wrong_pages = t("Zapiš to např. 3, 1, 5-7.", "Write it like 3, 1, 5-7.");
+    match action {
+        "pdf-pages" => {
+            field(ui, t("Stránky v novém pořadí, např. 3, 1, 5-7", "Pages in their new order, e.g. 3, 1, 5-7"), pages);
+            if !written(pages) {
+                problem(ui, wrong_pages);
+            }
+            choice(ui, "pdf-without", "", &mut pdf.without, &[
+                ("keep", t("Jen tyhle", "Only these")),
+                ("drop", t("Všechny kromě nich", "All but these")),
+            ]);
+            choice(ui, "pdf-angle", t("Otočit doprava", "Turn to the right"), &mut pdf.angle, &[
+                ("0", "0°"), ("90", "90°"), ("180", "180°"), ("270", "270°"),
+            ]);
+            let turns = pdf.angle != "0";
+            if turns {
+                field(ui, t("Otočit jen stránky (prázdné = všechny)", "Turn only these pages (empty = all)"), &mut pdf.turn);
+                if !written(&pdf.turn) {
+                    problem(ui, wrong_pages);
+                }
+            }
+            written(pages) && (!turns || written(&pdf.turn)) && (turns || !pages.trim().is_empty())
+        }
+        "pdf-number" => {
+            choice(ui, "pdf-number", t("Dole uprostřed", "Bottom centre"), &mut pdf.number, &[
+                ("page", "1"), ("total", "1 / 12"),
+            ]);
+            true
+        }
+        "pdf-mark" => {
+            ui.label(t("Text přes každou stránku", "Text across every page"));
+            ui.add(TextEdit::singleline(&mut pdf.mark).char_limit(100)
+                .hint_text(t("např. KOPIE", "e.g. COPY"))
+                .margin(Margin::symmetric(8, 6)).desired_width(f32::INFINITY));
+            !pdf.mark.trim().is_empty()
+        }
+        "pdf-password" => {
+            choice(ui, "pdf-lock", "", &mut pdf.lock, &[
+                ("add", t("Přidat heslo", "Add a password")),
+                ("remove", t("Odebrat heslo", "Remove it")),
+            ]);
+            let add = pdf.lock == "add";
+            secret_field(ui, "pdf-password", t("Heslo", "Password"), &mut pdf.password);
+            // AES-256 in a PDF reads no more than 127 bytes.
+            let long = pdf.password.len() > 127;
+            if long {
+                problem(ui, t("Heslo je moc dlouhé.", "The password is too long."));
+            }
+            if add {
+                secret_field(ui, "pdf-repeat", t("Heslo znovu", "Password again"), &mut pdf.repeat);
+                if !pdf.repeat.is_empty() && pdf.repeat != pdf.password {
+                    problem(ui, t("Hesla se neshodují.", "The passwords differ."));
+                }
+            }
+            !pdf.password.is_empty() && !long && (!add || pdf.repeat == pdf.password)
+        }
+        _ => true,
+    }
+}
+fn secret_field(ui: &mut Ui, id: &str, label: &str, value: &mut String) {
+    ui.label(label);
+    // Room from the start, so typing leaves no old copies behind.
+    value.reserve(256usize.saturating_sub(value.len()));
+    ui.add(TextEdit::singleline(value).id(Id::new(id)).password(true)
+        .margin(Margin::symmetric(8, 6)).desired_width(f32::INFINITY));
+}
+/// Forgets typed passwords, also the ones which undo in the field remembers.
+fn forget_passwords(ctx: &Context, pdf: &mut PdfForm) {
+    for text in [&mut pdf.password, &mut pdf.repeat] {
+        drop(quant::pdf::Secret::new(std::mem::take(text)));
+    }
+    ctx.data_mut(|data| {
+        for id in ["pdf-password", "pdf-repeat"] {
+            data.remove::<eframe::egui::text_edit::TextEditState>(Id::new(id));
+        }
+    });
+}
+/// The files to merge, in the order they will have. Says whether the order changed.
+fn merge_order(ui: &mut Ui, files: &mut Vec<PathBuf>, en: bool) -> bool {
+    ui.label(tr(en, "Pořadí: přetáhni soubor, nebo ho posuň ↑", "Order: drag a file, or move it up with ↑"));
+    let mut moved = None;
+    for (i, file) in files.iter().enumerate() {
+        ui.horizontal(|ui| {
+            if ui.add_enabled(i > 0, Button::new("↑")).clicked() {
+                moved = Some((i, i - 1));
+            }
+            let name = file.file_name().unwrap_or_default().to_string_lossy();
+            let row = ui.dnd_drag_source(Id::new(("pdf-order", i)), i, |ui| {
+                ui.add(Label::new(format!("{}.  {name}", i + 1)).truncate().selectable(false));
+            }).response.on_hover_text(file.display().to_string());
+            if row.dnd_hover_payload::<usize>().is_some() {
+                ui.painter().rect_stroke(row.rect.expand(3.), 5, Stroke::new(1.0_f32, green()), StrokeKind::Outside);
+            }
+            if let Some(from) = row.dnd_release_payload::<usize>() {
+                moved = Some((*from, i));
+            }
+        });
+    }
+    let Some((from, to)) = moved.filter(|(from, to)| from != to && *from < files.len()) else {
+        return false;
+    };
+    let file = files.remove(from);
+    files.insert(to, file);
+    true
 }
 /// Runs every file. With more of them, each error says which file it belongs to.
 fn batch(
@@ -285,271 +415,6 @@ fn batch(
         }
     }
     (paths, errors.join("; "))
-}
-fn output_text(ui: &mut Ui, s: &str) {
-    if s.is_empty() {
-        return;
-    }
-    Frame::new()
-        .fill(FIELD)
-        .inner_margin(9)
-        .corner_radius(6)
-        .show(ui, |ui| {
-            ui.set_min_width((ui.available_width() - 2.).max(40.));
-            ScrollArea::vertical()
-                .id_salt("output-scroll")
-                .max_height(if controls::compact(ui) { 96. } else { 210. })
-                .show(ui, |ui| {
-                    ui.add(Label::new(s).wrap().selectable(true));
-                });
-        });
-}
-fn result(ui: &mut Ui, en: bool, s: &str) {
-    output_text(ui, s);
-    if !s.is_empty() && action_cell(ui, tr(en, "Kopírovat", "Copy"), false) {
-        copy_value(ui, ui.id().with("copied"), s.to_owned())
-    }
-}
-fn quick(ui: &mut Ui, id: &str, f: &mut Form, en: bool) {
-    let generate = matches!(id, "password" | "uuid" | "draw");
-    if !f.started {
-        f.started = true;
-        f.n = match id {
-            "password" => 20.,
-            "percent" => 10.,
-            _ => 1.,
-        };
-        f.input = match id {
-            "epoch" => chrono::Utc::now().timestamp().to_string(),
-            "percent" => "200".into(),
-            "color" => "#88CCFF".into(),
-            "units" => "1024".into(),
-            _ => String::new(),
-        };
-    }
-    let modes = match id {
-        "case" => "ABC abc Abc",
-        "json" => "Pretty Minify",
-        "lines" => "Unique Trim Sort",
-        "units" => "MB B KB GB TB",
-        "b64" | "urlencode" => "Encode Decode",
-        "hash" => "SHA-256 SHA-512 SHA-1 MD5",
-        "password" => "ABC123! ABC123",
-        _ => "",
-    };
-    let small = controls::compact(ui);
-    let mut edited = false;
-    if !modes.is_empty() {
-        let options: Vec<_> = modes
-            .split_whitespace()
-            .map(|key| {
-                let label = match key {
-                    "Pretty" => tr(en, "Odsadit", "Format"),
-                    "Minify" => tr(en, "Zhustit", "Minify"),
-                    "Unique" => tr(en, "Bez duplicit", "Unique"),
-                    "Trim" => tr(en, "Oříznout", "Trim"),
-                    "Sort" => tr(en, "Seřadit", "Sort"),
-                    "Encode" => tr(en, "Zakódovat", "Encode"),
-                    "Decode" => tr(en, "Dekódovat", "Decode"),
-                    "ABC123!" => tr(en, "Se symboly", "With symbols"),
-                    "ABC123" => tr(en, "Bez symbolů", "No symbols"),
-                    _ => key,
-                };
-                (key.to_owned(), label.to_owned())
-            })
-            .collect();
-        if f.mode.is_empty() {
-            f.mode = options[0].0.clone();
-        }
-        let before = f.mode.clone();
-        choose(ui, id, "", &mut f.mode, &options);
-        edited = before != f.mode;
-    }
-    if !matches!(id, "password" | "uuid") {
-        let hint = match id {
-            "draw" => tr(
-                en,
-                "Každou možnost dej na nový řádek",
-                "Enter one choice per line",
-            ),
-            "json" => tr(en, "Vlož JSON…", "Paste JSON…"),
-            "color" => "#88CCFF / rgb(136, 204, 255)",
-            "percent" => tr(en, "Výchozí hodnota", "Base value"),
-            "epoch" => tr(
-                en,
-                "Unixový čas nebo ISO 8601",
-                "Unix timestamp or ISO 8601",
-            ),
-            "units" => tr(en, "Velikost dat", "Data size"),
-            _ => tr(en, "Sem vlož text…", "Paste text here…"),
-        };
-        let single = matches!(id, "color" | "percent" | "epoch" | "units");
-        if !small {
-            ui.label(
-                RichText::new(if single {
-                    hint
-                } else {
-                    tr(en, "Vstup", "Input")
-                })
-                .font(controls::font(14., true)),
-            );
-        }
-        let edit = if single {
-            TextEdit::singleline(&mut f.input)
-        } else {
-            TextEdit::multiline(&mut f.input).desired_rows(if small { 3 } else { 6 })
-        };
-        let edit = edit
-            .hint_text(hint)
-            .margin(Margin::symmetric(8, 6))
-            .desired_width(f32::INFINITY);
-        if single {
-            edited |= ui.add(edit).changed();
-        } else {
-            ScrollArea::vertical()
-                .id_salt("input-scroll")
-                .max_height(if small { 78. } else { 156. })
-                .show(ui, |ui| {
-                    edited |= ui.add(edit).changed();
-                });
-        }
-    }
-    let old_number = f.n;
-    if id == "color" {
-        let mut c = rgb(&f.input).unwrap_or_default();
-        ui.spacing_mut().interact_size = vec2(
-            ui.available_width(),
-            if controls::compact(ui) { 46. } else { 98. },
-        );
-        if popup::color_button(ui, "color", &mut c) {
-            edited = true;
-            f.input = hex(c)
-        }
-        ui.spacing_mut().interact_size = vec2(40., if controls::compact(ui) { 30. } else { 40. });
-    }
-    if generate || id == "percent" {
-        if id == "percent" {
-            let (_, r) = controls::row(
-                ui,
-                tr(en, "Procenta", "Percentage"),
-                "",
-                controls::width(ui),
-                true,
-            );
-            controls::place(
-                ui,
-                r,
-                DragValue::new(&mut f.n)
-                    .range(-10000.0..=10000.0)
-                    .speed(0.1)
-                    .suffix(" %"),
-            );
-        } else {
-            let mut n = f.n as i32;
-            let pass = id == "password";
-            controls::number(
-                ui,
-                if pass {
-                    tr(en, "Délka", "Length")
-                } else {
-                    tr(en, "Počet", "Count")
-                },
-                &mut n,
-                if pass { 8 } else { 1 },
-                if pass { 256 } else { 100 },
-            );
-            f.n = n as f64;
-        }
-    }
-    if generate || id == "percent" {
-        ui.add_space(if controls::compact(ui) { 7. } else { 14. });
-    }
-    if edited || old_number != f.n {
-        f.copied = None;
-        if generate {
-            f.output.clear();
-        }
-    }
-    let changed = !generate
-        || ui
-            .add_enabled_ui(id != "draw" || !f.input.trim().is_empty(), |ui| {
-                primary(
-                    ui,
-                    if id == "draw" {
-                        tr(en, "Vylosovat", "Draw")
-                    } else {
-                        tr(en, "Vygenerovat", "Generate")
-                    },
-                )
-            })
-            .inner;
-    if changed {
-        if generate {
-            f.copied = None;
-        }
-        if !generate && f.input.is_empty() && id != "count" {
-            f.output.clear();
-        } else if let Some(result) = transform(id, &f.input, &f.mode, f.n, en) {
-            f.output = result;
-        } else {
-            f.output.clear();
-            ui.colored_label(
-                RED,
-                match id {
-                    "json" => tr(
-                        en,
-                        "Neplatný JSON. Zkontroluj uvozovky a čárky.",
-                        "Invalid JSON. Check quotes and commas.",
-                    ),
-                    "color" => tr(en, "Zadej HEX nebo RGB.", "Enter HEX or RGB."),
-                    "units" | "percent" => {
-                        tr(en, "Zkontroluj číselnou hodnotu.", "Check the number.")
-                    }
-                    _ => tr(en, "Zkontroluj vstup.", "Check the input."),
-                },
-            );
-        }
-    }
-    if generate && f.output.is_empty() {
-        return;
-    }
-    if !small && !f.output.is_empty() {
-        ui.label(RichText::new(tr(en, "Výsledek", "Result")).font(controls::font(14., true)));
-    }
-    output_text(ui, &f.output);
-    let copied = f
-        .copied
-        .is_some_and(|t| t.elapsed() < Duration::from_secs(1));
-    ui.columns(2, |cols| {
-        if cols[0]
-            .add_enabled_ui(!f.output.is_empty(), |ui| {
-                action_cell(
-                    ui,
-                    if copied {
-                        tr(en, "Zkopírováno", "Copied")
-                    } else {
-                        tr(en, "Kopírovat", "Copy")
-                    },
-                    !generate,
-                )
-            })
-            .inner
-        {
-            cols[0].ctx().copy_text(f.output.clone());
-            f.copied = Some(Instant::now());
-            cols[0].ctx().request_repaint_after(Duration::from_secs(1));
-        }
-        if cols[1]
-            .add_enabled_ui(!f.input.is_empty() || !f.output.is_empty(), |ui| {
-                action_cell(ui, tr(en, "Vymazat", "Clear"), false)
-            })
-            .inner
-        {
-            f.input.clear();
-            f.output.clear();
-            f.copied = None;
-        }
-    });
 }
 fn clock(ui: &mut Ui, c: &mut Clock, count: bool, en: bool) {
     let small = controls::compact(ui);
@@ -595,13 +460,15 @@ fn clock(ui: &mut Ui, c: &mut Clock, count: bool, en: bool) {
     } else {
         elapsed
     };
-    let s = format!(
-        "{:02}:{:02}:{:02}.{:02}",
-        d.as_secs() / 3600,
-        d.as_secs() / 60 % 60,
-        d.as_secs() % 60,
-        d.subsec_millis() / 10
-    );
+    let whole = if count { Duration::from_secs(d.as_millis().div_ceil(1000) as u64) } else { d };
+    let (hours, minutes) = (whole.as_secs() / 3600, whole.as_secs() / 60 % 60);
+    let mut s = format!("{minutes:02}:{:02}", whole.as_secs() % 60);
+    if hours > 0 {
+        s = format!("{hours}:{s}");
+    }
+    if !count {
+        s += &format!(".{:02}", d.subsec_millis() / 10);
+    }
     let w = ui.available_width();
     let height = if small {
         if count {
@@ -616,8 +483,8 @@ fn clock(ui: &mut Ui, c: &mut Clock, count: bool, en: bool) {
     ui.painter().rect(
         r,
         12,
-        if small { PANEL } else { BG },
-        Stroke::new(1.0_f32, LINE),
+        FIELD,
+        Stroke::NONE,
         StrokeKind::Inside,
     );
     let progress = if count {
@@ -627,17 +494,14 @@ fn clock(ui: &mut Ui, c: &mut Clock, count: bool, en: bool) {
     };
     let c0 = r.center();
     let color = if count && d.is_zero() { green() } else { TEXT };
-    let size = (w * 0.132)
-        .min(if small { 40. } else { 82. })
+    let size = (w * 0.15)
+        .min(if small { 44. } else { 96. })
         .min(height * 0.4);
     let step = size * 0.59;
-    let mut x = c0.x - step * 4.75;
+    let wide = |ch: char| if ch.is_ascii_digit() { step } else { step * 0.5 };
+    let mut x = c0.x - s.chars().map(wide).sum::<f32>() / 2.;
     for ch in s.chars() {
-        let dx = if ch.is_ascii_digit() {
-            step
-        } else {
-            step * 0.5
-        };
+        let dx = wide(ch);
         ui.painter().text(
             pos2(x + dx / 2., c0.y - height * 0.035),
             Align2::CENTER_CENTER,
@@ -779,7 +643,7 @@ fn studio(ui: &mut Ui, id: &str, f: &mut Form, en: bool) {
         let y = lum(c[1]);
         let ratio = (x.max(y) + 0.05) / (x.min(y) + 0.05);
         let r = ui
-            .allocate_space(vec2(ui.available_width(), if small { 134. } else { 270. }))
+            .allocate_space(vec2(ui.available_width(), if small { 120. } else { 220. }))
             .1;
         ui.painter().rect(
             r,
@@ -795,44 +659,69 @@ fn studio(ui: &mut Ui, id: &str, f: &mut Form, en: bool) {
             controls::font(if small { 58. } else { 94. }, true),
             paint(c[0]),
         );
-        let grade = if ratio >= 7. {
-            "AAA"
+        let (grade, meaning) = if ratio >= 7. {
+            ("AAA", tr(en, "Výborné. Čitelný je i malý text.", "Very good. Even small text is easy to read."))
         } else if ratio >= 4.5 {
-            "AA"
+            ("AA", tr(en, "Dobré. Stačí pro běžný text.", "Good. Enough for normal text."))
         } else if ratio >= 3. {
-            tr(en, "AA · velký text", "AA · large text")
+            ("AA", tr(en, "Jen pro velký text a ikony.", "Only for large text and icons."))
         } else {
-            tr(en, "Nízký kontrast", "Low contrast")
+            ("–", tr(en, "Špatně čitelné. Zvol větší rozdíl barev.", "Hard to read. Pick colours further apart."))
         };
         ui.painter().text(
             r.center() + vec2(0., if small { 42. } else { 73. }),
             Align2::CENTER_CENTER,
-            format!("{ratio:.2} : 1   ·   {grade}"),
-            controls::font(if small { 15. } else { 20. }, true),
-            if lum(c[1]) > 0.18 { BG } else { TEXT },
+            tr(en, "Takhle vypadá tvůj text", "This is how your text looks"),
+            controls::font(if small { 13. } else { 17. }, false),
+            paint(c[0]),
         );
+        pieces::value_rows(ui, en, &[
+            (tr(en, "Kontrast", "Contrast"), format!("{ratio:.2} : 1")),
+            ("WCAG", grade.to_owned()),
+        ]);
+        ui.label(RichText::new(meaning).font(controls::font(if small { 12. } else { 14. }, true)));
     } else if id == "shades" {
-        ui.horizontal_wrapped(|ui| {
-            for i in -5..=5 {
-                let color = c[0].map(|x| {
-                    (x as f32 + (if i < 0 { 0. } else { 255. } - x as f32) * (i as f32).abs() / 6.)
-                        as u8
-                });
-                if ui
-                    .add(
-                        Button::new(RichText::new(hex(color)).color(if lum(color) > 0.18 {
-                            BG
-                        } else {
-                            TEXT
-                        }))
-                        .fill(paint(color)),
-                    )
-                    .clicked()
-                {
-                    copy_value(ui, copy_id, hex(color))
-                }
+        // One strip from dark to light. A click copies a shade.
+        let strip = ui.allocate_space(vec2(ui.available_width(), if small { 84. } else { 190. })).1;
+        let width = strip.width() / 11.;
+        let mut codes = Vec::new();
+        for i in -5..=5 {
+            let color = c[0].map(|x| {
+                (x as f32 + (if i < 0 { 0. } else { 255. } - x as f32) * (i as f32).abs() / 6.) as u8
+            });
+            let left = strip.left() + (i + 5) as f32 * width;
+            let shade = Rect::from_min_size(pos2(left, strip.top()), vec2(width, strip.height()));
+            let response = ui
+                .interact(shade, ui.id().with(("shade", i)), Sense::click())
+                .on_hover_cursor(CursorIcon::PointingHand);
+            let over = controls::hover(ui.ctx(), response.id, response.hovered());
+            let corners = CornerRadius {
+                nw: if i == -5 { 10 } else { 0 },
+                sw: if i == -5 { 10 } else { 0 },
+                ne: if i == 5 { 10 } else { 0 },
+                se: if i == 5 { 10 } else { 0 },
+            };
+            ui.painter().rect_filled(shade.expand2(vec2(0., 3. * over)), corners, paint(color));
+            let code = ui.painter().layout_no_wrap(
+                hex(color)[1..].into(),
+                controls::font(if small { 9.5 } else { 11.5 }, true),
+                if lum(color) > 0.18 { BG } else { TEXT },
+            );
+            // Narrow shades have their codes on two levels, side by side they would touch.
+            let up = if width > 52. { 18. } else if i % 2 == 0 { 12. } else { 27. };
+            let half = code.size().x / 2.;
+            let x = shade.center().x.clamp(strip.left() + half + 3., strip.right() - half - 3.);
+            codes.push((pos2(x, strip.bottom() - up) - code.size() / 2., code));
+            controls::tooltip(&response, &hex(color));
+            if response.clicked() {
+                copy_value(ui, copy_id, hex(color))
             }
-        });
+        }
+        // Drawn last, or the next shade would cover the end of a code.
+        for (at, code) in codes {
+            ui.painter().galley(at, code, TEXT);
+        }
+        controls::hint(ui, tr(en, "Kliknutím zkopíruješ odstín.", "Click a shade to copy it."));
     } else {
         controls::number(ui, tr(en, "Úhel (°)", "Angle (°)"), &mut f.angle, 0, 360);
         let r = ui
@@ -855,16 +744,8 @@ fn studio(ui: &mut Ui, id: &str, f: &mut Form, en: bool) {
         mesh.add_triangle(0, 1, 2);
         mesh.add_triangle(1, 2, 3);
         ui.painter().add(mesh);
-        result(
-            ui,
-            en,
-            &format!(
-                "linear-gradient({}deg, {}, {})",
-                f.angle,
-                hex(c[0]),
-                hex(c[1])
-            ),
-        );
+        let css = format!("linear-gradient({}deg, {}, {})", f.angle, hex(c[0]), hex(c[1]));
+        pieces::value_rows(ui, en, &[("CSS", css)]);
     }
     copy_feedback(ui, en);
 }
@@ -1526,6 +1407,39 @@ impl App {
             self.isolate.ui(ui, en);
             return;
         }
+        if ty == "upscale" {
+            self.upscale.ui(ui, en, &self.p.folder);
+            return;
+        }
+        if ty == "ontop" {
+            self.key_row(ui, tr(en, "Přepnout aktivní okno", "Switch the active window"), 12);
+            self.ontop.ui(ui, en, self.a.hwnd != 0);
+            return;
+        }
+        if ty == "awake" {
+            self.awake.ui(ui, en);
+            return;
+        }
+        if ty == "rename" {
+            self.rename.ui(ui, en);
+            return;
+        }
+        if ty == "inuse" {
+            self.inuse.ui(ui, en);
+            return;
+        }
+        if ty == "ruler" {
+            self.ruler.ui(ui, en, &self.a);
+            return;
+        }
+        if ty == "setup" {
+            self.setup.ui(ui, en);
+            return;
+        }
+        if ty == "vpn" {
+            self.vpn.ui(ui, en);
+            return;
+        }
         if ty == "sorter" {
             self.sorter_ui(ui);
             return;
@@ -1629,7 +1543,6 @@ impl App {
                 MUTED,
             );
         }
-        let upload = self.icons.get("upload").map(|tex| tex.id());
         let f = &mut self.tool;
         if ty == "limiter" {
             return self.limiter.ui(ui, en, &mut self.p.limit);
@@ -1649,7 +1562,7 @@ impl App {
                     self.key_row(ui, "Reset", 8);
                 }
             } else {
-                quick(ui, id, f, en)
+                quick::ui(ui, id, f, en)
             }
             return;
         }
@@ -1737,63 +1650,13 @@ impl App {
             } else {
                 let tall =
                     ty == "finder" || (!multi && t["options"].is_null() && t["number"].is_null());
-                let height = if small || short {
-                    if ty == "finder" {
-                        230.
-                    } else if tall {
-                        127.
-                    } else {
-                        if multi { 60. } else { 74. }
-                    }
-                } else {
-                    if ty == "finder" {
-                        (ui.available_height() - 32.).clamp(210., 482.)
-                    } else if tall {
-                        240.
-                    } else {
-                        166.
-                    }
+                let height = match (small || short, tall) {
+                    (true, true) => 127.,
+                    (true, false) if multi => 60.,
+                    (true, false) => 74.,
+                    (false, true) => 240.,
+                    (false, false) => 166.,
                 };
-                let (zone, resp) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
-                let glow = controls::hover(
-                    ui.ctx(),
-                    resp.id.with("over"),
-                    resp.hovered() || ui.input(|i| !i.raw.hovered_files.is_empty()),
-                );
-                ui.painter().rect(
-                    zone,
-                    11,
-                    FIELD.lerp_to_gamma(LINE, glow),
-                    Stroke::new(
-                        1.0_f32,
-                        Color32::from_rgb(62, 63, 72).lerp_to_gamma(green(), glow),
-                    ),
-                    StrokeKind::Inside,
-                );
-                let center = height > 99.;
-                let icon = if center {
-                    zone.center() - vec2(0., if small { 26. } else { 33. })
-                } else {
-                    zone.left_center() + vec2(25., 0.)
-                };
-                if let Some(tex) = upload {
-                    ui.painter().image(
-                        tex,
-                        Rect::from_center_size(
-                            icon,
-                            Vec2::splat(if !center {
-                                19.
-                            } else if small {
-                                24.
-                            } else {
-                                31.
-                            }),
-                        ),
-                        Rect::from_min_max(Pos2::ZERO, pos2(1., 1.)),
-                        TEXT,
-                    );
-                }
                 let desc = t["formats"].as_str().unwrap_or(if multi {
                     tr(
                         en,
@@ -1803,53 +1666,18 @@ impl App {
                 } else {
                     "PNG, JPG, WebP, BMP, GIF"
                 });
-                let start = if center {
-                    zone.center() + vec2(0., 9.)
+                let title = if ty == "finder" {
+                    tr(
+                        en,
+                        "Vybrat nebo přetáhnout obrázek",
+                        "Select or drop an image",
+                    )
+                } else if multi {
+                    tr(en, "Vybrat nebo přetáhnout soubory", "Select or drop files")
                 } else {
-                    zone.left_center() + vec2(46., -10.)
+                    tr(en, "Vybrat nebo přetáhnout soubor", "Select or drop a file")
                 };
-                for (i, title) in [
-                    if ty == "finder" {
-                        tr(
-                            en,
-                            "Vybrat nebo přetáhnout obrázek",
-                            "Select or drop an image",
-                        )
-                    } else if multi {
-                        tr(en, "Vybrat nebo přetáhnout soubory", "Select or drop files")
-                    } else {
-                        tr(en, "Vybrat nebo přetáhnout soubor", "Select or drop a file")
-                    },
-                    desc,
-                ]
-                .iter()
-                .enumerate()
-                {
-                    let col = if i == 0 { TEXT } else { MUTED };
-                    let g = controls::single_line(
-                        ui,
-                        title,
-                        controls::font(
-                            if i == 0 {
-                                if small { 13. } else { 17. }
-                            } else if small {
-                                12.
-                            } else {
-                                14.
-                            },
-                            i == 0,
-                        ),
-                        col,
-                        zone.width() - if center { 20. } else { 54. },
-                    );
-                    let at = start
-                        + vec2(
-                            if center { -g.size().x / 2. } else { 0. },
-                            i as f32 * if small { 21. } else { 25. } - g.size().y / 2.,
-                        );
-                    ui.painter().galley(at, g, col);
-                }
-                pick = resp.on_hover_cursor(CursorIcon::PointingHand).clicked();
+                pick = pieces::drop_zone(ui, height, title, desc).clicked();
             }
             if pick {
                 let dialog = rfd::FileDialog::new();
@@ -1953,6 +1781,7 @@ impl App {
         let fmts = if id == "mega" { shared_formats(&f.files) } else { "" };
         let mut cut = None;
         let mixed = multi && actions.is_empty() && fmts.is_empty();
+        let mut ready = true;
         if mixed {
             ui.colored_label(
                 RED,
@@ -1967,16 +1796,27 @@ impl App {
             if !options.iter().any(|(key, _)| key == option) {
                 *option = options[0].0.clone();
             }
-            choose(ui, "paper", tr(en, "Akce", "Action"), option, &options);
+            ui.label(RichText::new(tr(en, "Akce", "Action")).strong());
+            action_grid(ui, option, &shared_actions(&[], en), &options);
+            if option != "pdf-password" && !(f.pdf.password.is_empty() && f.pdf.repeat.is_empty()) {
+                forget_passwords(ui.ctx(), &mut f.pdf);
+            }
+            ready = pdf_fields(ui, option, &mut f.pages, &mut f.pdf, en);
+            if option == "pdf-merge" && merge_order(ui, &mut f.files, en) {
+                self.paths.clear();
+            }
             if option == "compress-pdf" {
                 if f.pdf_dpi == 0 { f.pdf_dpi = 150; }
                 ui.add(Slider::new(&mut f.pdf_dpi, 72..=300).suffix(" DPI")
                     .text(tr(en, "Kvalita obrázků", "Image quality")));
             }
-            ui.horizontal_wrapped(|ui| {
+            // Only the programs which the chosen action needs.
+            if option == "to-pdf" {
                 ui.hyperlink_to("LibreOffice", "https://www.libreoffice.org/download/download-libreoffice/");
+            }
+            if option == "compress-pdf" {
                 ui.hyperlink_to("Ghostscript", "https://www.ghostscript.com/releases/gsdnld.html");
-            });
+            }
         } else if multi {
             combo(ui, tr(en, "Formát", "Format"), option, fmts);
             if f.quality.is_empty() {
@@ -2045,6 +1885,16 @@ impl App {
         if *option != original_option || f.quality != original_quality {
             self.paths.clear();
         }
+        // Stays after the message is closed.
+        f.sign_in |= engine::wants_sign_in(&self.notice);
+        if id.starts_with("yt") && (self.p.firefox || f.sign_in) {
+            controls::switch(ui, &mut self.p.firefox, tr(en, "Použít přihlášení k YouTube z Firefoxu", "Use the YouTube sign-in from Firefox"));
+            ui.label(RichText::new(tr(
+                en,
+                "Přihlas se na YouTube ve Firefoxu. Stahování pak běží pod tvým účtem a YouTube může účet při mnoha videích omezit.",
+                "Sign in to YouTube in Firefox. Downloads then run under your account, and YouTube may limit an account that loads many videos.",
+            )).color(MUTED).size(if controls::compact(ui) { 12. } else { 13. }));
+        }
         if invalid {
             ui.colored_label(
                 RED,
@@ -2054,43 +1904,24 @@ impl App {
                     "Check the link and selected platform.",
                 ),
             );
-        } else if !(matches!(id, "frame" | "cut") && !f.files.is_empty())
-            && let Some(hint) = t["hint"].as_str()
-        {
-            ui.label(
-                RichText::new(hint)
-                    .color(MUTED)
-                    .size(if controls::compact(ui) { 12. } else { 13. }),
-            );
         }
-        if controls::compact(ui) && self.paths.is_empty() {
-            let spare = ui.available_height() - 44.;
-            if spare > 0. {
-                ui.add_space(spare);
-            }
-        }
+        let hint = t["hint"].as_str().filter(|_| !(invalid || matches!(id, "frame" | "cut") && !f.files.is_empty()
+            // The other PDF actions need no extra program.
+            || id == "paper" && !matches!(option.as_str(), "to-pdf" | "compress-pdf")));
         let covering = id == "frame" && f.frame.cover;
-        let start = ui
-            .add_enabled_ui(
-                !self.busy
-                    && (!covering || (!f.frame.areas.is_empty() && f.frame.drag.is_none()))
-                    && !invalid
-                    && !mixed
-                    && (ty != "cut" || cut.is_some())
-                    && if file {
-                        !f.files.is_empty()
-                    } else {
-                        !f.input.trim().is_empty()
-                    },
-                |ui| {
-                    primary(
-                        ui,
-                        if covering { tr(en, "Uložit zakrytou kopii", "Save covered copy") }
-                        else { t["action"].as_str().unwrap_or(tr(en, "Převést", "Convert")) },
-                    )
-                },
-            )
-            .inner;
+        let ready = !self.busy
+            && (!covering || (!f.frame.areas.is_empty() && f.frame.drag.is_none()))
+            && !invalid
+            && !mixed
+            && ready
+            && (ty != "cut" || cut.is_some())
+            && if file { !f.files.is_empty() } else { !f.input.trim().is_empty() };
+        let action = if covering {
+            tr(en, "Uložit zakrytou kopii", "Save covered copy")
+        } else {
+            t["action"].as_str().unwrap_or(tr(en, "Převést", "Convert"))
+        };
+        let start = pieces::finish(ui, hint.unwrap_or(""), action, ready);
         if start {
             let sources = if file {
                 f.files
@@ -2109,14 +1940,30 @@ impl App {
                 format!("{}:{}", option, f.quality)
             } else if id == "paper" && option == "compress-pdf" {
                 format!("compress-pdf:{}", f.pdf_dpi)
+            } else if id == "paper" && option == "pdf-pages" {
+                // The list of pages to turn is only shown with an angle.
+                let turn = if f.pdf.angle == "0" { "" } else { &f.pdf.turn };
+                format!("pdf-pages:{}:{}:{}:{turn}", f.pdf.without, f.pdf.angle, f.pages)
+            } else if id == "paper" && option == "pdf-number" {
+                format!("pdf-number:{}", f.pdf.number)
+            } else if id == "paper" && option == "pdf-mark" {
+                format!("pdf-mark:{}", f.pdf.mark)
             } else {
                 option.clone()
             };
             let output = self.p.folder.clone();
+            // Taken out of the window as soon as the work starts.
+            let secret = (kind == "paper" && option == "pdf-password").then(|| {
+                let secret = quant::pdf::Secret::new(std::mem::take(&mut f.pdf.password));
+                let add = f.pdf.lock == "add";
+                forget_passwords(ui.ctx(), &mut f.pdf);
+                (secret, add)
+            });
             let combine = f.combine_pdf;
             let paper = f.paper.clone();
             let orientation = f.orientation.clone();
             let quality = if id == "paper" { "high".to_owned() } else { f.quality.clone() };
+            engine::FIREFOX.store(self.p.firefox, std::sync::atomic::Ordering::Relaxed);
             self.work(move |cancel| {
                 let export_pdf = |inputs: &[String]| {
                     quant::mega::images_to_pdf(inputs, &quality, &paper, &orientation, &output, cancel)
@@ -2129,7 +1976,25 @@ impl App {
                         Err(e) => (vec![], e),
                     };
                 }
+                if kind == "paper" && option == "pdf-merge" {
+                    return match quant::document::merge(&sources, &output, cancel) {
+                        Ok(path) => (vec![path], String::new()),
+                        Err((file, e)) => {
+                            let text = quant::document::explain(en, &e)
+                                .map_or_else(|| record::message(en, &e), Into::into);
+                            let file = file.map(|name| format!("{name}: ")).unwrap_or_default();
+                            (vec![], file + &text)
+                        }
+                    };
+                }
                 batch(sources, cancel, |source| {
+                    if let Some((secret, add)) = &secret {
+                        return quant::document::password(&source, secret, *add, &output, cancel)
+                            .map(|path| vec![path])
+                            .map_err(|e| {
+                                quant::document::explain(en, &e).map_or_else(|| record::message(en, &e), Into::into)
+                            });
+                    }
                     if image_pdf {
                         return export_pdf(&[source]);
                     }
@@ -2226,10 +2091,11 @@ mod tests {
             let list = shared_actions(&files(s), true);
             list.into_iter().map(|(key, _)| key).collect::<Vec<_>>()
         };
-        assert_eq!(actions("a.pdf b.PDF"), ["pdf-png", "ocr-pdf", "compress-pdf"]);
+        assert_eq!(actions("a.pdf b.PDF"), ["pdf-png", "ocr-pdf", "compress-pdf", "pdf-pages", "pdf-merge", "pdf-password", "pdf-number", "pdf-mark"]);
+        assert_eq!(actions("a.pdf"), ["pdf-png", "ocr-pdf", "compress-pdf", "pdf-pages", "pdf-password", "pdf-number", "pdf-mark"]);
         assert_eq!(actions("a.docx b.png"), ["to-pdf"]);
         assert!(actions("a.pdf b.docx").is_empty());
-        assert_eq!(shared_actions(&[], true).len(), 4);
+        assert_eq!(shared_actions(&[], true).len(), 9);
         assert!(shared_formats(&files("a.png b.JPG")).starts_with("png jpg webp"));
         assert_eq!(shared_formats(&files("a.mp4 b.mp3")), shared_formats(&files("b.mp3")));
         assert_eq!(shared_formats(&files("b.mp3 a.mp4")), shared_formats(&files("b.mp3")));
@@ -2315,41 +2181,17 @@ mod tests {
                 "{\n  \"b\": [\n    1,\n    {}\n  ],\n  \"a\": null\n}",
             ),
             ("urlencode", "x& y", "Encode", 0., "x%26%20y"),
-            ("color", "255,0,9", "", 0., "#FF0009 · rgb(255, 0, 9)"),
-            (
-                "percent",
-                "300",
-                "",
-                1.,
-                "1 % → 3\nDiscounted → 297\nIncreased → 303",
-            ),
         ] {
             assert_eq!(transform(id, s, m, n, true).unwrap(), out, "{}", id)
         }
         assert_eq!(transform("password", "", "", 18., true).unwrap().len(), 18);
-        assert!(
-            transform("epoch", "0", "", 0., true)
-                .unwrap()
-                .contains("1970")
-        );
-        assert!(
-            transform("units", "1", "MB", 0., true)
-                .unwrap()
-                .contains("1000 KB")
-        );
         // Six characters can be a HEX color or a short RGB list.
         assert_eq!(rgb("10,0,0"), Some([10, 0, 0]));
         assert_eq!(rgb("#0a0b0c"), Some([10, 11, 12]));
         assert_eq!(rgb("zzzzzz"), None);
-        let bytes = transform("units", "4.1", "GB", 0., true).unwrap();
-        assert!(bytes.starts_with("4100000000 B\n4100000 KB\n4100 MB\n4.1 GB\n"), "{bytes}");
         assert!(transform("b64", "??", "Decode", 0., true).is_none());
         // Mail and certificates wrap Base64, and copied text often ends with a new line.
         assert_eq!(transform("b64", " aGVs\r\nbG8=\n", "Decode", 0., true).unwrap(), "hello");
-        assert_eq!(
-            transform("epoch", " 1700000000\n", "", 0., true),
-            transform("epoch", "1700000000", "", 0., true)
-        );
         assert!(transform("json", "{\"a\":1,}", "Pretty", 0., true).is_none());
     }
 }

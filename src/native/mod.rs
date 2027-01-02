@@ -575,11 +575,26 @@ impl Rec {
 /// Most memory one recording may hold while the disk is behind. This is about
 /// 13 s at the highest bitrate and minutes at the usual ones.
 const BACKLOG: usize = 256 * 1024 * 1024;
+/// Free space at which a recording ends. Without room for the index at the end
+/// the whole file could not be played.
+const RESERVE: u64 = 256 * 1024 * 1024;
+fn free_space(folder: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let path: Vec<u16> = folder.as_os_str().encode_wide().chain([0]).collect();
+    let mut free = 0;
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(path.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut())
+    };
+    (ok != 0).then_some(free)
+}
 /// Bytes captured but not written yet: in the channel and in Media Foundation.
 #[derive(Default)]
 struct Backlog {
     channel: AtomicUsize,
     sink: AtomicUsize,
+    /// The recording ended because the disk is almost full.
+    full: AtomicBool,
 }
 /// A manual recording, written on its own thread as the frames arrive. The
 /// file keeps a .part suffix until it is complete.
@@ -593,6 +608,16 @@ struct Recorder {
 }
 impl Recorder {
     fn start(folder: PathBuf, cfg: Options, size: (u32, u32), hevc: bool, origin: u64) -> Self {
+        Self::start_on(free_space, folder, cfg, size, hevc, origin)
+    }
+    fn start_on(
+        space: impl Fn(&Path) -> Option<u64> + Send + 'static,
+        folder: PathBuf,
+        cfg: Options,
+        size: (u32, u32),
+        hevc: bool,
+        origin: u64,
+    ) -> Self {
         let (tx, rx) = mpsc::channel::<Rec>();
         let backlog = Arc::new(Backlog::default());
         let load = backlog.clone();
@@ -615,10 +640,19 @@ impl Recorder {
                 fs::create_dir_all(&folder).map_err(err)?;
                 let mut sink = None::<Sink>;
                 let mut end = origin;
+                // Time of the picture before which the disk is looked at again.
+                let mut look = 0;
                 for msg in rx {
                     let bytes = msg.bytes();
                     match msg {
                         Rec::Video(f) => {
+                            if f.ms >= look {
+                                look = f.ms + 1000;
+                                if space(&folder).is_some_and(|free| free < RESERVE) {
+                                    load.full.store(true, Ordering::Relaxed);
+                                    break;
+                                }
+                            }
                             if sink.is_none() {
                                 sink = Some(Sink::create(
                                     &part,
@@ -643,7 +677,12 @@ impl Recorder {
                         .store(sink.as_ref().map_or(0, |s| s.backlog), Ordering::Relaxed);
                     load.channel.fetch_sub(bytes, Ordering::Relaxed);
                 }
-                sink.ok_or("warming")?.finish(end)?;
+                let missing = if load.full.load(Ordering::Relaxed) {
+                    "diskFull"
+                } else {
+                    "warming"
+                };
+                sink.ok_or(missing)?.finish(end)?;
                 fs::rename(&part, &target).map_err(err)?;
                 Ok(target)
             })();
@@ -692,13 +731,23 @@ impl Recorder {
         }
         let hub = h.clone();
         let done = self.done;
+        let load = self.backlog;
         thread::spawn(move || {
             let result = done.join().unwrap_or_else(|_| Err("writeFailed".into()));
             super::report_save(&hub, &result);
+            let full = load.full.load(Ordering::Relaxed);
+            if full && result.is_ok() {
+                super::report_save(&hub, &Err("diskFull".into()));
+            }
             let mut s = hub.0.lock().unwrap();
             s.saving -= 1;
             match result {
-                Ok(path) => s.saved = Some(path),
+                Ok(path) => {
+                    s.saved = Some(path);
+                    if full {
+                        s.error = "diskFull".into();
+                    }
+                }
                 Err(msg) => s.error = msg,
             }
         });
@@ -737,6 +786,8 @@ fn frame_clock(tick: u64, elapsed: Duration, fps: u64) -> (u64, u64) {
     (slot, slot * 1000 / fps)
 }
 
+/// This long without a look at the screen, in ms, means that the PC slept.
+const PAUSE: u64 = 10_000;
 /// Replay buffer and manual recording from one capture and one encoder.
 /// `test` > 0 uses generated frames of that width and a generated tone.
 pub(super) fn run(
@@ -831,6 +882,7 @@ pub(super) fn run(
             });
         }
     };
+    let mut last = 0;
     let result = (|| {
         let mut last_key = None;
         let mut tick = 0u64;
@@ -843,6 +895,16 @@ pub(super) fn run(
                 return Err("Audio".into());
             }
             let (slot, ms) = frame_clock(tick, start.elapsed(), fps);
+            // The file would hold the whole sleep: a still picture and hours of
+            // silence, made in memory at once. End it at its last picture, a
+            // running recording then goes on in a new file.
+            if ms.saturating_sub(last) > PAUSE {
+                if let Some(r) = recorder.take() {
+                    r.close(h, last);
+                }
+                ring = Ring::default();
+            }
+            last = ms;
             let (secs, cap, replay, recording, constant_fps, step) = {
                 let s = h.0.lock().unwrap();
                 (
@@ -915,7 +977,8 @@ pub(super) fn run(
                 && !failed
             {
                 let a = audio.lock().unwrap();
-                if a.next > r.audio_at {
+                // After a sleep the sound may be there before the gap is noticed.
+                if a.next > r.audio_at && a.next - r.audio_at <= PAUSE {
                     let block = pcm(&a.packets, r.audio_at, a.next);
                     r.audio_at = a.next;
                     failed = !r.push(Rec::Audio(block));
@@ -962,7 +1025,12 @@ pub(super) fn run(
             );
         }
     })();
-    let end = start.elapsed().as_millis() as u64;
+    let mut end = start.elapsed().as_millis() as u64;
+    // Capture also fails when the PC wakes to the lock screen.
+    // The last picture may be a moment ahead of the clock.
+    if end.saturating_sub(last) > PAUSE {
+        (end, ring) = (last, Ring::default());
+    }
     // A display mode change may interrupt the capture just as the key is
     // pressed. Finish the request and the recording from the intact frames.
     if let Some(r) = recorder.take() {
@@ -1106,6 +1174,44 @@ mod tests {
         assert!(recorder.push(frame(0)));
         recorder.backlog.sink.store(BACKLOG, Ordering::Relaxed);
         assert!(!recorder.push(frame(1)) && recorder.behind);
+    }
+    #[test]
+    #[ignore = "Uses synthetic frames and the Windows encoder"]
+    fn a_full_disk_ends_the_recording_and_keeps_it() {
+        let cfg = Options {
+            encoder: "cpu".into(),
+            fps: 30,
+            ..Default::default()
+        };
+        let mut encoder = Encoder::open(&cfg, 640).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        // The disk is almost full from the second look on.
+        let looks = AtomicUsize::new(0);
+        let space = move |_: &Path| match looks.fetch_add(1, Ordering::Relaxed) {
+            0 => Some(u64::MAX),
+            _ => Some(RESERVE - 1),
+        };
+        let mut recorder = Recorder::start_on(space, dir.path().into(), cfg, (640, 360), false, 0);
+        for ms in [0, 500, 1000, 1500] {
+            assert!(encoder.frame(ms % 1000 == 0, true, ms).unwrap());
+            while let Some(frame) = encoder.packet() {
+                // The last ones may find the recording closed already.
+                recorder.push(Rec::Video(frame));
+            }
+        }
+        let hub = Hub::default();
+        recorder.close(&hub, 1500);
+        let until = Instant::now() + Duration::from_secs(20);
+        while hub.view().saving > 0 && Instant::now() < until {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(hub.view().error, "diskFull");
+        let path = hub.0.lock().unwrap().saved.clone().expect("the file is kept");
+        assert!(fs::metadata(path).unwrap().len() > 0);
+    }
+    #[test]
+    fn free_space_of_a_real_folder_is_known() {
+        assert!(free_space(&std::env::temp_dir()).is_some_and(|free| free > 0));
     }
     #[test]
     fn unwritten_counts_only_what_the_file_is_missing() {
@@ -1306,6 +1412,49 @@ mod tests {
         for stream in streams {
             let duration: f64 = stream["duration"].as_str().unwrap().parse().unwrap();
             assert!((duration - 2.2).abs() < 0.1, "{v}");
+        }
+    }
+
+    #[test]
+    #[ignore = "Uses synthetic frames and the Windows encoder"]
+    fn a_sleeping_pc_ends_the_file_and_starts_a_new_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = Options {
+            encoder: "cpu".into(),
+            fps: 30,
+            ..Default::default()
+        };
+        let hub = Hub::default();
+        {
+            let mut s = hub.0.lock().unwrap();
+            (s.cfg, s.folder, s.recording) = (cfg.clone(), dir.path().into(), true);
+        }
+        let mut looks = 0;
+        run(&hub, &cfg, 640, || {
+            looks += 1;
+            if looks == 60 {
+                thread::sleep(Duration::from_millis(PAUSE + 2000));
+            }
+            looks == 120
+        })
+        .unwrap();
+        let until = Instant::now() + Duration::from_secs(20);
+        while hub.view().saving > 0 && Instant::now() < until {
+            thread::sleep(Duration::from_millis(20));
+        }
+        let files: Vec<_> = fs::read_dir(dir.path().join("Recordings"))
+            .unwrap()
+            .map(|f| f.unwrap().path())
+            .collect();
+        assert_eq!(files.len(), 2, "{files:?} {}", hub.view().error);
+        for path in files {
+            let probe = quant::engine::hidden(Command::new(tool("ffprobe.exe")))
+                .args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"])
+                .arg(&path)
+                .output()
+                .unwrap();
+            let duration: f64 = String::from_utf8_lossy(&probe.stdout).trim().parse().unwrap();
+            assert!(duration < 5., "{path:?} {duration}");
         }
     }
 

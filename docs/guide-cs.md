@@ -1,6 +1,6 @@
-# QUANT 1.27.0
+# QUANT 1.28.0
 
-QUANT je sada 106 nástrojů pro Windows x64. Spusť **QUANT.exe** vedle složky **tools**.
+QUANT je sada 114 nástrojů pro Windows x64. Spusť **QUANT.exe** vedle složky **tools**.
 
 ## Stažení
 
@@ -8,9 +8,9 @@ Z [veřejného vydání](https://github.com/noqter/QUANT/releases/latest) si st�
 
 ## První spuštění
 
-Průvodce má čtyři stránky. Použij kolečko, šipky, tečky nebo tlačítka. Esc ho přeskočí. Nová instalace ho nabídne při prvním spuštění, na stávajícím PC ho otevřeš v **Nastavení → Obecné → Spustit průvodce**. Jazyk přepneš kliknutím na **Čeština / English** dole v boční nabídce nebo ve stejné záložce. Najdeš tam spouštění po přihlášení do Windows a přepínač pro uvítací okno. Po startu Windows se otevře okno s pozdravem, zavřeš ho křížkem (QUANT běží dál u hodin) nebo tlačítkem Pokračovat.
+Průvodce má čtyři stránky. Použij kolečko, šipky, tečky nebo tlačítka. Esc ho přeskočí. Nová instalace ho nabídne při prvním spuštění, na stávajícím PC ho otevřeš v **Nastavení → Obecné → Aktualizace a o aplikaci → Spustit průvodce**. Jazyk přepneš kliknutím na **Čeština / English** dole v boční nabídce nebo v **Obecné → Okno a jazyk**. V kategorii **Spuštění a zavření** najdeš spouštění po přihlášení do Windows a přepínač pro uvítací okno. Po startu Windows se otevře okno s pozdravem, zavřeš ho křížkem (QUANT běží dál u hodin) nebo tlačítkem Pokračovat.
 
-Výchozí nastavení zapíná klipování na pozadí. V **Nástroje → Klipování** ho můžeš zastavit, v **Nastavení → Obecné** můžeš vypnout klipy po spuštění.
+Výchozí nastavení zapíná klipování na pozadí. V **Nástroje → Klipování** ho můžeš zastavit, v **Nastavení → Obecné → Nahrávání a klipy** můžeš vypnout klipy po spuštění.
 
 ## Přenos na jiné PC
 
@@ -58,9 +58,18 @@ Island, Portal, Deck, Pulse a Pocket jsou dočasně vypnuté.
 
 ## Oblíbené, PDF a video
 
-V **Oblíbených** zvol **+ Složka**, zadej název a klikni na **Vytvořit**. Na nástroj klikni pravým tlačítkem a vyber **Složka oblíbených**. Odebráním složky zůstávají nástroje v oblíbených.
+V **Oblíbených** zvol **+ Složka**, zadej název a klikni na **Vytvořit**. Na nástroj klikni pravým tlačítkem a vyber **Složka oblíbených**. Odebráním složky zůstávají nástroje v oblíbených. Šipka vedle **Oblíbených** v menu je otevře z kterékoli stránky.
 
 Při převodu obrázků do PDF vyber A4, Letter nebo velikost podle obrázku a orientaci stránky. Pro více obrázků zaškrtni **Spojit do jednoho PDF**. Stránky se přidávají v pořadí vybraných souborů. Při zmenšení PDF zvol rozlišení obrázků od 72 do 300 DPI. Nižší hodnota obvykle znamená menší soubor a méně detailů.
+
+Další úpravy PDF ve Windows nepotřebují žádný jiný program. Vstupní soubor se nemění, vždy vznikne nový.
+
+- **Stránky:** napiš je v novém pořadí, např. `3, 1, 5-7, 10-8`. Volba **Všechny kromě nich** napsané stránky vynechá. Vybrané stránky můžeš otočit doprava o 90°, 180° nebo 270°, případně jen některé z nich.
+- **Spojit PDF:** pořadí souborů změníš přetažením nebo šipkou ↑. Záložky se do spojeného souboru nepřenášejí.
+- **Heslo:** přidá heslo (AES-256), bez kterého se PDF neotevře, nebo ho odebere, když ho znáš. Zapomenuté heslo obnovit nejde. Vestavěné vykreslování PDF ve Windows 10 tento druh hesla neumí. Použij například Edge, Chrome nebo Adobe Reader.
+- **Čísla stránek** dole uprostřed a **vodoznak** jedním řádkem šikmo přes stránku.
+
+Chráněné PDF je potřeba nejdřív odemknout v akci **Heslo**. Po úpravě přestane platit elektronický podpis.
 
 V nástroji **Snímek z videa** vyber soubor, klikni na **Zakrýt oblast** a tažením označ až osm míst. Obdélník přesuneš tažením uvnitř, velikost změníš za pravý dolní roh. Výběr platí pro celou délku videa. Citlivé údaje zakryj černou, rozmazání může ponechat čitelný text. **Uložit zakrytou kopii** vytvoří novou MP4 s první zvukovou stopou, pokud je k dispozici. Před sdílením zkontroluj celý výsledek.
 
@@ -96,6 +105,49 @@ Po dokončení průvodce zvol **Zkontrolovat znovu**. Po zmizení aplikace ze se
 3. **Zástupce na plochu** spustí program ve zvoleném profilu dvojklikem. **Spustit jako správce** si vyžádá potvrzení Windows.
 4. **Smazat** odstraní přihlášení a nastavení profilu, tvoje soubory zůstanou. Nejdřív zavři programy, které v něm běží.
 5. U aplikací s poznámkou „bez profilu“ řídí spuštění samotný Windows. Programy, které ukládají přihlášení do registru nebo Správce přihlašovacích údajů, mají účet společný. Profily jsou v `%USERPROFILE%\.isolate\profiles`.
+
+## Upscaler (zvětšení obrázků a videí)
+
+1. Poprvé klikni na **Nainstalovat upscaler (197 MB)**. QUANT stáhne program Video2X do vlastní složky a zkontroluje ho. Nic dalšího instalovat nemusíš. Je potřeba grafická karta s Vulkanem a procesor s AVX2.
+2. Vyber nebo přetáhni obrázky a videa, zvětšení **2×, 3×, 4×** a druh: **Rychlé** (hlavně videa), **Detailní** (fotky, u videa velmi pomalé) nebo **Kresby a anime**.
+3. **Zvětšit** uloží nový soubor do složky Images (PNG, průhlednost zůstane) nebo Videos (MP4 s původním zvukem). Originál se nemění. HDR video podporované není.
+4. **Odebrat** dole smaže stažený program.
+
+## Vždy navrchu
+
+1. V seznamu otevřených oken přepni to, které má zůstat nad ostatními.
+2. Zkratka **Přepnout aktivní okno** dělá totéž s oknem, se kterým právě pracuješ. Nastavíš ji v nástroji nebo v **Nastavení → Zkratky**, výchozí je prázdná.
+3. Okna programů spuštěných jako správce to mohou odmítnout. QUANT to napíše.
+4. Ukončením QUANTu se všechna jím připnutá okna odepnou.
+
+## Neusínat
+
+Vyber dobu (bez limitu, 30 minut, 1, 2 nebo 4 hodiny) a klikni na **Zapnout**. Volba **Nechat zapnutou i obrazovku** brání i zhasnutí displeje. Plán napájení se nemění. Uspání z nabídky Start a zavření víka fungují dál. Ukončením QUANTu to skončí.
+
+## Hromadné přejmenování
+
+1. Přidej soubory tlačítkem nebo je přetáhni do okna.
+2. Zadej, co hledat a čím nahradit, velikost písmen a číslování. Hledá se přesný text včetně velikosti písmen. Přípona zůstane, dokud nevypneš **Neměnit příponu**.
+3. Náhled ukazuje starý a nový název. Červené řádky (obsazený, neplatný nebo vyhrazený název, dva stejné) spuštění zablokují.
+4. **Přejmenovat** nikdy nic nepřepíše. Když některý soubor nejde přejmenovat, vrátí se všechny na původní názvy.
+5. **Vrátit zpět** obnoví názvy z posledního přejmenování, dokud QUANT běží.
+
+## Kdo používá soubor
+
+Vyber nebo přetáhni soubor či složku a uvidíš programy, které je mají otevřené. U složky se kontroluje nejvýš 2000 souborů a program, který má otevřenou jen samotnou složku, v seznamu není. **Ukončit program** se nejdřív zeptá, neuložená práce se ztratí. Součásti Windows, služby, programy spuštěné jako správce a samotný QUANT ukončit nejde.
+
+## Pravítko na obrazovce
+
+**Měřit na obrazovce** zmrazí plochu. Tažením změříš šířku × výšku v pixelech, se **Shift** zůstane čára vodorovná nebo svislá. Kliknutí zkopíruje poslední rozměr, Esc nebo pravé tlačítko pravítko zavře.
+
+## VPN a proxy
+
+1. Karta **Země** používá servery zdarma od [VPN Gate](https://www.vpngate.net/en/), výzkumného projektu Univerzity Cukuba. Vyber zemi a klikni na **Připojit**. Nahoře uvidíš, jakou zemi a adresu vidí weby.
+2. Servery provozují dobrovolníci a ukládají záznamy o připojení. Hodí se pro obsah z jiné země, ne pro anonymitu, banku nebo důležitá hesla.
+3. VPN Gate přenáší jen IPv4. **Blokovat IPv6** zabrání tomu, aby weby viděly tvoji skutečnou adresu. Windows se může zeptat na práva správce. Blokování skončí s VPN.
+4. Karta **Moje VPN** přidá vlastní server SSTP nebo L2TP/IPsec. Heslo se ukládá zašifrované. VPN z nastavení Windows, například IKEv2, se ukážou samy.
+5. Karta **Proxy** nastaví HTTP nebo SOCKS4 proxy ve Windows. Nejdřív se vyzkouší. Po vypnutí se vrátí původní nastavení.
+6. Zapnutá je vždy jen jedna možnost. Ukončení QUANTu ji vypne.
 
 ## Sdílení odkazem
 
@@ -227,7 +279,7 @@ Po spuštění se automaticky začne plnit historie posledních 30 sekund. Při 
 
 - Pro uložení použij svoji zkratku nebo pravým tlačítkem na ikonu u hodin vyber **Uložit klip**. Na čisté instalaci je výchozí zkratka Ctrl+Alt+F10. Uložené klipy najdeš v **Knihovně**.
 - Na kartě **Nástroje → Klipování → Paměť** vyber délku. Předvolby se použijí ihned. Kliknutím na zkratku můžeš nastavit novou a potvrdit ji tlačítkem **Použít nastavení**. Pokročilé volby umožňují změnit limit paměti i způsob zpracování videa.
-- Přepínač na kartě **Start** nebo výchozí zkratka Ctrl+Alt+F8 pozastaví klipy do dalšího spuštění. Pro trvalé vypnutí automatického klipování vypni **Nastavení → Klipy po spuštění**. Křížek standardně okno skryje. V **Nastavení → Obecné → Ukončit při zavření** lze místo toho křížkem i Alt+F4 ukončit celou aplikaci včetně klipů a nahrávání. Aplikaci vypneš přes **Ukončit** v nabídce u hodin.
+- Přepínač na kartě **Start** nebo výchozí zkratka Ctrl+Alt+F8 pozastaví klipy do dalšího spuštění. Pro trvalé vypnutí automatického klipování vypni **Nastavení → Obecné → Nahrávání a klipy → Klipy po spuštění**. Křížek standardně okno skryje. V **Nastavení → Obecné → Spuštění a zavření → Ukončit při zavření** lze místo toho křížkem i Alt+F4 ukončit celou aplikaci včetně klipů a nahrávání. Aplikaci vypneš přes **Ukončit** v nabídce u hodin.
 - Pro souvislé nahrávání použij **Spustit záznam** nebo výchozí Ctrl+Alt+F9. Přepnutí režimu nebo zdroje může historii klipů vyprázdnit. Při nahrávání do souboru je potřeba před změnou videa záznam zastavit.
 - Pokud zvolíš konkrétní okno místo monitoru, po restartu ho vyber znovu. Windows může použít jeho původní identifikátor pro jinou aplikaci.
 
@@ -247,9 +299,17 @@ Zkratka pro klip funguje i s přidrženým Shiftem nebo Ctrl. Při změně reži
 
 **Snímek obrazovky** zmrazí plochu a nechá tě vybrat. Tažením označíš oblast, kliknutím vezmeš okno pod kurzorem a Enter uloží celou obrazovku. Šipky posouvají kurzor po jednom pixelu. **C** zkopíruje barvu pod kurzorem jako HEX, Esc nebo pravé tlačítko výběr zruší. Snímek se zkopíruje do schránky a uloží jako PNG do složky Images. Obojí jde vypnout. Zkratku nastavíš přímo v nástroji nebo v **Nastavení → Zkratky**. Výchozí je prázdná.
 
+## Nastavení PC
+
+1. Pro nový nebo přeinstalovaný Windows. Vyber **Hraní**, **Běžné**, **Tvorba**, **Vývoj** nebo **Prázdné** a uprav seznam. Co už na PC je, QUANT přeskočí.
+2. **Nastavit PC** nainstaluje programy z katalogu Microsoftu (winget) a změní vybraná nastavení Windows. Windows se jednou zeptá na práva správce.
+3. Ovladač NVIDIA stáhneš v nainstalované NVIDIA App. U AMD se otevře oficiální stránka. Ostatní ovladače přijdou z Windows Update, bez firmwaru.
+4. **Vrátit původní nastavení Windows** obnoví hodnoty z doby před první změnou. Programy odebereš v nástroji Uninstaller, ovladače ve Správci zařízení.
+5. Zastavit jde vždy po dokončení běžícího kroku, aby žádná instalace nezůstala napůl.
+
 ## Vzhled a chování
 
-V **Nastavení → Vzhled** změníš barvu, rychlost animací, stránku po otevření, pořadí nástrojů a roh i krytí ukazatele záznamu. Tlačítko **Výchozí vzhled** vrátí původní stav. Nástroj skryješ pravým tlačítkem v nabídce, hledání ho najde i potom.
+Nastavení je rozdělené do kategorií. Kliknutím na název kategorii otevřeš nebo zavřeš. V **Nastavení → Vzhled** změníš barvu, rychlost animací, stránku po otevření, pořadí nástrojů a roh i krytí ukazatele záznamu. Tlačítko **Výchozí vzhled** vrátí původní stav. Nástroj skryješ pravým tlačítkem v nabídce, hledání ho najde i potom.
 
 V **Klipování → Paměť** můžeš nastavit **FPS mimo hru**. Mimo hru a celou obrazovku pak QUANT ukládá méně snímků a šetří grafiku. Nahrávání se to netýká. **Název hry v názvu souboru** přidá ke klipům a záznamům jméno aplikace v popředí.
 
@@ -265,7 +325,7 @@ Pokud Windows při zamknutí nebo přepnutí relace dočasně odmítne přístup
 
 ## Vývoj
 
-Po klonování repozitáře a instalaci [QUANT 1.27.0](https://github.com/noqter/QUANT/releases/tag/v1.27.0) spusť v kořeni projektu následující příkazy. Skript převezme jen potřebné nástroje z instalace a ověří každý soubor podle **tools.sha256**. Máš-li přenosný ZIP, můžeš místo přepínače **-Installed** použít **-Archive** s cestou k ZIPu.
+Po klonování repozitáře a instalaci [QUANT 1.28.0](https://github.com/noqter/QUANT/releases/tag/v1.28.0) spusť v kořeni projektu následující příkazy. Skript převezme jen potřebné nástroje z instalace a ověří každý soubor podle **tools.sha256**. Máš-li přenosný ZIP, můžeš místo přepínače **-Installed** použít **-Archive** s cestou k ZIPu.
 
 ```powershell
 .\restore-tools.ps1 -Installed

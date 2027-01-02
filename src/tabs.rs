@@ -91,7 +91,8 @@ impl App {
     }
     /// Makes room for a tool. False when an open tab was shown or there is no room.
     pub(super) fn tab_for(&mut self, tool: usize) -> bool {
-        let new = self.tabs.visible();
+        // A running job keeps its tab. Its result would show up under the other tool.
+        let new = self.tabs.visible() || self.busy && !self.tabs.list.is_empty();
         if new && let Some(n) = self.tabs.list.iter().position(|t| t.tool == tool) {
             self.show_tab(n);
             return false;

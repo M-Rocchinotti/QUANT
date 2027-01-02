@@ -1,6 +1,8 @@
 pub mod workshop;
 mod split;
 pub mod document;
+#[cfg(windows)]
+pub mod pdf;
 pub mod engine;
 pub mod extras;
 pub mod mega;
@@ -8,7 +10,7 @@ pub mod narration_core;
 pub mod search;
 #[cfg(not(target_os = "macos"))]
 pub mod netcheck;
-mod pictures;
+pub mod pictures;
 pub mod system;
 
 #[cfg(test)]
