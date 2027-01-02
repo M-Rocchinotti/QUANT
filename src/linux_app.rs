@@ -956,7 +956,11 @@ struct LinuxApp {
 
 impl LinuxApp {
     fn new(cc: &eframe::CreationContext) -> Self {
-        Self::create(&cc.egui_ctx)
+        let app = Self::create(&cc.egui_ctx);
+        // Sorts loose files of older versions and removes what a crash left behind.
+        let folder = app.p.folder.clone();
+        thread::spawn(move || engine::tidy(&folder));
+        app
     }
 
     fn create(ctx: &Context) -> Self {
