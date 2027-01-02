@@ -139,7 +139,7 @@ impl Kde {
     pub fn new() -> Self {
         Self {
             folder: env::var_os("XDG_RUNTIME_DIR")
-                .map_or_else(env::temp_dir, PathBuf::from)
+                .map_or_else(super::config_dir, PathBuf::from)
                 .join("quant")
                 .join("icc"),
             held: BTreeMap::new(),
