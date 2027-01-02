@@ -373,8 +373,24 @@ struct MfEncoder : Encoder {
         check(mft->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0));
         check(mft->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0));
     }
+    // Waits until the encoder has no work left. NVIDIA's crashes in a thread of its
+    // own when it is released earlier. AMD's may never answer, so not for long.
+    void finish() noexcept {
+        const ULONGLONG start = GetTickCount64();
+        mft->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
+        if (FAILED(mft->ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0))) return;
+        while (GetTickCount64() - start < 500) {
+            ComPtr<IMFMediaEvent> e;
+            const HRESULT hr = events->GetEvent(MF_EVENT_FLAG_NO_WAIT, &e);
+            if (hr == MF_E_NO_EVENTS_AVAILABLE) { Sleep(1); continue; }
+            MediaEventType type = MEUnknown;
+            if (FAILED(hr) || FAILED(e->GetType(&type)) || type == METransformDrainComplete) return;
+            if (type == METransformHaveOutput) try { std::deque<Packet> rest; collect(rest); } catch (...) {}
+        }
+    }
     ~MfEncoder() {
         if (mft) {
+            if (events) finish();
             // AMD's encoder can wait forever in END_STREAMING while a frame is still inside.
             // Drop that frame, Shutdown below ends the stream.
             if (events) mft->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
