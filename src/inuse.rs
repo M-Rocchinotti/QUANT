@@ -348,44 +348,29 @@ impl Panel {
         if let Some(path) = ui.input(|i| i.raw.dropped_files.iter().find_map(|f| f.path.clone())) {
             self.choose(&ctx, path);
         }
+        controls::hint(
+            ui,
+            t(
+                "Přetáhni sem soubor nebo složku a uvidíš, které programy je mají otevřené. Program, který má jen otevřenou samotnou složku, v seznamu není.",
+                "Drop a file or folder here to see which programs have it open. A program that only has the folder itself open is not listed.",
+            ),
+        );
         let width = ui.available_width();
+        let row = ui.allocate_space(vec2(width, 32.)).1;
+        let half = (width - 5.) / 2.;
         let idle = self.news.is_none();
-        let small = controls::compact(ui);
         ui.add_enabled_ui(idle, |ui| {
-            let (file, folder) = if self.path.is_none() {
-                let title = t("Vybrat nebo přetáhnout soubor", "Select or drop a file");
-                let note = t("Uvidíš, které programy ho mají otevřený", "Shows which programs have it open");
-                let file = crate::pieces::drop_zone(ui, if small { 74. } else { 166. }, title, note).clicked();
-                let row = ui.allocate_space(vec2(width, 32.)).1;
-                (file, controls::choice(ui, row, t("Vybrat složku", "Choose folder"), false).clicked())
-            } else {
-                let row = ui.allocate_space(vec2(width, 32.)).1;
-                let half = (width - 5.) / 2.;
-                let file = row.with_max_x(row.left() + half);
-                let folder = row.with_min_x(row.right() - half);
-                (
-                    controls::choice(ui, file, t("Vybrat soubor", "Choose file"), false).clicked(),
-                    controls::choice(ui, folder, t("Vybrat složku", "Choose folder"), false).clicked(),
-                )
-            };
-            let picked = match (file, folder) {
-                (true, _) => rfd::FileDialog::new().pick_file(),
-                (_, true) => rfd::FileDialog::new().pick_folder(),
-                _ => None,
-            };
-            if let Some(path) = picked {
+            if controls::choice(ui, row.with_max_x(row.left() + half), t("Vybrat soubor", "Choose file"), false).clicked()
+                && let Some(path) = rfd::FileDialog::new().pick_file()
+            {
+                self.choose(&ctx, path);
+            }
+            if controls::choice(ui, row.with_min_x(row.right() - half), t("Vybrat složku", "Choose folder"), false).clicked()
+                && let Some(path) = rfd::FileDialog::new().pick_folder()
+            {
                 self.choose(&ctx, path);
             }
         });
-        if self.path.is_none() {
-            controls::hint(
-                ui,
-                t(
-                    "Program, který má otevřenou jen samotnou složku, v seznamu není.",
-                    "A program that only has the folder itself open is not listed.",
-                ),
-            );
-        }
         if let Some(path) = self.path.clone() {
             let row = ui.allocate_space(vec2(width, 32.)).1;
             let again = row.with_min_x(row.right() - if controls::compact(ui) { 76. } else { 96. });

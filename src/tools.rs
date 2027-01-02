@@ -1405,16 +1405,8 @@ impl App {
             self.isolate.ui(ui, en);
             return;
         }
-        if ty == "vpn" {
-            self.vpn.ui(ui, en);
-            return;
-        }
-        if ty == "remote" {
-            self.remote.ui(ui, en);
-            return;
-        }
-        if ty == "setup" {
-            self.setup.ui(ui, en);
+        if ty == "upscale" {
+            self.upscale.ui(ui, en, &self.p.folder);
             return;
         }
         if ty == "ontop" {
@@ -1438,12 +1430,20 @@ impl App {
             self.ruler.ui(ui, en, &self.a);
             return;
         }
-        if ty == "phonecontrol" {
-            self.phone_control.ui(ui, en, &mut self.p.phone_control, &self.p.folder);
+        if ty == "setup" {
+            self.setup.ui(ui, en);
             return;
         }
-        if ty == "upscale" {
-            self.upscale.ui(ui, en, &self.p.folder);
+        if ty == "vpn" {
+            self.vpn.ui(ui, en);
+            return;
+        }
+        if ty == "remote" {
+            self.remote.ui(ui, en);
+            return;
+        }
+        if ty == "phonecontrol" {
+            self.phone_control.ui(ui, en, &mut self.p.phone_control, &self.p.folder);
             return;
         }
         if ty == "sorter" {
@@ -1911,9 +1911,9 @@ impl App {
                 ),
             );
         }
-        // Most PDF actions need no extra program, so they have no note about one.
-        let plain = id == "paper" && !matches!(option.as_str(), "to-pdf" | "compress-pdf");
-        let hint = t["hint"].as_str().filter(|_| !(invalid || plain || matches!(id, "frame" | "cut") && !f.files.is_empty()));
+        let hint = t["hint"].as_str().filter(|_| !(invalid || matches!(id, "frame" | "cut") && !f.files.is_empty()
+            // The other PDF actions need no extra program.
+            || id == "paper" && !matches!(option.as_str(), "to-pdf" | "compress-pdf")));
         let covering = id == "frame" && f.frame.cover;
         let ready = !self.busy
             && (!covering || (!f.frame.areas.is_empty() && f.frame.drag.is_none()))

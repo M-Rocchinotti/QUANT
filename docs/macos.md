@@ -2,7 +2,7 @@
 
 **Native SwiftUI · Beta 1** · macOS 15 deployment target · English and German
 
-Combine photos into a PDF, cover a private area in a video or connect a phone to your Mac. The port uses the [QUANT 1.27.0](https://github.com/noqter/QUANT/tree/v1.27.0) catalog, icons, Rust engine and phone pages. All 103 active tools have a Mac route across 19 panel families. Some features require extra components or have [different behavior on macOS](#scope-and-permissions).
+Combine photos into a PDF, cover a private area in a video or connect a phone to your Mac. The port uses the [QUANT 1.28.0](https://github.com/noqter/QUANT/tree/v1.28.0) catalog, icons, Rust engine and phone pages. All 103 active tools have a Mac route across 19 panel families. Some features require extra components or have [different behavior on macOS](#scope-and-permissions).
 
 Apple silicon is the primary tested platform. [Native CI](../.github/workflows/macos.yml) builds and exercises the core app on Apple silicon and Intel. Hardware, permission and third-party app checks still require hands-on testing. Universal builds are experimental. See [architecture, tests and build profiles](macos-development.md).
 

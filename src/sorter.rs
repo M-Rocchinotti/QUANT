@@ -4,6 +4,7 @@ use layout::{green, MUTED, RED, TEXT, tr};
 use std::{
     io::{Read, Write},
     os::windows::{
+        ffi::OsStrExt,
         fs::{MetadataExt, OpenOptionsExt},
         io::AsRawHandle,
     },
@@ -333,8 +334,26 @@ fn move_one(root: &Path, op: &Operation, create: Option<&mut Vec<PathBuf>>) -> R
     if !undo {
         check_dirs(root, &op.folder, create)?;
     }
-    // From rename.rs: same volume only, never replaces a file, also over 260 characters.
-    super::rename::move_file(&from, &to).map_err(err)
+    // The long form also takes paths over 260 characters.
+    let wide = |p: &Path| {
+        let full = std::path::absolute(p).map_err(err)?.into_os_string();
+        let text = full.to_string_lossy();
+        let mut long = std::ffi::OsString::new();
+        match text.strip_prefix(r"\\") {
+            _ if text.starts_with(r"\\?\") => long.push(&full),
+            Some(share) => long.push(format!(r"\\?\UNC\{share}")),
+            None => {
+                long.push(r"\\?\");
+                long.push(&full);
+            }
+        }
+        R::Ok(long.encode_wide().chain([0]).collect::<Vec<u16>>())
+    };
+    // Zero flags: same volume only. Existing names are never replaced.
+    if unsafe { MoveFileExW(wide(&from)?.as_ptr(), wide(&to)?.as_ptr(), 0) } == 0 {
+        return Err(err(std::io::Error::last_os_error()));
+    }
+    Ok(())
 }
 #[derive(Default, Serialize, Deserialize)]
 struct History {
@@ -1378,21 +1397,6 @@ mod tests {
         assert!(History::load(&journal).unwrap().batches.is_empty());
     }
     #[test]
-    fn long_paths_are_sorted_and_restored() {
-        let tmp = tempfile::tempdir().unwrap();
-        let journal = tmp.path().join("history.json");
-        let root = tmp.path().join("Desk");
-        fs::create_dir(&root).unwrap();
-        let name = format!("{}.pdf", "n".repeat(220));
-        fs::write(root.join(&name), "ok").unwrap();
-        let (items, _) = scan(&root, &defaults(true)).unwrap();
-        let result = History::run(&journal, Some(Batch::from_items(&root, &items))).unwrap();
-        assert_eq!((result.success, result.failed.len()), (1, 0));
-        assert!(root.join("Documents").join(&name).is_file());
-        assert_eq!(History::run(&journal, None).unwrap().success, 1);
-        assert!(root.join(&name).is_file());
-    }
-    #[test]
     fn a_deleted_file_does_not_block_older_undos() {
         let tmp = tempfile::tempdir().unwrap();
         let journal = tmp.path().join("history.json");
@@ -1415,6 +1419,21 @@ mod tests {
         assert_eq!(History::run(&journal, None).unwrap().success, 1);
         assert!(root.join("new.jpg").is_file());
         assert!(History::load(&journal).unwrap().batches.is_empty());
+    }
+    #[test]
+    fn long_paths_are_sorted_and_restored() {
+        let tmp = tempfile::tempdir().unwrap();
+        let journal = tmp.path().join("history.json");
+        let root = tmp.path().join("Desk");
+        fs::create_dir(&root).unwrap();
+        let name = format!("{}.pdf", "n".repeat(220));
+        fs::write(root.join(&name), "ok").unwrap();
+        let (items, _) = scan(&root, &defaults(true)).unwrap();
+        let result = History::run(&journal, Some(Batch::from_items(&root, &items))).unwrap();
+        assert_eq!((result.success, result.failed.len()), (1, 0));
+        assert!(root.join("Documents").join(&name).is_file());
+        assert_eq!(History::run(&journal, None).unwrap().success, 1);
+        assert!(root.join(&name).is_file());
     }
     #[test]
     fn no_clobber_changed_files_or_unsafe_paths() {

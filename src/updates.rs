@@ -19,11 +19,11 @@ pub struct Panel {
 }
 /// What changed in this version, shown once after the update.
 const NEWS: [(&str, &str); 5] = [
-    ("Asistent odpoví na otázky a po potvrzení otevře nástroj, spustí nebo zavře program.", "The assistant answers questions and, once you confirm, opens tools and starts or closes programs."),
-    ("Postranní lišta a ikony na ploše mají tvoje nástroje vždy po ruce. Lištu zapneš v Nastavení.", "A side bar and desktop icons keep your tools at hand. Turn the side bar on in Settings."),
-    ("Živý překladač umí překládat celou obrazovku přímo na místě.", "Live Translator can translate the whole screen in place."),
-    ("Nové nástroje na střih videa a hash. Text z obrazovky zkopíruješ zkratkou.", "New video cutter and hash tools. Copy text from the screen with a shortcut."),
-    ("Zkratky fungují i s numerickou klávesnicí.", "Shortcuts work with the number pad too."),
+    ("Nové nástroje: VPN a proxy, nastavení počítače, zvětšení obrázků a videí, hromadné přejmenování a pravítko.", "New tools: VPN and proxy, PC setup, an upscaler for pictures and videos, bulk rename and a screen ruler."),
+    ("PDF umíš spojit, rozdělit, otočit, zamknout heslem a přidat vodoznak.", "Merge, split, rotate and lock PDFs, or add a watermark."),
+    ("Postranní lišta má vzhledy a může být kdekoli. Oblíbené otevřeš šipkou v menu.", "The side bar has designs and can sit anywhere. Open favorites with the arrow in the menu."),
+    ("Virtual Display posílá i zvuk počítače. Automatické klikání umí opakovat klávesu nebo text.", "Virtual Display can send the PC sound. The auto clicker can repeat a key or a text."),
+    ("Výběr barvy v nastavení se už hned nezavře.", "The colour picker in Settings no longer closes right away."),
 ];
 fn version(s: &str) -> Option<[u32; 3]> {
     let v = s.strip_prefix('v').unwrap_or(s);

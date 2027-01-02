@@ -141,17 +141,15 @@ struct Shared {
 static SHARED: Mutex<Shared> = Mutex::new(Shared { settings: None, en: false, thread: 0, started: false, unsaved: false, preview: None });
 impl Shared {
     fn settings(&mut self) -> &mut Settings {
-        self.settings.get_or_insert_with(|| {
-            let mut settings = load(&dir());
-            settings.design = settings.design.safe();
-            settings.own = settings.own.map(Design::safe);
-            settings
-        })
+        self.settings.get_or_insert_with(|| load(&dir()))
     }
 }
 fn load(folder: &Path) -> Settings {
     // From main.rs: keeps every value that still reads and a copy of a damaged file.
-    super::read_file(&folder.join(format!("{SETTINGS}.json")))
+    let mut settings: Settings = super::read_file(&folder.join(format!("{SETTINGS}.json")));
+    settings.design = settings.design.safe();
+    settings.own = settings.own.map(Design::safe);
+    settings
 }
 /// Changes the settings, saves them and shows the result.
 fn change(app: &AppHandle, work: impl FnOnce(&mut Settings)) -> Result<()> {
@@ -1252,6 +1250,16 @@ fn side_bar_idle() {
     unsafe { PostThreadMessageW(thread, WM_NULL, 0, 0) };
     println!("{} ms of processor time in 11 seconds, with opening once", bar.join().unwrap());
 }
+#[test]
+fn one_unreadable_value_keeps_the_rest_of_the_bar() {
+    let folder = tempfile::tempdir().unwrap();
+    // A size that does not read, saved by an editor with a byte order mark.
+    let text = "\u{feff}{\"on\":true,\"tools\":[\"ocr\"],\"at\":\"left\"}";
+    fs::write(folder.path().join("sidebar.json"), text).unwrap();
+    let s = load(folder.path());
+    assert_eq!((s.on, s.tools, s.at), (true, vec!["ocr".to_owned()], None));
+    assert_eq!(fs::read_to_string(folder.path().join("sidebar.broken.json")).unwrap(), text);
+}
 /// Tools that are always visible: every place, a click, a drag, the shortcut and an
 /// own picture on the real screen. `QUANT_TILES` saves the pictures.
 #[test]
@@ -1321,14 +1329,4 @@ fn visible_tools_on_screen() {
     own_pictures::keep("ocr", None);
     unsafe { SetWindowLongPtrW(bar.window, GWLP_USERDATA, 0) };
     unsafe { DestroyWindow(bar.window) };
-}
-#[test]
-fn one_unreadable_value_keeps_the_rest_of_the_bar() {
-    let folder = tempfile::tempdir().unwrap();
-    // A form that only a newer version knows, saved again by an editor with a byte order mark.
-    let text = "\u{feff}{\"on\":true,\"tools\":[\"ocr\"],\"form\":\"Circle\",\"columns\":5}";
-    fs::write(folder.path().join("sidebar.json"), text).unwrap();
-    let s = load(folder.path());
-    assert_eq!((s.on, s.tools, s.columns, s.form), (true, vec!["ocr".to_owned()], 5, Form::Line));
-    assert_eq!(fs::read_to_string(folder.path().join("sidebar.broken.json")).unwrap(), text);
 }

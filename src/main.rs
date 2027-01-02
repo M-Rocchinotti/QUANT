@@ -36,13 +36,13 @@ mod shot;
 mod sorter;
 mod sound;
 mod isolate;
-mod remote;
-mod vpn;
-mod setup;
 mod inuse;
 mod ontop;
 mod rename;
 mod ruler;
+mod setup;
+mod vpn;
+mod remote;
 mod storage;
 mod suite;
 mod tabs;
@@ -511,15 +511,15 @@ struct App {
     suite: suite::Panel,
     vision: vision::Panel,
     isolate: isolate::Panel,
-    vpn: vpn::Panel,
-    remote: remote::Panel,
-    setup: setup::Panel,
+    upscale: upscale::Panel,
     ontop: ontop::Panel,
     awake: awake::Panel,
     rename: rename::Panel,
     inuse: inuse::Panel,
     ruler: ruler::Panel,
-    upscale: upscale::Panel,
+    setup: setup::Panel,
+    vpn: vpn::Panel,
+    remote: remote::Panel,
     phone_control: phone_control::Panel,
     storage: storage::Panel,
     indicators: Arc<Mutex<overlay::Badge>>,
@@ -637,15 +637,15 @@ impl App {
             suite: Default::default(),
             vision: Default::default(),
             isolate: Default::default(),
-            vpn: Default::default(),
-            remote: Default::default(),
-            setup: Default::default(),
+            upscale: Default::default(),
             ontop: Default::default(),
             awake: Default::default(),
             rename: Default::default(),
             inuse: Default::default(),
             ruler: Default::default(),
-            upscale: Default::default(),
+            setup: Default::default(),
+            vpn: Default::default(),
+            remote: Default::default(),
             phone_control: Default::default(),
             storage: Default::default(),
             indicators: Default::default(),
@@ -950,8 +950,8 @@ impl eframe::App for App {
         self.upscale.stop();
         self.phone_control.stop();
         self.connect.stop();
-        self.vpn.stop();
         self.setup.stop();
+        self.vpn.stop();
         self.phone.stop();
         self.mixer.stop_listening();
         self.a.quit.store(true, SeqCst);
@@ -1118,11 +1118,11 @@ fn main() -> eframe::Result {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(isolate::ARGUMENT)) {
         std::process::exit(isolate::command());
     }
-    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(vpn::guard::ARGUMENT)) {
-        std::process::exit(vpn::guard::command());
-    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(setup::helper::ARGUMENT)) {
         std::process::exit(setup::helper::command());
+    }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new(vpn::guard::ARGUMENT)) {
+        std::process::exit(vpn::guard::command());
     }
     if std::env::args_os().any(|a| a == "--check-package") {
         std::process::exit(if check_bundle() { 0 } else { 2 });
