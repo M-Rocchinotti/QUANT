@@ -197,18 +197,12 @@ impl Default for Prefs {
 }
 
 fn load_prefs() -> Prefs {
-    fs::read(config_dir().join("preferences.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+    // From store.rs: keeps what still reads of a damaged file.
+    quant::store::read_file(&config_dir().join("preferences.json"))
 }
 
 fn save_prefs(p: &Prefs) -> Result<()> {
-    let dir = config_dir();
-    fs::create_dir_all(&dir).map_err(engine::err)?;
-    let tmp = dir.join("preferences.new");
-    fs::write(&tmp, serde_json::to_vec_pretty(p).map_err(engine::err)?).map_err(engine::err)?;
-    fs::rename(tmp, dir.join("preferences.json")).map_err(engine::err)
+    quant::store::write_to(&config_dir(), "preferences", p)
 }
 
 #[derive(Deserialize, Clone)]
@@ -908,6 +902,8 @@ struct LinuxApp {
     icons: HashMap<String, TextureHandle>,
     p: Prefs,
     last: Prefs,
+    /// The settings that could not be saved, and when.
+    unsaved: Option<(Prefs, Instant)>,
     page: Page,
     selected: Option<usize>,
     selected_id: String,
@@ -967,6 +963,7 @@ impl LinuxApp {
             items,
             icons: icons(ctx),
             last: p.clone(),
+            unsaved: None,
             p,
             page: Page::Tools,
             selected: None,
@@ -3467,11 +3464,18 @@ impl LinuxApp {
     }
 
     fn persist(&mut self) {
-        if self.p != self.last {
-            if let Err(e) = save_prefs(&self.p) {
+        // A file that cannot be written is not tried in every frame.
+        let waiting = self.unsaved.as_ref().is_some_and(|(p, at)| {
+            *p == self.p && at.elapsed() < Duration::from_secs(5)
+        });
+        if self.p == self.last || waiting {
+            return;
+        }
+        match save_prefs(&self.p) {
+            Ok(()) => (self.last, self.unsaved) = (self.p.clone(), None),
+            Err(e) => {
+                self.unsaved = Some((self.p.clone(), Instant::now()));
                 self.notice = e;
-            } else {
-                self.last = self.p.clone();
             }
         }
     }
