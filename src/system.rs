@@ -338,7 +338,9 @@ mod platform {
 mod platform {
     use super::*;
     use crate::engine::Result;
-    use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+    use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_encode};
+    use std::io::Write;
+    use std::os::unix::ffi::OsStrExt;
     use std::process::{Command, Stdio};
 
     /// Autostart entries on Linux live in `$XDG_CONFIG_HOME/autostart` as
@@ -406,28 +408,38 @@ mod platform {
             .ok_or("Soubor se nepodařilo přesunout do koše.")?
             .to_string_lossy()
             .into_owned();
+        // Creating the description claims the name, also against other programs.
         let mut dest_name = name.clone();
         let mut n = 1u32;
-        while files.join(&dest_name).exists()
-            || info.join(format!("{dest_name}.trashinfo")).exists()
-        {
+        let (info_file, mut description) = loop {
+            let info_file = info.join(format!("{dest_name}.trashinfo"));
+            if files.join(&dest_name).symlink_metadata().is_err() {
+                match std::fs::File::create_new(&info_file) {
+                    Ok(file) => break (info_file, file),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(e) => return Err(err(e)),
+                }
+            }
             dest_name = format!("{name}.{n}");
             n += 1;
             if n > 10_000 {
                 return Err("Soubor se nepodařilo přesunout do koše.".into());
             }
-        }
+        };
         const KEEP: &AsciiSet = &NON_ALPHANUMERIC
             .remove(b'-')
             .remove(b'.')
             .remove(b'_')
             .remove(b'~')
             .remove(b'/');
-        let encoded: String = utf8_percent_encode(&absolute.to_string_lossy(), KEEP).to_string();
+        // The bytes of the name, so that a restore finds it even if it is not UTF-8.
+        let encoded = percent_encode(absolute.as_os_str().as_bytes(), KEEP);
         let date = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S");
-        let info_file = info.join(format!("{dest_name}.trashinfo"));
         let body = format!("[Trash Info]\nPath={encoded}\nDeletionDate={date}\n");
-        std::fs::write(&info_file, body).map_err(err)?;
+        if let Err(e) = description.write_all(body.as_bytes()) {
+            let _ = std::fs::remove_file(&info_file);
+            return Err(err(e));
+        }
         let dest = files.join(&dest_name);
         if let Err(e) = std::fs::rename(&absolute, &dest) {
             // /tmp and $HOME are often on different filesystems (EXDEV).
