@@ -1,39 +1,20 @@
+mod convert;
+mod either;
+mod encoder;
+mod hdr;
+mod mft;
+mod nvenc;
+mod nvenc_api;
+mod picture;
+mod source;
+#[cfg(test)]
+mod compare;
+mod old;
+
 use super::*;
-use std::ffi::c_void;
+use either::Encoder;
 use windows::Win32::Media::MediaFoundation as mf;
 
-#[repr(C)]
-struct Params {
-    monitor: u32,
-    window: u64,
-    fps: u32,
-    mbps: u32,
-    height: u32,
-    cursor: i32,
-    test: i32,
-    codec: i32,
-    preset: i32,
-    full: i32,
-    hdr: i32,
-}
-unsafe extern "C" {
-    fn vx_open(
-        p: *const Params,
-        result: *mut *mut c_void,
-        w: *mut u32,
-        h: *mut u32,
-        codec: *mut i32,
-    ) -> i32;
-    fn vx_frame(d: *mut c_void, flags: i32, ts: i64) -> i32;
-    fn vx_packet(
-        d: *mut c_void,
-        bytes: *mut *const u8,
-        len: *mut u32,
-        ts: *mut i64,
-        key: *mut i32,
-    ) -> i32;
-    fn vx_close(d: *mut c_void);
-}
 /// Encoder choice passed to the native side: NVENC first for `auto`, then the
 /// GPU vendor's Media Foundation encoder, then the Windows software encoder.
 pub(super) fn codec_id(encoder: &str) -> i32 {
@@ -54,90 +35,6 @@ fn failure(code: i32) -> String {
         _ => format!("Encoder {:#x}", code as u32),
     }
 }
-struct Encoder {
-    ptr: *mut c_void,
-    w: u32,
-    h: u32,
-    hevc: bool,
-}
-impl Drop for Encoder {
-    fn drop(&mut self) {
-        unsafe { vx_close(self.ptr) }
-    }
-}
-#[cfg(test)]
-const WITHOUT_DUPLICATION: u32 = -1i32 as u32;
-impl Encoder {
-    /// `test` > 0 encodes generated frames of that width instead of a display.
-    fn open(cfg: &Options, test: u32) -> Result<Self> {
-        Self::open_as(cfg, test, false)
-    }
-    /// `WITHOUT_DUPLICATION` captures the monitor as if Windows refused duplication.
-    /// `hdr` forces the HDR path, so tests can run it on an SDR monitor.
-    fn open_as(cfg: &Options, test: u32, hdr: bool) -> Result<Self> {
-        let p = Params {
-            monitor: cfg.monitor,
-            window: cfg.window as u64,
-            fps: cfg.fps,
-            mbps: cfg.bitrate,
-            height: cfg.height,
-            cursor: cfg.cursor as i32,
-            test: test as i32,
-            codec: codec_id(&cfg.encoder),
-            preset: match cfg.preset.as_str() {
-                "fast" => 0,
-                "quality" => 2,
-                _ => 1,
-            },
-            full: cfg.full_color as i32,
-            hdr: hdr as i32,
-        };
-        let mut e = Self {
-            ptr: std::ptr::null_mut(),
-            w: 0,
-            h: 0,
-            hevc: false,
-        };
-        let mut codec = 0;
-        let status = unsafe { vx_open(&p, &mut e.ptr, &mut e.w, &mut e.h, &mut codec) };
-        if status != 0 {
-            return Err(failure(status));
-        }
-        e.hevc = codec & 0xff == 2;
-        Ok(e)
-    }
-    /// Captures and submits a frame. False when the source did not change.
-    /// `repeat` submits an unchanged source again for a constant frame rate.
-    fn frame(&mut self, key: bool, repeat: bool, ms: u64) -> Result<bool> {
-        let flags = key as i32 | (repeat as i32) << 1;
-        match unsafe { vx_frame(self.ptr, flags, ms as i64 * 10_000) } {
-            0 => Ok(false),
-            1 => Ok(true),
-            2 => {
-                super::note("display reopened");
-                Ok(false)
-            }
-            code => Err(failure(code)),
-        }
-    }
-    fn packet(&mut self) -> Option<Frame> {
-        let (mut ptr, mut len, mut ts, mut key) = (std::ptr::null(), 0, 0, 0);
-        if unsafe { vx_packet(self.ptr, &mut ptr, &mut len, &mut ts, &mut key) } == 0 {
-            return None;
-        }
-        let data = if ptr.is_null() {
-            vec![]
-        } else {
-            unsafe { std::slice::from_raw_parts(ptr, len as usize) }.to_vec()
-        };
-        Some(Frame {
-            ms: ts.max(0) as u64 / 10_000,
-            key: key != 0,
-            data: Arc::new(data),
-        })
-    }
-}
-
 // The replay clock is wall time, not the number of frames. A static desktop
 // needs only the independent frame at the start of each second.
 #[derive(Clone)]
@@ -269,7 +166,7 @@ fn nals(data: &[u8]) -> Vec<&[u8]> {
 
 struct MfScope(bool);
 impl MfScope {
-    fn new() -> Result<Self> {
+    fn new() -> windows::core::Result<Self> {
         use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx, CoUninitialize};
         unsafe {
             let com = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
@@ -277,7 +174,7 @@ impl MfScope {
                 if com {
                     CoUninitialize()
                 }
-                return Err(err(e));
+                return Err(e);
             }
             Ok(Self(com))
         }
@@ -323,14 +220,21 @@ struct Sink {
     samples: u64,
     _mf: MfScope,
 }
-fn sample(bytes: &[u8], time: i64, duration: i64) -> windows::core::Result<mf::IMFSample> {
+/// A Media Foundation buffer of that size with its content written by `write`.
+fn fill(size: usize, write: impl FnOnce(&mut [u8])) -> windows::core::Result<mf::IMFMediaBuffer> {
     unsafe {
-        let buffer = mf::MFCreateMemoryBuffer(bytes.len().max(1) as u32)?;
+        let buffer = mf::MFCreateMemoryBuffer(size.max(1) as u32)?;
         let mut ptr = std::ptr::null_mut();
         buffer.Lock(&mut ptr, None, None)?;
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
+        write(std::slice::from_raw_parts_mut(ptr, size));
         buffer.Unlock()?;
-        buffer.SetCurrentLength(bytes.len() as u32)?;
+        buffer.SetCurrentLength(size as u32)?;
+        Ok(buffer)
+    }
+}
+fn sample(bytes: &[u8], time: i64, duration: i64) -> windows::core::Result<mf::IMFSample> {
+    let buffer = fill(bytes.len(), |memory| memory.copy_from_slice(bytes))?;
+    unsafe {
         let s = mf::MFCreateSample()?;
         s.AddBuffer(&buffer)?;
         s.SetSampleTime(time)?;
@@ -362,7 +266,7 @@ impl Sink {
         if headers.is_empty() {
             return Err("Missing video header".into());
         }
-        let scope = MfScope::new()?;
+        let scope = MfScope::new().map_err(err)?;
         unsafe {
             let make = || -> windows::core::Result<(mf::IMFSinkWriter, u32, Option<u32>)> {
                 let mut attrs = None;
@@ -1053,7 +957,7 @@ pub(super) fn run(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{encoder::WITHOUT_DUPLICATION, *};
     use quant::engine::tool;
     use std::process::Command;
     #[test]
@@ -1526,9 +1430,6 @@ mod tests {
     #[test]
     #[ignore = "Captures the real desktop"]
     fn capture_survives_a_lost_duplication() {
-        unsafe extern "C" {
-            fn vx_lose(d: *mut c_void);
-        }
         let mut e = Encoder::open(&Options::default(), 0).unwrap();
         let (mut ms, mut packets) = (0, 0);
         let mut run = |e: &mut Encoder, frames: u64| -> Result<u64> {
@@ -1545,11 +1446,11 @@ mod tests {
         };
         run(&mut e, 30).unwrap();
         for _ in 0..3 {
-            unsafe { vx_lose(e.ptr) };
+            e.lose();
             let sent = run(&mut e, 30).unwrap();
             assert!(sent >= 25, "{sent}");
         }
-        unsafe { vx_lose(e.ptr) };
+        e.lose();
         assert!(run(&mut e, 1).is_err());
         assert!(packets >= 100, "{packets}");
     }
