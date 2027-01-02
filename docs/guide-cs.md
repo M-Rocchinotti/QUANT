@@ -165,7 +165,7 @@ Obraz telefonu s Androidem v okně, ovládaný myší a klávesnicí počítače
 1. Klikni na **Nainstalovat scrcpy (11 MB)**. QUANT stáhne program [scrcpy](https://github.com/Genymobile/scrcpy) do vlastní složky a zkontroluje ho.
 2. Zapni v telefonu ladění přes USB (postup je na stránce), připoj ho kabelem a na telefonu povol tento počítač.
 3. U telefonu ve stavu **Připravený** klikni na **Start**. Můžeš spustit i víc telefonů najednou. V **Možnostech** zvolíš kvalitu, zvuk, zhasnutý displej telefonu, okno navrchu, jen sledování nebo nahrávání do složky QUANT.
-4. **Přes Wi-Fi:** u telefonu na kabelu klikni na **Na Wi-Fi**, nebo ho na Androidu 11 a novějším spáruj kódem z Bezdrátového ladění. Wi-Fi ovládání otevírá telefon v síti, po skončení ho vypni.
+4. **Přes Wi-Fi:** u telefonu na kabelu klikni na **Na Wi-Fi**, nebo ho na Androidu 11 a novějším spáruj kódem z Bezdrátového ladění. Wi-Fi ovládání otevírá telefon v síti, po skončení ho vypni tlačítkem **Vypnout ovládání přes Wi-Fi** (vypne i Bezdrátové ladění).
 
 QUANT má vlastní server adb na jiném portu než Android Studio a při ukončení ho zastaví.
 
@@ -359,6 +359,6 @@ Pro samotné ověření zdrojů stačí na Windows s vývojovými nástroji spus
 
 Po sestavení vytvoříš přenosný ZIP skriptem ./portable.ps1. Parametr --check-package ověří přiložené nástroje bez spuštění nahrávání. Při úspěchu vrátí proces kód 0.
 
-Použij stable Rust MSVC, Visual Studio C++ Build Tools a Windows SDK. Sestavení spustíš v PowerShellu přes ./sestavit.ps1 a místní testy přes ./sestavit.ps1 -Test. Testy včetně NVENC, Media Foundation a snímání plochy spustíš příkazem cargo test --release --locked --bin QUANT -- --include-ignored --test-threads=1.
+Použij stable Rust MSVC, Visual Studio C++ Build Tools a Windows SDK. Na Windows nemá QUANT vlastní kód v C++, tyto nástroje ale potřebuje Rust k sestavení a knihovna ring. Sestavení spustíš v PowerShellu přes ./sestavit.ps1 a místní testy přes ./sestavit.ps1 -Test. Testy včetně NVENC, Media Foundation a snímání plochy spustíš příkazem cargo test --release --locked --bin QUANT -- --include-ignored --test-threads=1.
 
-Rozhraní v Rustu používá egui a eframe s OpenGL. Lokální kopie eframe 0.31.1 ve vendor obsahuje licenci MIT a úpravy pro čekání na události a skrytý start. Klipy i ruční záznam běží celé uvnitř aplikace bez ffmpeg: obrazovku snímá DXGI duplikace, okno Windows.Graphics.Capture, grafická karta převádí obraz do NV12 a kóduje ho NVENC nebo kodér Media Foundation (AMD, Intel, nebo softwarový kodér Windows). MP4 zapisuje Media Foundation. Přehrávač vyžaduje Windows Media Foundation a dostupné systémové kodeky. FFmpeg zůstává jen pro stahování a převodní nástroje. Licence FFmpeg a ONNX Runtime jsou v tools, licence hlavičky NVENC v src/native/nvEncodeAPI.h.
+Rozhraní v Rustu používá egui a eframe s OpenGL. Lokální kopie eframe 0.31.1 ve vendor obsahuje licenci MIT a úpravy pro čekání na události a skrytý start. Klipy i ruční záznam běží celé uvnitř aplikace bez ffmpeg: obrazovku snímá DXGI duplikace, okno Windows.Graphics.Capture, grafická karta převádí obraz do NV12 a kóduje ho NVENC nebo kodér Media Foundation (AMD, Intel, nebo softwarový kodér Windows). MP4 zapisuje Media Foundation. Přehrávač vyžaduje Windows Media Foundation a dostupné systémové kodeky. FFmpeg zůstává jen pro stahování a převodní nástroje. Licence FFmpeg a ONNX Runtime jsou v tools, licence rozhraní NVENC v src/native/nvenc_api.rs.

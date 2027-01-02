@@ -1405,6 +1405,10 @@ impl App {
             self.isolate.ui(ui, en);
             return;
         }
+        if ty == "phonecontrol" {
+            self.phone_control.ui(ui, en, &mut self.p.phone_control, &self.p.folder);
+            return;
+        }
         if ty == "upscale" {
             self.upscale.ui(ui, en, &self.p.folder);
             return;
@@ -1440,10 +1444,6 @@ impl App {
         }
         if ty == "remote" {
             self.remote.ui(ui, en);
-            return;
-        }
-        if ty == "phonecontrol" {
-            self.phone_control.ui(ui, en, &mut self.p.phone_control, &self.p.folder);
             return;
         }
         if ty == "sorter" {

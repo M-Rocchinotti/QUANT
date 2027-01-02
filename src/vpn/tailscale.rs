@@ -5,12 +5,12 @@ use super::{Result, banner, entry};
 use crate::{
     controls, engine,
     layout::{self, MUTED, RED, TEXT, green, tr},
-    system,
+    setup, system,
 };
 use eframe::egui::*;
 use std::{
     io::{BufRead, BufReader, Read},
-    net::{IpAddr, Ipv4Addr},
+    net::IpAddr,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
@@ -115,8 +115,6 @@ fn plain(text: &str, limit: usize) -> String {
     let hidden = |c: &char| c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
     text.chars().filter(|c| !hidden(c)).take(limit).collect::<String>().trim().into()
 }
-// from phone/server.rs: addresses that Tailscale gives to its devices
-pub use crate::phone::is_tailscale_address as is_address;
 
 /// The installed program, always with its full path.
 fn program() -> Option<PathBuf> {
@@ -133,10 +131,10 @@ fn program_folder(command: &str) -> Option<PathBuf> {
     };
     Some(Path::new(path).parent()?.to_owned())
 }
-/// The package manager of Windows. It is a link that only its full path names safely.
-fn winget() -> Option<PathBuf> {
-    let path = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(r"Microsoft\WindowsApps\winget.exe");
-    path.symlink_metadata().is_ok().then_some(path)
+/// Whether the package manager of Windows is there. It is a link, so its target does not count.
+fn winget() -> bool {
+    let apps = std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join(r"Microsoft\WindowsApps\winget.exe"));
+    apps.is_some_and(|p| p.symlink_metadata().is_ok())
 }
 
 /// Runs a program to its end and shows each line while it works.
@@ -212,11 +210,7 @@ impl Job {
         let mut elsewhere = false;
         let mut opened = false;
         match self {
-            Self::Install => {
-                let args = ["install", "--id", "Tailscale.Tailscale", "-e", "--source", "winget", "--silent", "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity"];
-                // Runs to its end even when QUANT closes, a half installation helps nobody.
-                run(program, &args, LONG, &AtomicBool::new(false), |_| {})?;
-            }
+            Self::Install => setup::install(&setup::apps::TAILSCALE, en)?,
             Self::On => {
                 let done = run(program, &["up"], LONG, stop, |line| match sign_in_link(line) {
                     Some(link) if !opened => {
@@ -313,7 +307,8 @@ impl Panel {
         self.stop = Default::default();
         let (shared, stop, ctx) = (self.shared.clone(), self.stop.clone(), ctx.clone());
         thread::spawn(move || {
-            let program = if job == Job::Install { winget() } else { program() };
+            // Before the installation there is no program yet.
+            let program = program().or((job == Job::Install).then(PathBuf::new));
             let result = match program {
                 Some(program) => job.run(&program, &stop, en, |link| ctx.open_url(OpenUrl::new_tab(link))),
                 None => Err(tr(en, "Program nebyl nalezen.", "The program was not found.").into()),
@@ -335,7 +330,7 @@ impl Panel {
         let job = lock(&self.shared).job.clone();
         let on = || status.me.as_ref().map(|d| format!("{} · {}", d.name, d.address)).unwrap_or_default();
         let (title, detail, tint, button) = match (&job, status.phase) {
-            (Some(Job::Install), _) => (t("Instaluji…", "Installing…"), t("Windows se může zeptat na práva správce.", "Windows may ask for administrator rights.").into(), TEXT, None),
+            (Some(Job::Install), _) => (t("Instaluji…", "Installing…"), t("Potvrď dotaz Windows na práva správce.", "Confirm the question for administrator rights.").into(), TEXT, None),
             (Some(Job::On), Phase::SignedOut) => (t("Přihlašuji…", "Signing in…"), t("Dokonči přihlášení v prohlížeči.", "Finish the sign-in in your browser.").into(), TEXT, Some(t("Zrušit", "Cancel"))),
             (Some(Job::On), _) => (t("Zapínám…", "Turning on…"), String::new(), TEXT, Some(t("Zrušit", "Cancel"))),
             (Some(Job::Off), _) => (t("Vypínám…", "Turning off…"), String::new(), TEXT, None),
@@ -359,10 +354,14 @@ impl Panel {
     }
     pub(super) fn body(&mut self, ui: &mut Ui, en: bool) {
         let t = |a, b| tr(en, a, b);
-        let (status, busy, error) = {
+        let (status, job, error) = {
             let state = lock(&self.shared);
-            (state.status.clone(), state.job.is_some(), state.error.clone())
+            (state.status.clone(), state.job.clone(), state.error.clone())
         };
+        let busy = job.is_some();
+        if job == Some(Job::Install) {
+            ui.add(Label::new(setup::shield_hint(en)).wrap());
+        }
         if !error.is_empty() {
             ui.add(Label::new(RichText::new(error).color(RED)).wrap());
         }
@@ -383,7 +382,7 @@ impl Panel {
         match status.phase {
             Phase::Missing => {
                 let label = t("Nainstalovat Tailscale", "Install Tailscale");
-                if winget().is_some() && ui.add_enabled_ui(!busy, |ui| layout::action_cell(ui, label, true)).inner {
+                if winget() && ui.add_enabled_ui(!busy, |ui| layout::action_cell(ui, label, true)).inner {
                     self.start(Job::Install, &ui.ctx().clone(), en);
                 }
                 if layout::action_cell(ui, t("Otevřít stránku ke stažení", "Open the download page"), false) {
@@ -464,7 +463,12 @@ impl Panel {
             status = Status::parse(EXAMPLE).unwrap();
             status.devices.retain(|d| !d.name.contains("evil"));
         }
-        lock(&self.shared).status = status;
+        let mut state = lock(&self.shared);
+        state.job = (phase == Phase::Looking).then_some(Job::Install);
+        if phase == Phase::Looking {
+            status.phase = Phase::Missing;
+        }
+        state.status = status;
     }
 }
 #[test]
@@ -492,7 +496,7 @@ fn only_the_sign_in_page_of_tailscale_opens() {
 #[test]
 fn addresses_and_folders_of_tailscale() {
     for (ip, ours) in [([100, 64, 0, 1], true), ([100, 127, 255, 254], true), ([100, 63, 0, 1], false), ([100, 128, 0, 1], false), ([192, 168, 1, 2], false)] {
-        assert_eq!(is_address(ip.into()), ours, "{ip:?}");
+        assert_eq!(crate::phone::is_tailscale_address(ip.into()), ours, "{ip:?}");
     }
     let folder = Some(PathBuf::from(r"C:\Program Files\Tailscale"));
     assert_eq!(program_folder(r#""C:\Program Files\Tailscale\tailscaled.exe" --x"#), folder);
@@ -544,5 +548,5 @@ fn the_real_programs_answer() {
     // The phone tools find the same address at the adapter of Tailscale.
     let found = status.me.is_some_and(|d| matches!(d.address, IpAddr::V4(ip) if crate::phone::may_listen(ip)));
     assert!(status.phase != Phase::On || found);
-    assert!(run(&winget().unwrap(), &["--version"], SHORT, &AtomicBool::new(false), |_| {}).unwrap().starts_with('v'));
+    assert!(winget() && setup::apps::winget_ready());
 }

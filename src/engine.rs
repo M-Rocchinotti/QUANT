@@ -261,47 +261,6 @@ pub fn dependencies() -> std::collections::BTreeMap<&'static str, Vec<&'static s
         cutout.push("ONNX Runtime");
     }
     missing.insert("cutout", cutout);
-    for id in [
-        "palette",
-        "imageinfo",
-        "contrast",
-        "shades",
-        "gradient",
-        "finder",
-        "convert",
-        "qr",
-        "resize",
-        "clicker",
-        "display",
-        "mixer",
-        "microphone",
-        "phone",
-        "voice",
-        "narration",
-        "screenshot",
-        "ocr",
-        "sorter",
-        "isolate",
-        "ontop",
-        "awake",
-        "rename",
-        "inuse",
-        "ruler",
-        "setup",
-        "vpn",
-        "island",
-        "pocket",
-        "pulse",
-        "disk",
-        "uninstall",
-        "rotate",
-        "symbols",
-        "antiscreenshare",
-    ] {
-        missing.insert(id, Vec::new());
-    }
-    #[cfg(windows)]
-    missing.insert("restore", Vec::new());
     #[cfg(not(windows))]
     missing.insert(
         "restore",

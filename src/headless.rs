@@ -381,6 +381,7 @@ fn preview() {
             ("vpnform", 0),
             ("vpntail", 0),
             ("vpntailnew", 0),
+            ("vpntailget", 0),
             ("remote", 0),
             ("remotehost", 0),
             ("remotehome", 0),
@@ -491,8 +492,12 @@ fn preview() {
                     | "vpnproxy"
                     | "vpnstart"
                     | "vpnform"
-                    | "vpntail" | "vpntailnew"
-                    | "remote" | "remotehost" | "remotehome"
+                    | "vpntail"
+                    | "vpntailnew"
+                    | "vpntailget"
+                    | "remote"
+                    | "remotehost"
+                    | "remotehome"
                     | "phonecontrol" | "phonecontroloff" | "phonecontrolget"
                     | "rules"
                     | "editrule"
@@ -568,7 +573,7 @@ fn preview() {
                 "inuse" => 110,
                 "ruler" => 111,
                 "setup" | "setuprun" | "setupstore" | "setupamd" => 112,
-                "vpn" | "vpnown" | "vpnproxy" | "vpnstart" | "vpnform" | "vpntail" | "vpntailnew" => 113,
+                "vpn" | "vpnown" | "vpnproxy" | "vpnstart" | "vpnform" | "vpntail" | "vpntailnew" | "vpntailget" => 113,
                 "remote" | "remotehost" | "remotehome" => 114,
                 "phonecontrol" | "phonecontroloff" | "phonecontrolget" => 115,
                 "wifimic" => 73,
@@ -614,7 +619,7 @@ fn preview() {
             if name == "inuse" { a.inuse.demo(); }
             if name == "ruler" { a.ruler.demo(); }
             if let Some(tab) = ["setup", "setuprun", "setupstore", "setupamd"].iter().position(|n| *n == name) { a.setup.demo(tab); }
-            if let Some(tab) = ["vpn", "vpnown", "vpnproxy", "vpnstart", "vpnform", "vpntail", "vpntailnew"].iter().position(|n| *n == name) { a.vpn.demo(tab); }
+            if let Some(tab) = ["vpn", "vpnown", "vpnproxy", "vpnstart", "vpnform", "vpntail", "vpntailnew", "vpntailget"].iter().position(|n| *n == name) { a.vpn.demo(tab); }
             if let Some(page) = ["remote", "remotehost", "remotehome"].iter().position(|n| *n == name) { a.remote.demo(page); }
             if name.starts_with("phonecontrol") { a.phone_control.demo(name); }
             a.sorter.demo(name, a.p.en);

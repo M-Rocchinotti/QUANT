@@ -94,6 +94,9 @@ pub struct Encoder {
 pub const WITHOUT_DUPLICATION: u32 = u32::MAX;
 impl Encoder {
     /// `test` > 0 encodes generated frames of that width instead of a display.
+    pub fn open(cfg: &Options, test: u32) -> super::Result<Self> {
+        Self::open_as(cfg, test, false)
+    }
     /// `forced` takes the HDR path, so tests can run it on an SDR monitor.
     pub fn open_as(cfg: &Options, test: u32, forced: bool) -> super::Result<Self> {
         Self::start(cfg, test, forced).map_err(|e| failure(e.0))

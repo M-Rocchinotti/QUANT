@@ -134,9 +134,11 @@ pub static GROUPS: [Group; 7] = [
 /// The driver programs of the graphics card makers. AMD offers none in winget.
 static NVIDIA: App = app("nvidia", "NVIDIA App", "XP8CLZL93F5Z4P", false, ("", ""));
 static INTEL: App = app("intel", "Intel Driver & Support Assistant", "Intel.IntelDriverAndSupportAssistant", true, ("", ""));
+/// Installed from the page of Tailscale, not from the list.
+pub static TAILSCALE: App = app("tailscale", "Tailscale", "Tailscale.Tailscale", true, ("", ""));
 
 pub fn find(key: &str) -> Option<&'static App> {
-    GROUPS.iter().flat_map(|g| g.apps).chain([&NVIDIA, &INTEL]).find(|a| a.key == key)
+    GROUPS.iter().flat_map(|g| g.apps).chain([&NVIDIA, &INTEL, &TAILSCALE]).find(|a| a.key == key)
 }
 
 /// A ready-made choice: names, programs and settings.
@@ -388,7 +390,7 @@ fn a_winget_next_to_quant_is_not_started() {
 #[test]
 #[ignore = "Needs the internet"]
 fn winget_knows_every_program() {
-    let all: Vec<_> = GROUPS.iter().flat_map(|g| g.apps).chain([&NVIDIA, &INTEL]).collect();
+    let all: Vec<_> = GROUPS.iter().flat_map(|g| g.apps).chain([&NVIDIA, &INTEL, &TAILSCALE]).collect();
     thread::scope(|s| {
         for part in all.chunks(all.len().div_ceil(8)) {
             s.spawn(move || for app in part {
@@ -408,4 +410,10 @@ fn installed_programs_are_left_alone() {
     println!("{} packages on this PC", here.len());
     let app = GROUPS.iter().flat_map(|g| g.apps).find(|a| here.contains(a.package)).expect("no program of the list is installed");
     assert_eq!(install(app), Outcome::Already, "{}", app.name);
+}
+#[test]
+fn tailscale_is_installed_with_rights_asked_at_the_start() {
+    assert!(find("tailscale").is_some_and(|a| std::ptr::eq(a, &TAILSCALE) && a.admin));
+    // It has its own page, so the list does not show it a second time.
+    assert!(GROUPS.iter().flat_map(|g| g.apps).all(|a| a.key != TAILSCALE.key));
 }

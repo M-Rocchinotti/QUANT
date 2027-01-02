@@ -246,7 +246,7 @@ fn catalog(en: bool) -> Vec<Tool> {
     serde_json::from_str::<Vec<Tool>>(raw)
         .unwrap()
         .into_iter()
-        // The video cutter, Isolate, the upscaler, the PC setup, VPN, Remote desktop, the phone on the PC and the Windows power tools have no Linux page yet.
+        // The video cutter, Isolate, the upscaler, the PC setup, VPN, Remote desktop, the Windows power tools and the phone on the PC have no Linux page yet.
         .filter(|t| !t.disabled && !["cut", "isolate", "upscale", "ontop", "awake", "rename", "inuse", "ruler", "setup", "vpn", "remote", "phonecontrol"].contains(&t.kind.as_str()))
         .map(|mut t| {
             // Windows only limits downloads.

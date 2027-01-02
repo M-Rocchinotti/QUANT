@@ -111,7 +111,7 @@ fn a_real_phone_shows_stops_and_vanishes() {
     assert_eq!(end, Some(session::End::Disconnected));
 
     // A phone that is not there ends with the words of scrcpy.
-    let mut missing = record(&hub, "nothing:1", &out.join("d.mkv"), &["--no-window"]);
+    let mut missing = record(&hub, "not-there", &out.join("d.mkv"), &["--no-window"]);
     let end = wait(&mut missing, 15);
     println!("missing phone: {end:?}");
     assert!(matches!(end, Some(session::End::Failed(ref why)) if !why.is_empty()));

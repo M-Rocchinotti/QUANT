@@ -58,10 +58,29 @@ impl From<Result<String>> for Answer {
         Self { said, address: None }
     }
 }
+/// True once the phone answers, not only when adb has an entry for it.
+fn answers(hub: &Hub, serial: &str) -> bool {
+    for _ in 0..10 {
+        match hub.adb(&["-s", serial, "get-state"], None) {
+            Ok(state) if state.trim() == "device" => return true,
+            _ => std::thread::sleep(Duration::from_millis(300)),
+        }
+    }
+    false
+}
 fn connect(hub: &Hub, address: &str, en: bool) -> Answer {
-    match hub.adb(&["connect", address], None) {
-        Ok(output) if adb::connected(&output) => Answer { said: Ok(tr(en, "Telefon je připojený přes Wi-Fi.", "The phone is connected over Wi-Fi.").into()), address: Some(address.into()) },
-        Ok(output) => Err(format!("{} {}", tr(en, "Připojení se nepovedlo.", "Could not connect."), output.trim())).into(),
+    let mut output = hub.adb(&["connect", address], None);
+    // adb says "already connected" for a phone which is long gone. Start over.
+    if output.as_deref().is_ok_and(adb::connected) && !answers(hub, address) {
+        let _ = hub.adb(&["disconnect", address], None);
+        output = hub.adb(&["connect", address], None);
+    }
+    match output {
+        Ok(output) if adb::connected(&output) && answers(hub, address) => Answer { said: Ok(tr(en, "Telefon je připojený přes Wi-Fi.", "The phone is connected over Wi-Fi.").into()), address: Some(address.into()) },
+        Ok(output) => {
+            let _ = hub.adb(&["disconnect", address], None);
+            Err(format!("{} {} ({})", tr(en, "Připojení se nepovedlo.", "Could not connect."), tr(en, "Zkontroluj Bezdrátové ladění v telefonu, po každém zapnutí má jiný port.", "Check Wireless debugging on the phone, it has another port every time it is turned on."), output.trim())).into()
+        }
         Err(e) => Err(e).into(),
     }
 }
@@ -91,13 +110,21 @@ fn switch_to_wifi(hub: &Hub, serial: &str, en: bool) -> Answer {
     std::thread::sleep(Duration::from_secs(2));
     connect(hub, &format!("{ip}:5555"), en)
 }
-/// The phone stops listening in its network.
+/// The phone stops listening in its network. Wireless debugging is a switch of
+/// its own, which `adb usb` leaves on, so both are turned off.
 fn wifi_off(hub: &Hub, serial: &str, wifi: bool, en: bool) -> Answer {
-    let off = hub.adb(&["-s", serial, "usb"], None);
+    let wireless = hub.adb(&["-s", serial, "shell", "settings", "put", "global", "adb_wifi_enabled", "0"], None);
+    // Through Wireless debugging the first command already ends the connection.
+    let usb = hub.adb(&["-s", serial, "usb"], None);
     if wifi {
         let _ = hub.adb(&["disconnect", serial], None);
     }
-    off.map(|_| tr(en, "Ovládání přes Wi-Fi je vypnuté.", "Wi-Fi control is off.").to_owned()).into()
+    let off = usb.is_ok_and(|said| said.contains("restarting in USB mode")) || (wifi && wireless.is_ok_and(|said| said.trim().is_empty()));
+    if off {
+        Ok(tr(en, "Ovládání přes Wi-Fi je vypnuté.", "Wi-Fi control is off.").to_owned()).into()
+    } else {
+        Err(tr(en, "Nepovedlo se to vypnout. Vypni Bezdrátové ladění přímo v telefonu.", "Could not turn it off. Turn Wireless debugging off on the phone.").to_owned()).into()
+    }
 }
 fn field(ui: &mut Ui, text: &mut String, hint: &str, width: f32) {
     ui.add(TextEdit::singleline(text).hint_text(hint).desired_width(width).margin(vec2(9., 6.)));
@@ -269,24 +296,28 @@ impl Panel {
     }
     /// One line with a name, its state and up to two buttons. The clicked one.
     fn row(ui: &mut Ui, name: &str, state: &str, colour: Color32, buttons: &[&str]) -> Option<usize> {
-        let small = controls::compact(ui);
-        let row = ui.allocate_space(vec2(ui.available_width(), if small { 38. } else { 44. })).1;
-        let mut right = row.right();
-        let mut clicked = None;
-        for (i, label) in buttons.iter().enumerate() {
-            let width = ui.painter().layout_no_wrap((*label).into(), controls::font(13., true), TEXT).size().x + 24.;
-            let place = Rect::from_min_max(pos2(right - width, row.top() + 5.), pos2(right, row.bottom() - 5.));
-            if ui.push_id((name, i), |ui| controls::choice(ui, place, label, false).clicked()).inner {
-                clicked = Some(i);
+        let row = ui.allocate_space(vec2(ui.available_width(), 42.)).1;
+        ui.painter().rect_filled(row, 9, Color32::WHITE.gamma_multiply(0.04));
+        let mut right = row.right() - 5.;
+        let clicked = ui.push_id(name, |ui| {
+            let mut clicked = None;
+            for (i, label) in buttons.iter().enumerate() {
+                let width = ui.painter().layout_no_wrap((*label).into(), controls::font(13., true), TEXT).size().x + 24.;
+                let place = Rect::from_min_size(pos2(right - width, row.top() + 5.), vec2(width, 32.));
+                if controls::choice(ui, place, label, false).clicked() {
+                    clicked = Some(i);
+                }
+                right -= width + 5.;
             }
-            right -= width + 6.;
+            clicked
+        });
+        // The buttons lie in the row above and need no space of their own.
+        ui.add_space(-ui.spacing().item_spacing.y);
+        for (text, size, colour, y) in [(name, 13.5, TEXT, 5.), (state, 11., colour, 23.)] {
+            let line = controls::single_line(ui, text, controls::font(size, false), colour, right - row.left() - 18.);
+            ui.painter().galley(row.min + vec2(10., y), line, colour);
         }
-        let room = right - row.left() - 4.;
-        for (text, size, colour, y) in [(name, 14., TEXT, -8.), (state, 12., colour, 9.)] {
-            let galley = controls::single_line(ui, text, controls::font(size, size > 13.), colour, room);
-            ui.painter().galley(pos2(row.left(), row.center().y + y - galley.size().y / 2.), galley, colour);
-        }
-        clicked
+        clicked.inner
     }
     fn phones_ui(&mut self, ui: &mut Ui, en: bool, settings: &Settings, output: &Path) {
         let t = |c, e| tr(en, c, e);
@@ -317,6 +348,7 @@ impl Panel {
                 (_, Some(true)) => (t("Zavírám…", "Closing…"), MUTED, vec![]),
                 (State::Ready, None) => (t("Připravený", "Ready"), green(), vec!["Start"]),
                 (State::Unauthorized, _) => (t("Potvrď na telefonu tento počítač", "Confirm this computer on the phone"), RED, vec![]),
+                (State::Offline, _) if device.wifi => (t("Neodpovídá. Odpoj ho a připoj znovu přes Wi-Fi.", "Offline. Disconnect and connect it again."), RED, vec![]),
                 (State::Offline, _) => (t("Neodpovídá. Odpoj ho a připoj znovu.", "Offline. Unplug it and plug it in again."), RED, vec![]),
                 (State::Busy, _) => (t("Telefon se ještě připravuje.", "The phone is not ready yet."), MUTED, vec![]),
             };
