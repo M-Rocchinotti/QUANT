@@ -990,7 +990,7 @@ fn a_lost_sign_in_is_explained_next_to_the_form() {
     app.assistant.receive(Reply { error: "signin".into(), ..Default::default() }, &app.items, &sample(), "grok", true);
     let ctx = app.a.ctx.clone();
     let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(950., 630.))), ..Default::default() };
-    ctx.run(input.clone(), |ctx| app.draw(ctx));
+    let _ = ctx.run(input.clone(), |ctx| app.draw(ctx));
     let frame = ctx.run(input, |ctx| app.draw(ctx));
     let why = accounts::reason("signin", true);
     assert!(frame.shapes.iter().any(|s| matches!(&s.shape, eframe::egui::Shape::Text(t) if t.galley.text() == why)));
