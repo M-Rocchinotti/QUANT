@@ -3,7 +3,7 @@ use super::{ACCENT, MUTED, RED, TEXT, config_dir, tr};
 use eframe::egui::{
     self, Button, ComboBox, Context, DragValue, Label, RichText, TextEdit, Ui, vec2,
 };
-use quant::{engine::err, system};
+use quant::{engine::{self, err}, system};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -119,16 +119,7 @@ fn component(name: &str) -> bool {
     {
         return false;
     }
-    let base = name
-        .split('.')
-        .next()
-        .unwrap()
-        .trim_end()
-        .to_ascii_uppercase();
-    !matches!(
-        base.as_str(),
-        "CON" | "AUX" | "PRN" | "NUL" | "CONIN$" | "CONOUT$"
-    ) && !((base.starts_with("COM") || base.starts_with("LPT")) && base.chars().count() == 4)
+    !engine::reserved(name)
 }
 fn normalized_target(folder: &str) -> String {
     folder.trim().replace('\\', "/")
@@ -1418,6 +1409,15 @@ mod tests {
         assert!(History::load(&journal).unwrap().batches.is_empty());
     }
 
+    #[test]
+    fn names_which_only_start_like_a_device_are_sorted() {
+        for name in ["Comp.zip", "Come.mp3", "LPTX", "common"] {
+            assert!(component(name), "{name}");
+        }
+        for name in ["COM1.txt", "con", "lpt9"] {
+            assert!(!component(name), "{name}");
+        }
+    }
     #[test]
     fn no_clobber_changed_files_or_unsafe_paths() {
         for f in [
