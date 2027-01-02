@@ -471,7 +471,7 @@ fn draw_ui(ui: &mut Ui, f: &mut Form, en: bool) {
     f.n = f64::from(count);
     let note = match choices {
         0 | 1 => tr(en, "Napiš aspoň dvě možnosti.", "Write at least two choices.").to_owned(),
-        n => format!("{n} {}", tr(en, "možností", "choices")),
+        n => format!("{n} {}", tr(en, if n < 5 { "možnosti" } else { "možností" }, "choices")),
     };
     if pieces::finish(ui, &note, tr(en, "Vylosovat", "Pick"), choices > 1) {
         f.output = transform("draw", &f.input, "", f.n, en).unwrap_or_default();
@@ -564,5 +564,18 @@ mod tests {
         }
         // A result beyond every number is no answer.
         assert!(percent(0, 1e308, 1e308, true).is_none() && percent(0, 50., 1e300, true).is_some());
+    }
+}
+#[test]
+fn czech_counts_of_choices_take_the_right_form() {
+    let ctx = Context::default();
+    theme(&ctx);
+    for (input, note) in [("a\nb", "2 možnosti"), ("a\nb\nc\nd", "4 možnosti"), ("a\nb\nc\nd\ne", "5 možností")] {
+        let mut f = Form::default();
+        (f.input, f.started) = (input.into(), true);
+        let out = ctx.run(Default::default(), |ctx| {
+            CentralPanel::default().show(ctx, |ui| draw_ui(ui, &mut f, false));
+        });
+        assert!(out.shapes.iter().any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == note)), "{note}");
     }
 }

@@ -87,7 +87,8 @@ pub struct Panel {
     measuring: Option<Instant>,
     shown: bool,
     level: f32,
-    message: String,
+    /// What was done, or what went wrong.
+    message: Option<std::result::Result<String, String>>,
     last: Option<PathBuf>,
 }
 impl Panel {
@@ -115,12 +116,12 @@ impl Panel {
         if let Some(w) = self.worker.take() {
             let mut s = w.state.lock().unwrap();
             if !s.error.is_empty() {
-                self.message = std::mem::take(&mut s.error);
+                self.message = Some(Err(std::mem::take(&mut s.error)));
                 self.retry = Some(Instant::now() + Duration::from_secs(2));
             }
             match s.writer.take().map(Wav::finish).or(s.saved.take()) {
                 Some(Ok(path)) => self.last = Some(path),
-                Some(Err(e)) => self.message = e.to_string(),
+                Some(Err(e)) => self.message = Some(Err(e.to_string())),
                 None => {}
             }
         }
@@ -203,11 +204,11 @@ impl Panel {
             if let Some(saved) = s.saved.take() {
                 match saved {
                     Ok(path) => self.last = Some(path),
-                    Err(e) => self.message = e.to_string(),
+                    Err(e) => self.message = Some(Err(e.to_string())),
                 }
             }
             if !s.error.is_empty() {
-                self.message = std::mem::take(&mut s.error);
+                self.message = Some(Err(std::mem::take(&mut s.error)));
             }
             if self.measuring.is_some_and(|m| m.elapsed().as_secs_f32() >= MEASURE_SECS) {
                 done = s.measure.take();
@@ -216,7 +217,7 @@ impl Panel {
         }
         if let Some((blocks, peak)) = done {
             self.measuring = None;
-            self.message = match tune(blocks, peak) {
+            self.message = Some(match tune(blocks, peak) {
                 Some((gain, denoise, voice, noise)) => {
                     settings.gain = gain;
                     settings.denoise |= denoise;
@@ -227,14 +228,14 @@ impl Panel {
                     } else {
                         ""
                     };
-                    if en {
+                    Ok(if en {
                         format!("Voice {voice:.0} dB, noise {noise:.0} dB. Gain set to {gain:+.1} dB.{quiet}")
                     } else {
                         format!("Hlas {voice:.0} dB, šum {noise:.0} dB. Zesílení {gain:+.1} dB.{quiet}")
-                    }
+                    })
                 }
-                None => t("Hlas nebyl slyšet. Mluv normálně blíž k mikrofonu a zkus to znovu.", "No clear voice detected. Speak normally closer to the microphone and try again.").into(),
-            };
+                None => Err(t("Hlas nebyl slyšet. Mluv normálně blíž k mikrofonu a zkus to znovu.", "No clear voice detected. Speak normally closer to the microphone and try again.").into()),
+            });
         }
         meter(ui, self.level, clipped, en);
         controls::decimal(ui, t("Zesílení (dB)", "Gain (dB)"), &mut settings.gain, -20., 30., 0.5, 1);
@@ -259,7 +260,7 @@ impl Panel {
         {
             w.state.lock().unwrap().measure = Some((Vec::new(), 0.));
             self.measuring = Some(Instant::now());
-            self.message.clear();
+            self.message = None;
         }
         let rec_rect = r.with_min_x(r.right() - half);
         let label = if recording {
@@ -285,14 +286,20 @@ impl Panel {
                     Ok(wav) => {
                         s.writer = Some(wav);
                         s.samples = 0;
-                        self.message.clear();
+                        self.message = None;
                     }
-                    Err(e) => self.message = e.to_string(),
+                    Err(e) => self.message = Some(Err(e.to_string())),
                 }
             }
         }
-        if !self.message.is_empty() {
-            ui.colored_label(if self.message.contains("dB") || self.message.contains("koš") || self.message.contains("Recycle") { green() } else { RED }, &self.message);
+        match &self.message {
+            Some(Ok(done)) => {
+                ui.colored_label(green(), done);
+            }
+            Some(Err(wrong)) => {
+                ui.colored_label(RED, record::message(en, wrong));
+            }
+            None => {}
         }
         if let Some(path) = self.last.clone() {
             ui.horizontal_wrapped(|ui| {
@@ -312,9 +319,9 @@ impl Panel {
                     match system::trash(&path) {
                         Ok(()) => {
                             self.last = None;
-                            self.message = t("Záznam je v koši.", "The take is in the Recycle Bin.").into();
+                            self.message = Some(Ok(t("Záznam je v koši.", "The take is in the Recycle Bin.").into()));
                         }
-                        Err(e) => self.message = e,
+                        Err(e) => self.message = Some(Err(e)),
                     }
                 }
             });
@@ -368,7 +375,34 @@ fn an_unplugged_microphone_saves_the_take() {
     let mut p = Panel { worker: Some(worker), ..Default::default() };
     p.collect();
     assert!(p.worker.is_none() && !p.recording() && p.retry.is_some());
-    assert_eq!((p.message.as_str(), p.last), ("gone", Some(dir.path().join("a.wav"))));
+    assert_eq!((p.message, p.last), (Some(Err("gone".into())), Some(dir.path().join("a.wav"))));
+}
+#[test]
+fn a_failed_delete_is_not_shown_as_done() {
+    // The Czech message of the failure names the Recycle Bin, as the success does.
+    let failure = "Soubor se nepodařilo přesunout do koše.";
+    let mut p = Panel { message: Some(Err(failure.into())), ..Default::default() };
+    let ctx = Context::default();
+    layout::theme(&ctx);
+    let out = ctx.run(RawInput::default(), |ctx| {
+        CentralPanel::default().show(ctx, |ui| p.ui(ui, false, &mut Settings::default(), Path::new(""), 0));
+    });
+    let color = out.shapes.iter().find_map(|s| match &s.shape {
+        Shape::Text(t) if t.galley.text() == "Přesun do koše selhal. Zkus soubor zavřít." => Some(t.galley.job.sections[0].format.color),
+        _ => None,
+    });
+    assert_eq!(color, Some(RED));
+}
+#[test]
+fn a_failed_delete_is_said_in_english_too() {
+    let mut p = Panel { message: Some(Err("Soubor se nepodařilo přesunout do koše.".into())), ..Default::default() };
+    let ctx = Context::default();
+    layout::theme(&ctx);
+    let out = ctx.run(RawInput::default(), |ctx| {
+        CentralPanel::default().show(ctx, |ui| p.ui(ui, true, &mut Settings::default(), Path::new(""), 0));
+    });
+    let shown = |s: &eframe::egui::epaint::ClippedShape| matches!(&s.shape, Shape::Text(t) if t.galley.text() == "Can't recycle file. Close it and try again.");
+    assert!(out.shapes.iter().any(shown));
 }
 #[test]
 #[ignore = "Opens the default microphone for one second"]

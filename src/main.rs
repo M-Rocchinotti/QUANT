@@ -865,15 +865,7 @@ impl eframe::App for App {
         self.mixer
             .receive(&mut self.p.mic_trim, &mut self.p.mic_extra, &self.a.hub);
         if ctx.input(|i| i.viewport().close_requested()) {
-            self.limiter.leave();
-            self.netcheck.stop();
-            self.phone.stop();
-            self.voice.stop();
-            self.connect.stop();
-            self.vision.pause();
-            self.mixer.stop_listening();
-            self.close_preview();
-            self.cancel_bind();
+            self.leave_window();
             if self.tray.is_some() && !self.p.quit_on_close && !self.a.quit.load(SeqCst) {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 self.a.visible(false)
