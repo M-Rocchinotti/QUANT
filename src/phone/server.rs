@@ -126,7 +126,7 @@ pub struct State {
     pub text: Mutex<(String, String)>,
     pub expires: Mutex<Instant>,
     stop: AtomicBool,
-    clients: AtomicUsize,
+    clients: Mutex<Vec<IpAddr>>,
     transfers: AtomicUsize,
     pub activity: Mutex<Activity>,
     pub progress: Progress,
@@ -142,6 +142,30 @@ impl<'a> Transfer<'a> {
 impl Drop for Transfer<'_> {
     fn drop(&mut self) {
         self.0.transfers.fetch_sub(1, SeqCst);
+    }
+}
+/// A connection that is being served.
+struct Client {
+    state: Arc<State>,
+    ip: IpAddr,
+}
+impl Client {
+    /// One device alone can never take the place of all others.
+    fn admit(state: &Arc<State>, ip: IpAddr) -> Option<Self> {
+        let mut clients = state.clients.lock().unwrap();
+        if clients.len() >= 24 || clients.iter().filter(|c| **c == ip).count() >= 6 {
+            return None;
+        }
+        clients.push(ip);
+        Some(Self { state: state.clone(), ip })
+    }
+}
+impl Drop for Client {
+    fn drop(&mut self) {
+        let mut clients = self.state.clients.lock().unwrap();
+        if let Some(at) = clients.iter().position(|c| *c == self.ip) {
+            clients.swap_remove(at);
+        }
     }
 }
 impl State {
@@ -219,7 +243,7 @@ impl Share {
             text: Default::default(),
             expires: Mutex::new(Instant::now() + TTL),
             stop: AtomicBool::new(false),
-            clients: AtomicUsize::new(0),
+            clients: Default::default(),
             transfers: AtomicUsize::new(0),
             activity: Default::default(),
             progress: Default::default(),
@@ -242,19 +266,13 @@ impl Share {
                 match socket.accept() {
                     Ok((stream, peer)) => {
                         idle = 2;
-                        if !matches!(peer.ip(), IpAddr::V4(v) if v.is_private() || (ip.is_loopback() && v.is_loopback()))
-                            || s.clients.load(SeqCst) >= 6
-                        {
+                        if !matches!(peer.ip(), IpAddr::V4(v) if v.is_private() || (ip.is_loopback() && v.is_loopback())) {
                             continue;
                         }
-                        s.clients.fetch_add(1,SeqCst);
-                        let state = s.clone();
-                        if thread::Builder::new().spawn(move || {
-                            let _ = serve(stream, &state);
-                            state.clients.fetch_sub(1,SeqCst);
-                        }).is_err() {
-                            s.clients.fetch_sub(1,SeqCst);
-                        }
+                        let Some(client) = Client::admit(&s, peer.ip()) else { continue };
+                        let _ = thread::Builder::new().spawn(move || {
+                            let _ = serve(stream, &client.state);
+                        });
                     }
                     Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                         thread::sleep(Duration::from_millis(idle));
@@ -298,23 +316,37 @@ fn reply(s: &mut TcpStream, status: &str, kind: &str, body: &str) -> io::Result<
 fn error(s: &mut TcpStream, status: &str) -> io::Result<()> {
     reply(s, status, "text/plain", status)
 }
+/// The head of a request. It has to be there in time as a whole, so single
+/// bytes now and then do not keep a connection open.
+fn head(reader: &mut BufReader<&TcpStream>, within: Duration) -> io::Result<Vec<u8>> {
+    let end = Instant::now() + within;
+    let mut raw = Vec::new();
+    while !raw.ends_with(b"\r\n\r\n") && raw.len() < 16384 {
+        if reader.buffer().is_empty() {
+            let left = end.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            reader.get_ref().set_read_timeout(Some(left))?;
+        }
+        let Some(&byte) = reader.fill_buf()?.first() else {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        };
+        raw.push(byte);
+        reader.consume(1);
+    }
+    Ok(raw)
+}
 fn serve(mut stream: TcpStream, s: &State) -> io::Result<()> {
     stream.set_nonblocking(false)?;
-    let timeout = Some(Duration::from_secs(12));
-    stream.set_read_timeout(timeout)?;
-    stream.set_write_timeout(timeout)?;
+    let timeout = Duration::from_secs(12);
+    stream.set_write_timeout(Some(timeout))?;
     let mut reader = BufReader::new(&stream);
-    let mut raw = Vec::new();
-    while !raw.ends_with(b"\r\n\r\n") {
-        s.check()?;
-        if raw.len() >= 16384 {
-            return error(&mut stream, "431 Header too large");
-        }
-        let limit = (16384 - raw.len()) as u64;
-        if reader.by_ref().take(limit).read_until(b'\n', &mut raw)? == 0 {
-            return Ok(());
-        }
+    let raw = head(&mut reader, timeout)?;
+    if !raw.ends_with(b"\r\n\r\n") {
+        return error(&mut stream, "431 Header too large");
     }
+    stream.set_read_timeout(Some(timeout))?;
     let mut fields = [httparse::EMPTY_HEADER; 64];
     let mut request = httparse::Request::new(&mut fields);
     if !matches!(request.parse(&raw), Ok(httparse::Status::Complete(_))) {
@@ -590,6 +622,30 @@ pub mod tests {
         let state = s.clone();
         drop(share);
         assert!(!state.open());
+    }
+    #[test]
+    fn a_slow_device_does_not_lock_others_out() {
+        let share = Share::prepare("h".into(), PathBuf::new(), vec![]);
+        let [slow, phone] = [5, 6].map(|n| IpAddr::V4(Ipv4Addr::new(192, 168, 1, n)));
+        let mut held: Vec<_> = std::iter::from_fn(|| Client::admit(&share.state, slow)).collect();
+        assert!(Client::admit(&share.state, phone).is_some());
+        held.pop();
+        assert!(Client::admit(&share.state, slow).is_some());
+
+        // A byte now and then does not prolong the time for the head.
+        let socket = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let mut drip = TcpStream::connect(socket.local_addr().unwrap()).unwrap();
+        let (stream, _) = socket.accept().unwrap();
+        let drip = thread::spawn(move || {
+            while drip.write_all(b"x").is_ok() {
+                thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let start = Instant::now();
+        assert!(head(&mut BufReader::new(&stream), Duration::from_millis(200)).is_err());
+        assert!(start.elapsed() < Duration::from_secs(2));
+        drop(stream);
+        drip.join().unwrap();
     }
     #[test]
     fn stopping_ends_a_running_upload() {
