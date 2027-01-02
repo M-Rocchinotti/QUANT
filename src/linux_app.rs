@@ -3463,7 +3463,11 @@ impl LinuxApp {
         self.idle();
     }
 
-    fn persist(&mut self) {
+    fn persist(&mut self, ctx: &Context) {
+        // A dragged slider changes the value in every frame. Save it once, at the end.
+        if ctx.input(|i| i.pointer.any_down() && !i.viewport().close_requested()) {
+            return;
+        }
         // A file that cannot be written is not tried in every frame.
         let waiting = self.unsaved.as_ref().is_some_and(|(p, at)| {
             *p == self.p && at.elapsed() < Duration::from_secs(5)
@@ -3488,12 +3492,12 @@ impl eframe::App for LinuxApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.hide();
         }
-        self.persist();
+        self.persist(ctx);
     }
 
     fn background(&mut self, ctx: &Context) {
         self.poll(ctx);
-        self.persist();
+        self.persist(ctx);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -3867,6 +3871,27 @@ mod tests {
             }]),
             |ctx| app.paint(ctx),
         );
+    }
+
+    #[test]
+    fn a_held_slider_is_saved_after_the_release() {
+        let ctx = Context::default();
+        let mut app = LinuxApp::create(&ctx);
+        app.last = app.p.clone();
+        let press = egui::Event::PointerButton {
+            pos: egui::pos2(1., 1.),
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Default::default(),
+        };
+        let input = egui::RawInput {
+            events: vec![press],
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |_| {});
+        app.p.en = !app.p.en;
+        app.persist(&ctx);
+        assert!(app.p != app.last, "written while the button is still down");
     }
 
     #[test]
