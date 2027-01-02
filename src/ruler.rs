@@ -446,6 +446,27 @@ mod tests {
             .collect();
         Overlay::new(Frozen { area, pixels }, at(0, 0), layout::DEFAULT_ACCENT, true).unwrap()
     }
+    #[test]
+    fn closing_the_ruler_leaves_no_handles_behind() {
+        use windows_sys::Win32::System::Threading::{GR_GDIOBJECTS, GetCurrentProcess, GetGuiResources};
+        let round = || unsafe {
+            let mut o = desktop(64, 48);
+            o.press(at(-190, 5));
+            o.moved(at(-150, 30), false);
+            // Painted into memory, so nothing appears on the screen.
+            let target = CreateCompatibleDC(null_mut());
+            o.paint(target, o.frozen.area, 1.);
+            DeleteDC(target);
+        };
+        let count = || unsafe { GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS) };
+        round();
+        let before = count();
+        for _ in 0..500 {
+            round();
+        }
+        // Other tests of this process draw at the same time.
+        assert!(count() < before + 250, "{before} {}", count());
+    }
     /// One pixel of the composed frame, in desktop coordinates.
     fn pixel(o: &Overlay, p: POINT) -> u32 {
         unsafe { GetPixel(o.layers[1].0, p.x - o.frozen.area.left, p.y - o.frozen.area.top) }
