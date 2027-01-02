@@ -210,7 +210,7 @@ impl Job {
         let mut elsewhere = false;
         let mut opened = false;
         match self {
-            Self::Install => setup::install(&setup::apps::TAILSCALE)?,
+            Self::Install => setup::install(&setup::apps::TAILSCALE, en)?,
             Self::On => {
                 let done = run(program, &["up"], LONG, stop, |line| match sign_in_link(line) {
                     Some(link) if !opened => {

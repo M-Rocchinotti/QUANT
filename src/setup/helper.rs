@@ -1,7 +1,7 @@
 //! One copy of QUANT with administrator rights does everything that needs them, so
 //! Windows asks only once. It takes a fixed list of steps as arguments and reports
 //! back over a local connection. It ends after the running step when QUANT is gone.
-use super::{Action, Outcome};
+use super::{Action, Outcome, tr};
 use std::{
     io::{BufRead, BufReader, Write},
     net::{Ipv4Addr, TcpListener, TcpStream},
@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HANDLE, HWND, WAIT_TIMEOUT},
+    Foundation::{CloseHandle, ERROR_CANCELLED, HANDLE, HWND, WAIT_TIMEOUT},
     System::Threading::WaitForSingleObject,
     UI::Shell::{SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW},
     UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId},
@@ -44,7 +44,7 @@ fn read(line: &str) -> Option<(usize, Option<Outcome>)> {
 }
 /// The window of QUANT when the user is in it. Windows shows its question in front
 /// of this window. Without one the question can stay a blinking button in the taskbar.
-fn window() -> HWND {
+pub fn window() -> HWND {
     let mut owner = 0;
     unsafe {
         let window = GetForegroundWindow();
@@ -55,7 +55,7 @@ fn window() -> HWND {
 struct Process(HANDLE);
 impl Process {
     /// Windows asks the user first.
-    fn start(args: &str) -> Result<Self, String> {
+    fn start(args: &str, en: bool) -> Result<Self, String> {
         let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<_>>();
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let (verb, file, args) = (wide("runas"), wide(&exe.to_string_lossy()), wide(args));
@@ -66,7 +66,12 @@ impl Process {
             info.hwnd = window();
             (info.lpVerb, info.lpFile, info.lpParameters) = (verb.as_ptr(), file.as_ptr(), args.as_ptr());
             if ShellExecuteExW(&mut info) == 0 || info.hProcess.is_null() {
-                return Err(std::io::Error::last_os_error().to_string());
+                let error = std::io::Error::last_os_error();
+                return Err(if error.raw_os_error() == Some(ERROR_CANCELLED as i32) {
+                    tr(en, "Bez práv správce to nejde.", "This needs administrator rights.").into()
+                } else {
+                    error.to_string()
+                });
             }
             Ok(Self(info.hProcess))
         }
@@ -81,10 +86,10 @@ impl Drop for Process {
     }
 }
 /// Starts the copy and passes on what it says. Dropping the connection ends it.
-pub fn run(codes: &[String], stop: &AtomicBool, told: impl FnMut(usize, Option<Outcome>)) -> Result<(), String> {
+pub fn run(codes: &[String], stop: &AtomicBool, en: bool, told: impl FnMut(usize, Option<Outcome>)) -> Result<(), String> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    let process = Process::start(&format!("{ARGUMENT} {port} {}", codes.join(" ")))?;
+    let process = Process::start(&format!("{ARGUMENT} {port} {}", codes.join(" ")), en)?;
     follow(&listener, || process.running(), stop, told)
 }
 fn follow(listener: &TcpListener, running: impl Fn() -> bool, stop: &AtomicBool, mut told: impl FnMut(usize, Option<Outcome>)) -> Result<(), String> {
