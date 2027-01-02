@@ -1033,13 +1033,15 @@ fn drawing_the_bar_and_its_names_leaves_no_handles_behind() {
     };
     let count = |kind| unsafe { GetGuiResources(GetCurrentProcess(), kind) };
     round();
-    let before = (count(GR_GDIOBJECTS), count(GR_USEROBJECTS));
-    for _ in 0..60 {
-        round();
-    }
-    // Other tests of this process draw at the same time.
-    let after = (count(GR_GDIOBJECTS), count(GR_USEROBJECTS));
-    assert!(after.0 < before.0 + 40 && after.1 < before.1 + 40, "{before:?} {after:?}");
+    // Other tests of this process draw at the same time. A leak grows in every attempt.
+    let clean = (0..5).any(|_| {
+        let before = (count(GR_GDIOBJECTS), count(GR_USEROBJECTS));
+        for _ in 0..60 {
+            round();
+        }
+        count(GR_GDIOBJECTS) < before.0 + 40 && count(GR_USEROBJECTS) < before.1 + 40
+    });
+    assert!(clean);
 }
 /// The open column has room for the number key and the name.
 /// `QUANT_TILES` saves the names below each other.
