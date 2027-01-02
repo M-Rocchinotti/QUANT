@@ -60,6 +60,8 @@ pub(crate) mod mac_media;
 pub use mac_media::{clean_narration, thumbnail_command, tune_narration};
 #[cfg(target_os = "macos")]
 mod mac_tools;
+#[cfg(windows)]
+pub mod group;
 #[cfg(target_os = "macos")]
 pub use mac_tools::{tool, tools};
 #[cfg(target_os = "macos")]
@@ -1240,6 +1242,8 @@ pub(crate) fn run(cmd: Command, dir: &Path, cancel: &AtomicBool) -> Result<()> {
     // in the same private group so cancellation reaches the entire job.
     #[cfg(target_os = "macos")]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    #[cfg(windows)]
+    let group = group::Group::new()?;
     let mut child = cmd
         .stdout(if report {
             Stdio::piped()
@@ -1249,6 +1253,8 @@ pub(crate) fn run(cmd: Command, dir: &Path, cancel: &AtomicBool) -> Result<()> {
         .stderr(fs::File::create(&log).map_err(err)?)
         .spawn()
         .map_err(|e| format!("Nelze spustit {}. {e}", cmd.get_program().to_string_lossy()))?;
+    #[cfg(windows)]
+    group.add(&child);
     if let Some(pipe) = child.stdout.take() {
         thread::spawn(move || {
             use std::io::BufRead;
@@ -1316,12 +1322,7 @@ pub(crate) fn run(cmd: Command, dir: &Path, cancel: &AtomicBool) -> Result<()> {
         }
         if cancel.load(Ordering::SeqCst) {
             #[cfg(windows)]
-            {
-                let _ = Command::new("taskkill.exe")
-                    .creation_flags(0x08000000)
-                    .args(["/PID", &child.id().to_string(), "/T", "/F"])
-                    .output();
-            }
+            group.end();
             #[cfg(target_os = "macos")]
             {
                 // SAFETY: this live, unreaped child's PID is its own group ID.
@@ -2075,6 +2076,31 @@ pub fn rename_entry(folder: &Path, entry: &Entry, name: &str, cache: &Path) -> R
     Ok(target)
 }
 
+#[cfg(windows)]
+#[test]
+fn a_job_ends_together_with_quant() {
+    // The same test again as a second program, which is then killed.
+    if let Some(dir) = std::env::var_os("QUANT_TEST_JOB") {
+        let mut cmd = media_command();
+        cmd.args(["-re", "-f", "lavfi", "-i", "testsrc2=s=64x64:d=20"]).arg(Path::new(&dir).join("out.mkv"));
+        run(cmd, Path::new(&dir), &AtomicBool::new(false)).unwrap();
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.mkv");
+    let mut quant = hidden(Command::new(std::env::current_exe().unwrap()))
+        .args(["--exact", "engine::a_job_ends_together_with_quant"])
+        .env("QUANT_TEST_JOB", dir.path())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let wait = |done: &dyn Fn() -> bool| (0..100).any(|_| done() || { thread::sleep(Duration::from_millis(50)); false });
+    let started = wait(&|| out.is_file());
+    quant.kill().unwrap();
+    quant.wait().unwrap();
+    // Nobody can delete the file while FFmpeg still writes it.
+    assert!(started && wait(&|| fs::remove_file(&out).is_ok()), "FFmpeg goes on without QUANT");
+}
 #[test]
 fn working_folders_of_a_crash_are_removed_later() {
     let dir = tempfile::tempdir().unwrap();
