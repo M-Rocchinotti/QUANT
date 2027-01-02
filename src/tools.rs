@@ -1530,6 +1530,10 @@ impl App {
             self.vpn.ui(ui, en);
             return;
         }
+        if ty == "remote" {
+            self.remote.ui(ui, en);
+            return;
+        }
         if ty == "sorter" {
             self.sorter_ui(ui);
             return;

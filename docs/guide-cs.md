@@ -1,6 +1,6 @@
 # QUANT 1.27.0
 
-QUANT je sada 107 nástrojů pro Windows x64. Spusť **QUANT.exe** vedle složky **tools**.
+QUANT je sada 108 nástrojů pro Windows x64. Spusť **QUANT.exe** vedle složky **tools**.
 
 ## Stažení
 
@@ -104,7 +104,16 @@ Po dokončení průvodce zvol **Zkontrolovat znovu**. Po zmizení aplikace ze se
 3. VPN Gate přenáší jen IPv4. **Blokovat IPv6** zabrání tomu, aby weby viděly tvoji skutečnou adresu. Windows se může zeptat na práva správce. Blokování skončí s VPN.
 4. Karta **Moje VPN** přidá vlastní server SSTP nebo L2TP/IPsec. Heslo se ukládá zašifrované. VPN z nastavení Windows, například IKEv2, se ukážou samy.
 5. Karta **Proxy** nastaví HTTP nebo SOCKS4 proxy ve Windows. Nejdřív se vyzkouší. Po vypnutí se vrátí původní nastavení.
-6. Zapnutá je vždy jen jedna možnost. Ukončení QUANTu ji vypne.
+6. Z karet **Země**, **Moje VPN** a **Proxy** je zapnutá vždy jen jedna možnost. Ukončení QUANTu ji vypne.
+7. Karta **Tailscale** spojí tvoje zařízení do soukromé sítě. Když Tailscale chybí, QUANT ho nainstaluje přes winget nebo otevře stránku ke stažení. **Přihlásit** otevře přihlášení v prohlížeči. Potom tu uvidíš svoji adresu a zařízení a můžeš vybrat zařízení, přes které půjde internet. Tailscale běží dál i po ukončení QUANTu.
+
+## Vzdálená plocha
+
+1. Karta **Ovládat jiný počítač** otevře Připojení ke vzdálené ploše z Windows. Zadej název nebo adresu, nebo vyber zařízení z Tailscale. Heslo zadáváš až ve Windows, QUANT ho nevidí ani neukládá.
+2. Windows se může nejdřív zeptat, jestli připojení věříš. Zkontroluj adresu a co se sdílí. Schránka je společná, disky ne, dokud je nezapneš.
+3. Karta **Ovládat tenhle počítač** ukáže, jestli to tvoje Windows umí a jestli je vzdálená plocha zapnutá. Windows Home se ovládat nedá. Zapíná se v nastavení Windows, QUANT ho jen otevře.
+4. Druhá strana potřebuje jméno a heslo účtu na ovládaném počítači, PIN nestačí. Počítač nesmí spát.
+5. Mimo domácí síť použij na obou počítačích Tailscale. Neotevírej vzdálenou plochu na routeru do internetu.
 
 ## Sdílení odkazem
 

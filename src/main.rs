@@ -30,6 +30,7 @@ mod shot;
 mod sorter;
 mod sound;
 mod isolate;
+mod remote;
 mod vpn;
 mod storage;
 mod suite;
@@ -495,6 +496,7 @@ struct App {
     vision: vision::Panel,
     isolate: isolate::Panel,
     vpn: vpn::Panel,
+    remote: remote::Panel,
     storage: storage::Panel,
     indicators: Arc<Mutex<overlay::Badge>>,
     voice: voice::Panel,
@@ -610,6 +612,7 @@ impl App {
             vision: Default::default(),
             isolate: Default::default(),
             vpn: Default::default(),
+            remote: Default::default(),
             storage: Default::default(),
             indicators: Default::default(),
             voice: Default::default(),

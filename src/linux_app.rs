@@ -252,8 +252,8 @@ fn catalog(en: bool) -> Vec<Tool> {
     serde_json::from_str::<Vec<Tool>>(raw)
         .unwrap()
         .into_iter()
-        // The video cutter, Isolate and VPN have no Linux page yet.
-        .filter(|t| !t.disabled && t.kind != "cut" && t.kind != "isolate" && t.kind != "vpn")
+        // The video cutter, Isolate, VPN and Remote desktop have no Linux page yet.
+        .filter(|t| !t.disabled && t.kind != "cut" && !["isolate", "vpn", "remote"].contains(&t.kind.as_str()))
         .map(|mut t| {
             // Windows only limits downloads.
             if t.id == "limiter" {
