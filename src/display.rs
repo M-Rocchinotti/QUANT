@@ -410,7 +410,7 @@ mod nv {
     // Control Panel does. The functions are looked up by their interface ids.
     use std::ffi::c_void;
     use std::sync::OnceLock;
-    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
 
     #[repr(C)]
     #[derive(Default)]
@@ -434,7 +434,7 @@ mod nv {
         static API: OnceLock<Option<Api>> = OnceLock::new();
         API.get_or_init(|| unsafe {
             let dll: Vec<u16> = "nvapi64.dll\0".encode_utf16().collect();
-            let lib = LoadLibraryW(dll.as_ptr());
+            let lib = LoadLibraryExW(dll.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
             if lib.is_null() {
                 return None;
             }
