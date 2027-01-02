@@ -5,6 +5,7 @@
 use super::*;
 use controls::{hint, number, place, tabs};
 use layout::*;
+use system::wide;
 use std::collections::BTreeMap;
 use windows_sys::Win32::Graphics::Gdi::{
     CreateDCW, DeleteDC, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
@@ -98,9 +99,6 @@ impl Panel {
     }
 }
 
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain([0]).collect()
-}
 /// GDI device names of the attached monitors with a readable label.
 pub fn monitors() -> Vec<(String, String)> {
     unsafe extern "system" fn add(m: HMONITOR, _: HDC, _: *mut RECT, p: isize) -> i32 {
