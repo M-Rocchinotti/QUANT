@@ -1020,6 +1020,29 @@ fn squares_are_where_the_mouse_finds_them() {
     unsafe { SetWindowLongPtrW(bar.window, GWLP_USERDATA, 0) };
     unsafe { DestroyWindow(bar.window) };
 }
+/// The bar is made again and again, its window stays hidden.
+#[test]
+fn drawing_the_bar_and_its_names_leaves_no_handles_behind() {
+    use windows_sys::Win32::System::Threading::{GR_GDIOBJECTS, GR_USEROBJECTS, GetCurrentProcess, GetGuiResources};
+    let app = headless::mock().a;
+    let round = || {
+        let mut bar = Bar::create(&app, Settings::default(), true).unwrap();
+        (bar.open, bar.hover, bar.scale) = (true, Some(0), 1.);
+        // The name below the tools is written with GDI.
+        bar.list(Some(Side::Right), FULL).unwrap();
+        unsafe { SetWindowLongPtrW(bar.window, GWLP_USERDATA, 0) };
+        unsafe { DestroyWindow(bar.window) };
+    };
+    let count = |kind| unsafe { GetGuiResources(GetCurrentProcess(), kind) };
+    round();
+    let before = (count(GR_GDIOBJECTS), count(GR_USEROBJECTS));
+    for _ in 0..60 {
+        round();
+    }
+    // Other tests of this process draw at the same time.
+    let after = (count(GR_GDIOBJECTS), count(GR_USEROBJECTS));
+    assert!(after.0 < before.0 + 40 && after.1 < before.1 + 40, "{before:?} {after:?}");
+}
 /// The open column has room for the number key and the name.
 /// `QUANT_TILES` saves the names below each other.
 #[test]
