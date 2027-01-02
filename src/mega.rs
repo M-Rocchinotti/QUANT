@@ -697,7 +697,7 @@ pub fn images_to_pdf(
     let first = sources.first().ok_or("paper-wrong")?;
     let docs = output.join(crate::engine::subfolder("image.pdf"));
     fs::create_dir_all(&docs).map_err(err)?;
-    let temp = tempfile::tempdir_in(&docs).map_err(err)?;
+    let temp = crate::engine::workdir_in(&docs)?;
     let mut pages = Vec::new();
     for (i, source) in sources.iter().enumerate() {
         crate::engine::check(cancel)?;
