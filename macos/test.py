@@ -23,7 +23,7 @@ SUITES = {
     "CatalogContractTests": "SharedCatalog", "LibraryTests": "LibraryIndex",
     "TextTests": ("TextTools", "SharedEditorBuffer"), "UtilityTests": "Utilities",
     "ColorsTests": ("Colors", "ColorRendering"),
-    "PictureTests": "Pictures", "OnlineTests": "Online", "ScreenTests": ("Screen", "VisionText"),
+    "PictureTests": "Pictures", "OnlineTests": ("Online", "MediaProbe"), "ScreenTests": ("Screen", "VisionText"),
     "MediaTests": MEDIA, "VideoCoverTests": MEDIA,
     "MicrophoneTests": ("Microphone", "MicVirtual", "MicInstaller", "MicAI", "MicCalibration", "MicController", "MicNarration", "CaptureStorage"),
     "MixerTests": "Mixer", "PhoneTests": ("Phone", "PhonePage"), "BridgeFixtures": BRIDGE,
