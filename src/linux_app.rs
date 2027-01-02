@@ -917,6 +917,9 @@ struct LinuxApp {
     rx: std::sync::mpsc::Receiver<Msg>,
     notice: String,
     paths: Vec<PathBuf>,
+    /// Tool of the last started job, and its result while another one is open.
+    job_tool: String,
+    waiting: Option<(Vec<PathBuf>, String)>,
     deps: BTreeMap<&'static str, Vec<&'static str>>,
     lib: Vec<engine::Entry>,
     lib_loaded: bool,
@@ -978,6 +981,8 @@ impl LinuxApp {
             rx,
             notice: String::new(),
             paths: Vec::new(),
+            job_tool: String::new(),
+            waiting: None,
             deps,
             lib: Vec::new(),
             lib_loaded: false,
@@ -1031,6 +1036,11 @@ impl LinuxApp {
         self.form = FormState::default();
         self.paths.clear();
         self.notice.clear();
+        if self.job_tool == t.id
+            && let Some((paths, notice)) = self.waiting.take()
+        {
+            (self.paths, self.notice) = (paths, notice);
+        }
         self.page = Page::Tools;
     }
 
@@ -1052,6 +1062,8 @@ impl LinuxApp {
             return;
         }
         self.busy = true;
+        self.job_tool.clone_from(&self.selected_id);
+        self.waiting = None;
         self.cancel.store(false, SeqCst);
         self.paths.clear();
         self.notice.clear();
@@ -1100,11 +1112,21 @@ impl LinuxApp {
             match msg {
                 Msg::Process(paths, error) => {
                     self.busy = false;
-                    self.paths = paths;
-                    if !error.is_empty() {
-                        self.notice = error;
-                    } else if !self.paths.is_empty() {
-                        self.notice = tr(self.p.en, "Hotovo", "Done").into();
+                    let notice = if !error.is_empty() {
+                        error
+                    } else if !paths.is_empty() {
+                        tr(self.p.en, "Hotovo", "Done").into()
+                    } else {
+                        String::new()
+                    };
+                    // Another tool must not show this result as its own.
+                    if self.selected_id == self.job_tool {
+                        self.paths = paths;
+                        if !notice.is_empty() {
+                            self.notice = notice;
+                        }
+                    } else {
+                        self.waiting = Some((paths, notice));
                     }
                     self.lib_loaded = false;
                 }
@@ -3892,6 +3914,23 @@ mod tests {
         app.p.en = !app.p.en;
         app.persist(&ctx);
         assert!(app.p != app.last, "written while the button is still down");
+    }
+
+    #[test]
+    fn a_result_waits_for_the_tool_which_made_it() {
+        let ctx = Context::default();
+        let mut app = LinuxApp::create(&ctx);
+        app.last = app.p.clone();
+        app.open("compress");
+        app.job_tool = "compress".into();
+        app.open("mute");
+        app.tx
+            .send(Msg::Process(vec!["small.mp4".into()], String::new()))
+            .unwrap();
+        app.poll_messages();
+        assert!(app.paths.is_empty());
+        app.open("compress");
+        assert_eq!(app.paths, [PathBuf::from("small.mp4")]);
     }
 
     #[test]
