@@ -1024,15 +1024,17 @@ fn a_real_monitor_matches() {
 }
 
 /// NVIDIA's Media Foundation encoder crashed the process when it was released
-/// while a thread of its own was still at work. The C++ version still does.
+/// while a thread of its own was still at work.
 #[test]
 #[ignore = "Opens and closes the hardware encoder of Media Foundation many times"]
 fn the_hardware_encoder_closes() {
     let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
-    for n in 0..150u64 {
-        let mut it = open(true, &options("amf", "balanced", false), 640, false).unwrap();
-        for i in 0..n % 5 {
-            it.step(i == 0, true, i * 16).unwrap();
+    for new in [false, true] {
+        for n in 0..150u64 {
+            let mut it = open(new, &options("amf", "balanced", false), 640, false).unwrap();
+            for i in 0..n % 5 {
+                it.step(i == 0, true, i * 16).unwrap();
+            }
         }
     }
 }
