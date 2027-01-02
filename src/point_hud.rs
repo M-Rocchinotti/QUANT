@@ -1,9 +1,8 @@
 //! Click-through feedback on the picker thread. Never takes focus or captures input.
-use std::ptr::{null, null_mut};
+use std::ptr::null;
 use windows_sys::Win32::{
     Foundation::{HWND, POINT, RECT},
     Graphics::Gdi::*,
-    System::LibraryLoader::GetModuleHandleW,
     UI::WindowsAndMessaging::*,
 };
 
@@ -22,22 +21,7 @@ unsafe extern "system" fn paint(h: HWND, msg: u32, w: usize, l: isize) -> isize 
         let brush = CreateSolidBrush(if flash { 0x385721 } else { 0x201818 });
         FillRect(dc, &rect, brush);
         DeleteObject(brush);
-        let font = CreateFontW(
-            -16,
-            0,
-            0,
-            0,
-            FW_SEMIBOLD as _,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET as _,
-            0,
-            0,
-            CLEARTYPE_QUALITY as _,
-            0,
-            windows_sys::w!("Segoe UI"),
-        );
+        let font = crate::overlay::segoe(16, CLEARTYPE_QUALITY);
         let old = SelectObject(dc, font);
         SetBkMode(dc, TRANSPARENT as _);
         SetTextColor(dc, if flash { 0xffffff } else { 0xa0e560 });
@@ -61,36 +45,17 @@ pub struct Hud {
 impl Hud {
     pub fn new() -> Self {
         unsafe {
-            let class = WNDCLASSW {
-                lpfnWndProc: Some(paint),
-                hInstance: GetModuleHandleW(null()),
-                lpszClassName: windows_sys::w!("QUANTPointHint"),
-                ..Default::default()
-            };
-            RegisterClassW(&class);
-            let window = CreateWindowExW(
-                WS_EX_TOOLWINDOW
-                    | WS_EX_TOPMOST
-                    | WS_EX_LAYERED
-                    | WS_EX_TRANSPARENT
-                    | WS_EX_NOACTIVATE,
-                class.lpszClassName,
-                null(),
-                WS_POPUP,
-                0,
-                0,
-                0,
-                0,
-                null_mut(),
-                null_mut(),
-                class.hInstance,
-                null(),
-            );
+            let window = crate::overlay::click_through(windows_sys::w!("QUANTPointHint"), Some(paint));
             if !window.is_null() {
                 SetLayeredWindowAttributes(window, 0, 248, LWA_ALPHA);
             }
             Self { window, last: None }
         }
+    }
+    #[cfg(test)]
+    pub fn paint_once(&self) {
+        assert!(!self.window.is_null());
+        unsafe { SendMessageW(self.window, WM_PAINT, 0, 0) };
     }
     pub fn update(&mut self, p: POINT, count: usize, saved: bool, en: bool, stop: &str) {
         let h = self.window;

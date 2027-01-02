@@ -192,6 +192,7 @@ pub fn takes_file(kind: &str) -> bool {
     kind != "qr" && !ONLINE.contains(&kind)
 }
 
+/// The parts which a tool still needs on this PC. Tools without an entry need none.
 pub fn dependencies() -> std::collections::BTreeMap<&'static str, Vec<&'static str>> {
     let dir = tools();
     #[cfg(target_os = "macos")]
@@ -217,29 +218,6 @@ pub fn dependencies() -> std::collections::BTreeMap<&'static str, Vec<&'static s
     }
     for &id in extras::AUDIO.iter().chain(extras::VIDEO) {
         missing.insert(id, media.clone());
-    }
-    for &id in extras::IMAGE {
-        missing.insert(id, Vec::new());
-    }
-    for id in [
-        "count",
-        "case",
-        "lines",
-        "json",
-        "b64",
-        "hash",
-        "urlencode",
-        "password",
-        "uuid",
-        "color",
-        "epoch",
-        "units",
-        "percent",
-        "watch",
-        "countdown",
-        "draw",
-    ] {
-        missing.insert(id, Vec::new());
     }
     missing.insert("extract", media.clone());
     missing.insert("compress", media.clone());
@@ -283,47 +261,6 @@ pub fn dependencies() -> std::collections::BTreeMap<&'static str, Vec<&'static s
         cutout.push("ONNX Runtime");
     }
     missing.insert("cutout", cutout);
-    for id in [
-        "palette",
-        "imageinfo",
-        "contrast",
-        "shades",
-        "gradient",
-        "finder",
-        "convert",
-        "qr",
-        "resize",
-        "clicker",
-        "display",
-        "mixer",
-        "microphone",
-        "phone",
-        "voice",
-        "narration",
-        "screenshot",
-        "ocr",
-        "sorter",
-        "isolate",
-        "ontop",
-        "awake",
-        "rename",
-        "inuse",
-        "ruler",
-        "setup",
-        "vpn",
-        "island",
-        "pocket",
-        "pulse",
-        "disk",
-        "uninstall",
-        "rotate",
-        "symbols",
-        "antiscreenshare",
-    ] {
-        missing.insert(id, Vec::new());
-    }
-    #[cfg(windows)]
-    missing.insert("restore", Vec::new());
     #[cfg(not(windows))]
     missing.insert(
         "restore",
