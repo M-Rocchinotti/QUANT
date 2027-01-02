@@ -62,7 +62,9 @@ pub fn install(stop: &Stop, source: &Source, folder: &Path, percent: &AtomicU64,
     let t = |c, e| crate::layout::tr(en, c, e);
     let parent = folder.parent().ok_or("Folder")?;
     fs::create_dir_all(parent).map_err(err)?;
-    let temp = tempfile::Builder::new().prefix(".upscaler-").tempdir_in(parent).map_err(err)?;
+    // A download which was cut off.
+    quant::engine::sweep(parent, Duration::from_secs(3600));
+    let temp = tempfile::Builder::new().prefix(".quant-").tempdir_in(parent).map_err(err)?;
     let (archive, log) = (temp.path().join("video2x.zip"), temp.path().join("curl.log"));
     let mut get = command(&system32("curl.exe"));
     get.args(["-q", "--fail", "--silent", "--show-error", "--location", "--retry", "2", "--connect-timeout", "30"])

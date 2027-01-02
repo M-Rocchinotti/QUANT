@@ -209,6 +209,9 @@ fn x11_args(s: &Settings, replay: bool, out: &Path) -> Vec<String> {
         add(&["-segment_list", &out.join("list.txt").to_string_lossy()]);
         add(&[&out.join("%04d.ts").to_string_lossy()]);
     } else {
+        // In fragments, so that the file still plays after a full disk or a
+        // crash. A plain MP4 is unreadable without the index written at the end.
+        add(&["-movflags", "+frag_keyframe+empty_moov"]);
         add(&[&out.to_string_lossy()]);
     }
     a
@@ -1255,6 +1258,8 @@ mod tests {
         s.mic = false;
         assert!(!gsr_args(&s, "portal", false, Path::new("/tmp/x")).contains(&"-a".into()));
         assert!(!x11_args(&s, false, Path::new("/tmp/x.mp4")).contains(&"pulse".into()));
+        let playable = "+frag_keyframe+empty_moov".to_string();
+        assert!(x11_args(&s, false, Path::new("/tmp/x.mp4")).contains(&playable));
     }
 
     #[test]

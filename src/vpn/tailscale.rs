@@ -115,10 +115,8 @@ fn plain(text: &str, limit: usize) -> String {
     let hidden = |c: &char| c.is_control() || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}');
     text.chars().filter(|c| !hidden(c)).take(limit).collect::<String>().trim().into()
 }
-/// Addresses that Tailscale gives to its devices.
-pub fn is_address(ip: Ipv4Addr) -> bool {
-    ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64
-}
+// from phone/server.rs: addresses that Tailscale gives to its devices
+pub use crate::phone::is_tailscale_address as is_address;
 
 /// The installed program, always with its full path.
 fn program() -> Option<PathBuf> {

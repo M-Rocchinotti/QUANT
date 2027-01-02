@@ -791,13 +791,12 @@ impl FramePreview {
                                 .args([
                                     "-v",
                                     "error",
-                                    "-protocol_whitelist",
-                                    "file,pipe",
                                     "-show_entries",
                                     "format=duration",
                                     "-of",
                                     "csv=p=0",
                                 ])
+                                .args(engine::media_input_options(&file))
                                 .arg(&file)
                                 .output()
                                 .ok()?;
@@ -907,14 +906,13 @@ fn preview_frame(path: &Path, t: u64) -> Option<ColorImage> {
     let out = engine::hidden(std::process::Command::new(engine::tool("ffmpeg.exe")))
         .args([
             "-nostdin",
-            "-protocol_whitelist",
-            "file,pipe",
             "-v",
             "error",
             "-ss",
             &format!("{:.2}", t as f64 / 100.),
-            "-i",
         ])
+        .args(engine::media_input_options(path))
+        .arg("-i")
         .arg(path)
         .args([
             "-map",
@@ -1699,7 +1697,7 @@ impl App {
                     match photo(ui.ctx(), &files[0]) {
                         Ok(ph) => f.photo = Some(ph),
                         Err(e) => {
-                            self.notice = e;
+                            self.notice = record::message(en, &e);
                             return;
                         }
                     }
@@ -2251,4 +2249,22 @@ fn preview_two_moments() {
     let next = preview_frame(&path, 110).unwrap();
     assert_eq!(first.size, [640, 360]);
     assert_ne!(first.pixels, next.pixels);
+}
+#[test]
+fn an_unreadable_picture_is_explained_in_english() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("broken.png");
+    std::fs::write(&file, b"not a picture").unwrap();
+    let mut a = crate::headless::mock();
+    a.p.en = true;
+    a.items = catalog(true);
+    a.selected = a.items.iter().position(|t| t["id"] == "finder").unwrap();
+    a.page = "tool".into();
+    let ctx = a.a.ctx.clone();
+    let dropped_files = vec![eframe::egui::DroppedFile { path: Some(file), ..Default::default() }];
+    for input in [RawInput::default(), RawInput { dropped_files, ..Default::default() }] {
+        let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(965., 659.)));
+        let _ = ctx.run(RawInput { screen_rect, ..input }, |ctx| a.draw(ctx));
+    }
+    assert_eq!(a.notice, "This image format can't be opened.");
 }

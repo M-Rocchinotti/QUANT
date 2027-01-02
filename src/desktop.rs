@@ -4,6 +4,7 @@
 //! a window of QUANT that belongs to the desktop, below all other windows.
 use super::*;
 use layout::tr;
+use quant::system::wide;
 use std::{
     collections::BTreeMap,
     ptr::{null, null_mut},
@@ -225,10 +226,7 @@ pub fn write_on(out: &mut [u8], (w, h): (i32, i32), mut area: RECT, text: &str, 
             return None;
         }
         let old = SelectObject(dc, bitmap);
-        let font = CreateFontW(
-            -size as i32, 0, 0, 0, FW_SEMIBOLD as _, 0, 0, 0,
-            DEFAULT_CHARSET as _, 0, 0, ANTIALIASED_QUALITY as _, 0, windows_sys::w!("Segoe UI"),
-        );
+        let font = overlay::segoe(size as i32, ANTIALIASED_QUALITY);
         let plain = SelectObject(dc, font);
         SetBkMode(dc, TRANSPARENT as _);
         SetTextColor(dc, 0xffffff);
@@ -254,9 +252,6 @@ pub fn write_on(out: &mut [u8], (w, h): (i32, i32), mut area: RECT, text: &str, 
         DeleteDC(dc);
     }
     Some(())
-}
-pub fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain([0]).collect()
 }
 /// The last window behind everything. Its children survive "Show desktop".
 fn program_manager() -> HWND {

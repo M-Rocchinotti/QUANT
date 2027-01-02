@@ -78,7 +78,8 @@ enum QFVideoFrames {
     }
 
     private static func load(_ url: URL, demuxer: String) async throws -> Payload {
-        let limits = ["-f", demuxer, "-probesize", "8388608", "-analyzeduration", "5000000"]
+        let limits = MediaFormats.demuxers +
+            ["-f", demuxer, "-probesize", "8388608", "-analyzeduration", "5000000"]
         let info = try await MediaInfo.probe(input: limits + ["-i", url.path], videoOnly: true)
         guard let video = info.video, let seconds = info.duration, seconds <= 86_400 else {
             throw QError("Missing video duration.")

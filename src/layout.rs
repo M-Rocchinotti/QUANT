@@ -417,6 +417,18 @@ impl App {
             .unwrap_or(center - size / 2.);
         Some(target.clamp(min, (max - size).max(min)))
     }
+    /// Ends what only makes sense while the window can be seen.
+    pub fn leave_window(&mut self) {
+        self.limiter.leave();
+        self.netcheck.stop();
+        self.phone.stop();
+        self.voice.stop();
+        self.connect.stop();
+        self.vision.pause();
+        self.mixer.stop_listening();
+        self.close_preview();
+        self.cancel_bind();
+    }
     pub fn go(&mut self, id: &str) {
         self.limiter.leave();
         self.voice.stop();
@@ -878,14 +890,8 @@ impl App {
             if resp.clicked() {
                 match k {
                     "hide" => {
-                        self.voice.stop();
-                        self.connect.stop();
-                        self.vision.pause();
-                        self.mixer.stop_listening();
-                        self.phone.stop();
+                        self.leave_window();
                         if self.tray.is_some() && !self.p.quit_on_close {
-                            self.preview = None;
-                            self.cancel_bind();
                             self.a.visible(false)
                         } else {
                             self.a.quit.store(true, SeqCst);
@@ -1933,4 +1939,27 @@ impl App {
             }
         });
     }
+}
+#[test]
+fn the_hide_button_stops_the_speed_test_like_closing_does() {
+    let mut a = crate::headless::mock();
+    a.netcheck.demo(true);
+    let ctx = a.a.ctx.clone();
+    let hide = pos2(933., 35.);
+    let button = |pressed| eframe::egui::Event::PointerButton { pos: hide, button: PointerButton::Primary, pressed, modifiers: Default::default() };
+    for events in [vec![], vec![eframe::egui::Event::PointerMoved(hide), button(true)], vec![button(false)]] {
+        let screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(965., 659.)));
+        let _ = ctx.run(RawInput { screen_rect, events, ..Default::default() }, |ctx| a.draw(ctx));
+    }
+    assert!(a.a.quit.load(SeqCst), "the click missed the hide button");
+    let label = std::cell::RefCell::new(String::new());
+    let _ = ctx.run(RawInput::default(), |ctx| {
+        CentralPanel::default().show(ctx, |ui| {
+            a.netcheck.ui(ui, true, green(), |_, text| {
+                *label.borrow_mut() = text.into();
+                false
+            })
+        });
+    });
+    assert_eq!(*label.borrow(), "Start test");
 }

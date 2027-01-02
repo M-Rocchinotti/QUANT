@@ -58,6 +58,7 @@ mod welcome;
 use eframe::egui::*;
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, hotkey::HotKey};
 use quant::{
+    store::{read_file, write_to},
     engine::{self, Result, err},
     system,
 };
@@ -174,29 +175,6 @@ fn dir() -> PathBuf {
 fn write(name: &str, value: &impl Serialize) -> Result<()> {
     write_to(&dir(), name, value)
 }
-fn write_to(d: &Path, name: &str, value: &impl Serialize) -> Result<()> {
-    let target = d.join(format!("{name}.json"));
-    if let Some((_, why)) = UNREAD.lock().unwrap().iter().find(|(path, _)| *path == target) {
-        return Err(format!("{}: {why}", target.display()));
-    }
-    fs::create_dir_all(d).map_err(err)?;
-    let data = serde_json::to_vec_pretty(value).map_err(err)?;
-    // A name of its own, so two savers never write into one file.
-    static SAVES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-    let tmp = d.join(format!("{name}.{}-{}.new", std::process::id(), SAVES.fetch_add(1, SeqCst)));
-    let save = || {
-        let mut file = fs::File::create(&tmp)?;
-        std::io::Write::write_all(&mut file, &data)?;
-        // Without this a power cut can leave an empty file under the final name.
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&tmp, &target)
-    };
-    save().map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        err(e)
-    })
-}
 // One-time import for existing installations. Never overwrite an existing profile.
 fn import_legacy() {
     let root = dir();
@@ -230,112 +208,6 @@ fn read<T: serde::de::DeserializeOwned + Serialize + Default>(name: &str) -> T {
             .join(format!("{name}.json"))
     };
     read_file(&path)
-}
-/// Settings files that are there but could not be read, with the reason. The app runs
-/// with the defaults then, and saving them would replace what the user had.
-static UNREAD: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
-/// A backup or an antivirus program may hold a file for a moment.
-fn read_bytes(path: &Path) -> std::io::Result<Vec<u8>> {
-    for _ in 0..10 {
-        match fs::read(path) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => std::thread::sleep(Duration::from_millis(50)),
-            result => return result,
-        }
-    }
-    fs::read(path)
-}
-/// A damaged file keeps everything that still reads, and a copy of it stays
-/// beside it, because the next change overwrites the file.
-fn read_file<T: serde::de::DeserializeOwned + Serialize + Default>(path: &Path) -> T {
-    let bytes = read_bytes(path);
-    let mut unread = UNREAD.lock().unwrap();
-    unread.retain(|(known, _)| known != path);
-    let bytes = match bytes {
-        Ok(bytes) => bytes,
-        Err(e) => {
-            if e.kind() != std::io::ErrorKind::NotFound {
-                unread.push((path.to_owned(), err(e)));
-            }
-            return T::default();
-        }
-    };
-    drop(unread);
-    // Notepad and PowerShell put a byte order mark in front of the text.
-    let text = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
-    if let Ok(value) = serde_json::from_slice(text) {
-        return value;
-    }
-    let _ = fs::copy(path, path.with_extension("broken.json"));
-    let Ok(mut good) = serde_json::to_value(T::default()) else {
-        return T::default();
-    };
-    if let Ok(file) = serde_json::from_slice::<V>(text) {
-        salvage(&mut good, "", file, &|v| T::deserialize(v).is_ok());
-    }
-    serde_json::from_value(good).unwrap_or_default()
-}
-/// Moves one value of the file into `good` if the whole still reads with it.
-/// Objects and lists that do not are taken apart.
-fn salvage(good: &mut V, at: &str, value: V, reads: &dyn Fn(&V) -> bool) {
-    let Some(slot) = good.pointer_mut(at) else {
-        return;
-    };
-    let old = std::mem::replace(slot, value.clone());
-    if reads(good) {
-        return;
-    }
-    let Some(slot) = good.pointer_mut(at) else {
-        return;
-    };
-    *slot = old;
-    let child = |key: &str| format!("{at}/{}", key.replace('~', "~0").replace('/', "~1"));
-    match value {
-        V::Object(map) => {
-            for (key, value) in map {
-                if let Some(V::Object(slot)) = good.pointer_mut(at) {
-                    let added = !slot.contains_key(&key);
-                    if added {
-                        slot.insert(key.clone(), V::Null);
-                    }
-                    salvage(good, &child(&key), value, reads);
-                    // A new map entry that did not read leaves no empty one.
-                    if added
-                        && let Some(V::Object(slot)) = good.pointer_mut(at)
-                        && slot.get(&key) == Some(&V::Null)
-                    {
-                        slot.remove(&key);
-                    }
-                }
-            }
-        }
-        V::Array(list) => {
-            let Some(V::Array(slot)) = good.pointer_mut(at) else {
-                return;
-            };
-            let defaults = std::mem::take(slot);
-            if reads(good) {
-                // A list of any length: keep the entries that read.
-                for value in list {
-                    let Some(V::Array(slot)) = good.pointer_mut(at) else {
-                        return;
-                    };
-                    slot.push(value);
-                    if !reads(good)
-                        && let Some(V::Array(slot)) = good.pointer_mut(at)
-                    {
-                        slot.pop();
-                    }
-                }
-            } else if let Some(V::Array(slot)) = good.pointer_mut(at) {
-                // A fixed number of entries: replace them one by one.
-                *slot = defaults;
-                for (i, value) in list.into_iter().enumerate() {
-                    salvage(good, &child(&i.to_string()), value, reads);
-                }
-            }
-        }
-        _ => {}
-    }
 }
 struct Keys;
 thread_local! {static REG:std::cell::RefCell<(Option<GlobalHotKeyManager>,Vec<HotKey>)>=std::cell::RefCell::new((GlobalHotKeyManager::new().ok(),vec![]));}
@@ -996,15 +868,7 @@ impl eframe::App for App {
         self.mixer
             .receive(&mut self.p.mic_trim, &mut self.p.mic_extra, &self.a.hub);
         if ctx.input(|i| i.viewport().close_requested()) {
-            self.limiter.leave();
-            self.netcheck.stop();
-            self.phone.stop();
-            self.voice.stop();
-            self.connect.stop();
-            self.vision.pause();
-            self.mixer.stop_listening();
-            self.close_preview();
-            self.cancel_bind();
+            self.leave_window();
             if self.tray.is_some() && !self.p.quit_on_close && !self.a.quit.load(SeqCst) {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
                 self.a.visible(false)

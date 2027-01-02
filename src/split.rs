@@ -113,7 +113,9 @@ fn models(cache: &Path, cancel: &AtomicBool) -> Result<PathBuf> {
         return Ok(root);
     }
     fs::create_dir_all(cache).map_err(err)?;
-    let tmp = tempfile::tempdir_in(cache).map_err(err)?;
+    // A download which was cut off.
+    crate::engine::sweep(cache, std::time::Duration::from_secs(3600));
+    let tmp = crate::engine::workdir_in(cache)?;
     let dir = tmp.path();
     let curl = system_curl()?;
     let mut get = Command::new(curl);
@@ -332,7 +334,7 @@ pub fn separate(
     let dir = tmp.path();
     let mut decode = Command::new(tool("ffmpeg.exe"));
     decode
-        .args(["-v", "error", "-protocol_whitelist", "file,pipe"])
+        .args(["-v", "error"])
         .args(crate::engine::media_input_options(src))
         .arg("-i")
         .arg(src)

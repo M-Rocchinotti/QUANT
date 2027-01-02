@@ -246,22 +246,7 @@ impl Overlay {
             FrameRect(out, &centre, line);
             FrameRect(out, &card, line);
             let [red, green, blue] = self.frozen.pixel(self.at);
-            let font = CreateFontW(
-                -14,
-                0,
-                0,
-                0,
-                FW_SEMIBOLD as _,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET as _,
-                0,
-                0,
-                CLEARTYPE_QUALITY as _,
-                0,
-                windows_sys::w!("Segoe UI"),
-            );
+            let font = overlay::segoe(14, CLEARTYPE_QUALITY);
             let old = SelectObject(out, font);
             SetBkMode(out, TRANSPARENT as _);
             SetTextColor(out, 0xfaf7f7);
@@ -864,4 +849,24 @@ fn small_text_is_read_without_the_window() {
     assert!(text.contains("12345"), "{text}");
     let empty = image::RgbImage::from_pixel(300, 60, image::Rgb([20, 20, 20]));
     assert_eq!(read_text(empty).unwrap(), "");
+}
+#[test]
+fn the_frozen_desktop_leaves_no_handles_behind() {
+    use windows_sys::Win32::System::Threading::{GR_GDIOBJECTS, GetCurrentProcess, GetGuiResources};
+    let round = || unsafe {
+        let area = RECT { left: 0, top: 0, right: 64, bottom: 48 };
+        let overlay = Overlay::new(Frozen { area, pixels: vec![90; 64 * 48 * 4] }, Color32::WHITE).unwrap();
+        // Painted into memory, so nothing appears on the screen.
+        let target = CreateCompatibleDC(null_mut());
+        overlay.paint(target);
+        DeleteDC(target);
+    };
+    let count = || unsafe { GetGuiResources(GetCurrentProcess(), GR_GDIOBJECTS) };
+    round();
+    let before = count();
+    for _ in 0..500 {
+        round();
+    }
+    // Other tests of this process draw at the same time.
+    assert!(count() < before + 250, "{before} {}", count());
 }

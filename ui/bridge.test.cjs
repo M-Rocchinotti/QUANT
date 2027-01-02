@@ -1,5 +1,5 @@
 'use strict';
-const assert=require('node:assert/strict'),http=require('node:https'),rl=require('node:readline'),{spawn}=require('node:child_process');
+const assert=require('node:assert/strict'),http=require('node:https'),net=require('node:net'),rl=require('node:readline'),{spawn}=require('node:child_process');
 async function exercise(cfg,mode){
   const child=spawn(process.execPath,['-e',cfg.script],{windowsHide:true,stdio:['pipe','pipe','inherit']});
   const iter=rl.createInterface({input:child.stdout})[Symbol.asyncIterator]();
@@ -40,6 +40,9 @@ async function exercise(cfg,mode){
     assert.equal(await moduleStatus(),403);
     await get('get','',403);
     await get('pair','',403,'c'.repeat(32),'https://example.invalid');
+    // Silent connections of another device leave room for the phone. macOS has no second loopback address.
+    const silent=process.platform==='darwin'?[]:Array.from({length:40},()=>net.connect({host:'127.0.0.1',port:new URL(url).port,localAddress:'127.0.0.2'}).on('error',()=>{}));
+    await Promise.all(silent.map(s=>new Promise(r=>s.once('connect',r).once('close',r))));
     const code=(await get('pair')).toString();
     assert.equal((await next()).pair,code);
     await get('put','',403);
@@ -139,6 +142,7 @@ async function exercise(cfg,mode){
     }else{
       await get('put',Buffer.from([1,0,2,0]));assert.equal((await next()).pcm,'AQACAA==');
     }
+    for(const s of silent)s.destroy();
     await get('bye');
   }finally{if(child.exitCode===null&&child.signalCode===null){const exit=require('node:events').once(child,'exit');child.kill();await exit}}
 }

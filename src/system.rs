@@ -368,7 +368,9 @@ mod platform {
 mod platform {
     use super::*;
     use crate::engine::Result;
-    use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+    use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_encode};
+    use std::io::Write;
+    use std::os::unix::ffi::OsStrExt;
     use std::process::{Command, Stdio};
 
     /// Autostart entries on Linux live in `$XDG_CONFIG_HOME/autostart` as
@@ -436,65 +438,84 @@ mod platform {
             .ok_or("Soubor se nepodařilo přesunout do koše.")?
             .to_string_lossy()
             .into_owned();
+        // Creating the description claims the name, also against other programs.
         let mut dest_name = name.clone();
         let mut n = 1u32;
-        while files.join(&dest_name).exists()
-            || info.join(format!("{dest_name}.trashinfo")).exists()
-        {
+        let (info_file, mut description) = loop {
+            let info_file = info.join(format!("{dest_name}.trashinfo"));
+            if files.join(&dest_name).symlink_metadata().is_err() {
+                match std::fs::File::create_new(&info_file) {
+                    Ok(file) => break (info_file, file),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(e) => return Err(err(e)),
+                }
+            }
             dest_name = format!("{name}.{n}");
             n += 1;
             if n > 10_000 {
                 return Err("Soubor se nepodařilo přesunout do koše.".into());
             }
-        }
+        };
         const KEEP: &AsciiSet = &NON_ALPHANUMERIC
             .remove(b'-')
             .remove(b'.')
             .remove(b'_')
             .remove(b'~')
             .remove(b'/');
-        let encoded: String = utf8_percent_encode(&absolute.to_string_lossy(), KEEP).to_string();
+        // The bytes of the name, so that a restore finds it even if it is not UTF-8.
+        let encoded = percent_encode(absolute.as_os_str().as_bytes(), KEEP);
         let date = chrono::Local::now().format("%Y-%m-%dT%H:%M:%S");
-        let info_file = info.join(format!("{dest_name}.trashinfo"));
         let body = format!("[Trash Info]\nPath={encoded}\nDeletionDate={date}\n");
-        std::fs::write(&info_file, body).map_err(err)?;
+        if let Err(e) = description.write_all(body.as_bytes()) {
+            let _ = std::fs::remove_file(&info_file);
+            return Err(err(e));
+        }
         let dest = files.join(&dest_name);
         if let Err(e) = std::fs::rename(&absolute, &dest) {
             // /tmp and $HOME are often on different filesystems (EXDEV).
-            let moved = if e.raw_os_error() == Some(18) {
-                copy_recursive(&absolute, &dest).and_then(|_| {
-                    if absolute.is_dir() {
-                        std::fs::remove_dir_all(&absolute)
-                    } else {
-                        std::fs::remove_file(&absolute)
-                    }
-                })
+            let copied = if e.raw_os_error() == Some(18) {
+                copy_recursive(&absolute, &dest)
             } else {
                 Err(e)
             };
-            if let Err(e) = moved {
+            if let Err(e) = copied {
                 let _ = std::fs::remove_file(&info_file);
-                let _ = if dest.is_dir() {
-                    std::fs::remove_dir_all(&dest)
-                } else {
-                    std::fs::remove_file(&dest)
-                };
+                let _ = remove_all(&dest);
                 return Err(err(e));
             }
+            // A removal that stops halfway has already deleted files, so the
+            // copy in the trash stays.
+            remove_all(&absolute).map_err(err)?;
         }
         Ok(())
     }
 
-    fn copy_recursive(from: &Path, to: &Path) -> std::io::Result<()> {
-        if from.is_dir() {
+    /// Removes a file, a link or a folder with its content; never follows links.
+    fn remove_all(path: &Path) -> std::io::Result<()> {
+        if path.symlink_metadata()?.is_dir() {
+            std::fs::remove_dir_all(path)
+        } else {
+            std::fs::remove_file(path)
+        }
+    }
+
+    /// Copies without following links, which could pull in the whole disk.
+    pub(super) fn copy_recursive(from: &Path, to: &Path) -> std::io::Result<()> {
+        let kind = from.symlink_metadata()?.file_type();
+        if kind.is_symlink() {
+            std::os::unix::fs::symlink(std::fs::read_link(from)?, to)
+        } else if kind.is_dir() {
             std::fs::create_dir_all(to)?;
             for entry in std::fs::read_dir(from)? {
                 let entry = entry?;
                 copy_recursive(&entry.path(), &to.join(entry.file_name()))?;
             }
             Ok(())
-        } else {
+        } else if kind.is_file() {
             std::fs::copy(from, to).map(|_| ())
+        } else {
+            // Reading a pipe or a device could wait forever.
+            Err(std::io::ErrorKind::Unsupported.into())
         }
     }
 
@@ -587,3 +608,22 @@ mod platform {
 }
 
 pub use platform::*;
+
+#[cfg(all(test, target_os = "linux"))]
+mod trash_tests {
+    use super::platform::copy_recursive;
+
+    #[test]
+    fn copying_to_the_trash_keeps_links_as_links() {
+        let tmp = tempfile::tempdir().unwrap();
+        let [outside, from, to] = ["outside", "from", "to"].map(|n| tmp.path().join(n));
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("big"), "x").unwrap();
+        std::fs::create_dir(&from).unwrap();
+        std::os::unix::fs::symlink(&outside, from.join("folder")).unwrap();
+        std::os::unix::fs::symlink("missing", from.join("dangling")).unwrap();
+        copy_recursive(&from, &to).unwrap();
+        assert_eq!(std::fs::read_link(to.join("folder")).unwrap(), outside);
+        assert!(to.join("dangling").symlink_metadata().unwrap().is_symlink());
+    }
+}

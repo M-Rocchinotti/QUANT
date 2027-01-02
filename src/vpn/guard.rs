@@ -1,7 +1,7 @@
 //! Many VPNs carry only IPv4. Without this, websites that also have IPv6 would
 //! still see the real address. The block lives in this process only: Windows
 //! removes it when QUANT ends, also after a crash.
-use super::Result;
+use super::{Result, super::system::wide};
 use std::{
     net::{SocketAddr, TcpStream},
     ptr::{null, null_mut},
@@ -18,9 +18,6 @@ use windows_sys::Win32::{
 /// First argument of the copy with administrator rights, followed by the process it helps.
 pub const ARGUMENT: &str = "--vpn-guard";
 
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain([0]).collect()
-}
 /// Whether programs can reach the internet with IPv6. Opens a connection to the
 /// DNS service of Cloudflare, because Windows drops blocked packets in silence.
 pub fn leaks() -> bool {

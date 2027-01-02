@@ -9,6 +9,7 @@
 //! colour key, so the desktop shows through it. Mouse clicks pass through it to
 //! the apps below. F6, the QUANT panel or the tray turns it off.
 
+use super::system::wide;
 use quant::engine::Result;
 use std::{
     sync::{
@@ -73,10 +74,6 @@ pub fn show() -> Result<()> {
 /// Asks the open cover to close itself. F6 does the same.
 pub fn hide() {
     STOP.store(true, SeqCst);
-}
-
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
 fn run(tx: &mpsc::Sender<Result<()>>) -> Result<()> {
@@ -237,9 +234,4 @@ fn captures_get_black_and_clicks_pass_through() {
     assert_eq!(covered, 0);
     assert_eq!(hit, under);
     assert!(captured() > before / 4);
-}
-#[test]
-fn text_is_null_terminated_for_windows() {
-    assert_eq!(wide("Ab"), vec![65, 98, 0]);
-    assert_eq!(wide(""), vec![0]);
 }

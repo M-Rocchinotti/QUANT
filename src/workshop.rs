@@ -39,7 +39,9 @@ pub fn exact(path: PathBuf) -> PathBuf {
 fn ff(src: &Path, dir: &Path) -> Command {
     let mut c = Command::new(tool("ffmpeg.exe"));
     c.current_dir(dir)
-        .args(["-nostdin", "-v", "error", "-y", "-protocol_whitelist", "file,pipe", "-i"])
+        .args(["-nostdin", "-v", "error", "-y"])
+        .args(crate::engine::media_input_options(src))
+        .arg("-i")
         .arg(src);
     c
 }
@@ -49,13 +51,12 @@ pub(crate) fn probe(src: &Path, dir: &Path, cancel: &AtomicBool) -> Result<(f64,
     .args([
         "-v",
         "error",
-        "-protocol_whitelist",
-        "file,pipe",
         "-show_entries",
         "format=format_name,start_time,duration:stream=codec_type",
         "-of",
         "json",
     ])
+    .args(crate::engine::media_input_options(src))
     .arg(src)
     .current_dir(dir)
     .output()
@@ -278,7 +279,6 @@ pub struct Scan {
     pub skipped: usize,
     pub checked: usize,
 }
-/// Changes only the whitespace of valid JSON, so key order and long numbers stay as written.
 /// Checksum of a text in lowercase hex. The shared text tool on every platform.
 pub fn hash(s: &str, kind: &str) -> String {
     fn hex(sum: impl AsRef<[u8]>) -> String {
@@ -298,6 +298,7 @@ fn hashes_match_the_published_examples() {
     assert_eq!(hash("abc", "SHA-256"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     assert!(hash("abc", "SHA-512").starts_with("ddaf35a193617abacc417349ae204131"));
 }
+/// Changes only the whitespace of valid JSON, so key order and long numbers stay as written.
 pub fn format_json(s: &str, pretty: bool) -> String {
     let mut out = String::with_capacity(s.len());
     let mut depth = 0usize;
@@ -422,16 +423,10 @@ fn fingerprint(p: &Path, dir: &Path, cancel: &AtomicBool) -> Result<Option<Print
             let mut c = Command::new(tool("ffmpeg.exe"));
             c.current_dir(dir).args(["-nostdin", "-v", "error", "-y"]);
             for fraction in [0.16, 0.5, 0.84] {
-                c.args([
-                    "-protocol_whitelist",
-                    "file,pipe",
-                    "-ss",
-                    &format!("{:.6}", seconds * fraction),
-                    "-threads",
-                    "2",
-                    "-i",
-                ])
-                .arg(p);
+                c.args(["-ss", &format!("{:.6}", seconds * fraction), "-threads", "2"])
+                    .args(crate::engine::media_input_options(p))
+                    .arg("-i")
+                    .arg(p);
             }
             for i in 0..3 {
                 c.args([

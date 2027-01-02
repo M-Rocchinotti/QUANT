@@ -1,6 +1,6 @@
 //! The VPN client that is part of Windows. QUANT keeps its own phonebook file, so
 //! the VPN list in the Windows settings stays as it is.
-use super::Result;
+use super::{Result, super::system::wide};
 use std::{
     path::Path,
     ptr::{null, null_mut},
@@ -35,9 +35,6 @@ pub struct Link {
     pub name: String,
 }
 
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain([0]).collect()
-}
 fn text(buffer: &[u16]) -> String {
     String::from_utf16_lossy(&buffer[..buffer.iter().position(|c| *c == 0).unwrap_or(buffer.len())])
 }

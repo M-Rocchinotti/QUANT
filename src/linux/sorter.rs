@@ -3,7 +3,7 @@ use super::{ACCENT, MUTED, RED, TEXT, config_dir, tr};
 use eframe::egui::{
     self, Button, ComboBox, Context, DragValue, Label, RichText, TextEdit, Ui, vec2,
 };
-use quant::{engine::err, system};
+use quant::{engine::{self, err}, system};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -119,16 +119,7 @@ fn component(name: &str) -> bool {
     {
         return false;
     }
-    let base = name
-        .split('.')
-        .next()
-        .unwrap()
-        .trim_end()
-        .to_ascii_uppercase();
-    !matches!(
-        base.as_str(),
-        "CON" | "AUX" | "PRN" | "NUL" | "CONIN$" | "CONOUT$"
-    ) && !((base.starts_with("COM") || base.starts_with("LPT")) && base.chars().count() == 4)
+    !engine::reserved(name)
 }
 fn normalized_target(folder: &str) -> String {
     folder.trim().replace('\\', "/")
@@ -444,7 +435,17 @@ impl History {
             }
         }
         if !b.moves.is_empty() {
-            history.batches.push(b);
+            // Files that are gone would keep every older sort out of reach. Their
+            // batch waits at the bottom, in case they come back.
+            let gone = |op: &Operation| {
+                op.paths(&b.root)
+                    .is_ok_and(|(_, to)| matches!(to.try_exists(), Ok(false)))
+            };
+            if undo && b.moves.iter().all(gone) {
+                history.batches.insert(0, b);
+            } else {
+                history.batches.push(b);
+            }
         }
         history.store(path)?;
         Ok(report)
@@ -1418,6 +1419,39 @@ mod tests {
         assert!(History::load(&journal).unwrap().batches.is_empty());
     }
 
+    #[test]
+    fn a_deleted_file_does_not_block_older_undos() {
+        let tmp = tempfile::tempdir().unwrap();
+        let journal = tmp.path().join("history.json");
+        let root = tmp.path().join("Desk");
+        fs::create_dir(&root).unwrap();
+        for name in ["old.pdf", "Comp.jpg"] {
+            fs::write(root.join(name), "ok").unwrap();
+            let (items, _) = scan(&root, &defaults(true)).unwrap();
+            History::run(&journal, Some(Batch::from_items(&root, &items))).unwrap();
+        }
+        // The file of the newest sort is deleted, for now into the trash.
+        let (gone, bin) = (root.join("Photos/Comp.jpg"), tmp.path().join("Comp.jpg"));
+        fs::rename(&gone, &bin).unwrap();
+        assert_eq!(History::run(&journal, None).unwrap().failed, ["Comp.jpg"]);
+        assert_eq!(History::run(&journal, None).unwrap().success, 1);
+        assert!(root.join("old.pdf").is_file());
+        // Restored later, it can still go back.
+        fs::create_dir_all(gone.parent().unwrap()).unwrap();
+        fs::rename(&bin, &gone).unwrap();
+        assert_eq!(History::run(&journal, None).unwrap().success, 1);
+        assert!(root.join("Comp.jpg").is_file());
+        assert!(History::load(&journal).unwrap().batches.is_empty());
+    }
+    #[test]
+    fn names_which_only_start_like_a_device_are_sorted() {
+        for name in ["Comp.zip", "Come.mp3", "LPTX", "common"] {
+            assert!(component(name), "{name}");
+        }
+        for name in ["COM1.txt", "con", "lpt9"] {
+            assert!(!component(name), "{name}");
+        }
+    }
     #[test]
     fn no_clobber_changed_files_or_unsafe_paths() {
         for f in [

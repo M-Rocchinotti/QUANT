@@ -373,8 +373,24 @@ struct MfEncoder : Encoder {
         check(mft->ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0));
         check(mft->ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0));
     }
+    // Waits until the encoder has no work left. NVIDIA's crashes in a thread of its
+    // own when it is released earlier. AMD's may never answer, so not for long.
+    void finish() noexcept {
+        const ULONGLONG start = GetTickCount64();
+        mft->ProcessMessage(MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0);
+        if (FAILED(mft->ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0))) return;
+        while (GetTickCount64() - start < 500) {
+            ComPtr<IMFMediaEvent> e;
+            const HRESULT hr = events->GetEvent(MF_EVENT_FLAG_NO_WAIT, &e);
+            if (hr == MF_E_NO_EVENTS_AVAILABLE) { Sleep(1); continue; }
+            MediaEventType type = MEUnknown;
+            if (FAILED(hr) || FAILED(e->GetType(&type)) || type == METransformDrainComplete) return;
+            if (type == METransformHaveOutput) try { std::deque<Packet> rest; collect(rest); } catch (...) {}
+        }
+    }
     ~MfEncoder() {
         if (mft) {
+            if (events) finish();
             // AMD's encoder can wait forever in END_STREAMING while a frame is still inside.
             // Drop that frame, Shutdown below ends the stream.
             if (events) mft->ProcessMessage(MFT_MESSAGE_COMMAND_FLUSH, 0);
@@ -511,6 +527,10 @@ struct MfEncoder : Encoder {
         }
     }
 };
+
+// The comparison with the Rust code gives both a monitor of its own.
+static IDXGIOutput* fakeOutput = nullptr;
+extern "C" void vx_fake(IDXGIOutput* output) noexcept { fakeOutput = output; }
 
 struct Desktop {
     ComPtr<ID3D11Device> device;
@@ -688,7 +708,8 @@ struct Desktop {
         check(MFStartup(MF_VERSION, MFSTARTUP_LITE)); mf = true;
         // Duplication works only on the GPU that drives the monitor.
         ComPtr<IDXGIAdapter1> owner; ComPtr<IDXGIOutput> out;
-        if (p.test <= 0 && !p.window) findOutput(p.monitor, owner, out);
+        if (fakeOutput) out = fakeOutput;
+        else if (p.test <= 0 && !p.window) findOutput(p.monitor, owner, out);
         check(D3D11CreateDevice(owner.Get(), owner ? D3D_DRIVER_TYPE_UNKNOWN : D3D_DRIVER_TYPE_HARDWARE, nullptr,
             D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT, nullptr, 0, D3D11_SDK_VERSION,
             &device, nullptr, &context));

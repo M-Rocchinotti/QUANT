@@ -60,6 +60,8 @@ pub(crate) mod mac_media;
 pub use mac_media::{clean_narration, thumbnail_command, tune_narration};
 #[cfg(target_os = "macos")]
 mod mac_tools;
+#[cfg(windows)]
+pub mod group;
 #[cfg(target_os = "macos")]
 pub use mac_tools::{tool, tools};
 #[cfg(target_os = "macos")]
@@ -190,6 +192,7 @@ pub fn takes_file(kind: &str) -> bool {
     kind != "qr" && !ONLINE.contains(&kind)
 }
 
+/// The parts which a tool still needs on this PC. Tools without an entry need none.
 pub fn dependencies() -> std::collections::BTreeMap<&'static str, Vec<&'static str>> {
     let dir = tools();
     #[cfg(target_os = "macos")]
@@ -215,29 +218,6 @@ pub fn dependencies() -> std::collections::BTreeMap<&'static str, Vec<&'static s
     }
     for &id in extras::AUDIO.iter().chain(extras::VIDEO) {
         missing.insert(id, media.clone());
-    }
-    for &id in extras::IMAGE {
-        missing.insert(id, Vec::new());
-    }
-    for id in [
-        "count",
-        "case",
-        "lines",
-        "json",
-        "b64",
-        "hash",
-        "urlencode",
-        "password",
-        "uuid",
-        "color",
-        "epoch",
-        "units",
-        "percent",
-        "watch",
-        "countdown",
-        "draw",
-    ] {
-        missing.insert(id, Vec::new());
     }
     missing.insert("extract", media.clone());
     missing.insert("compress", media.clone());
@@ -281,48 +261,6 @@ pub fn dependencies() -> std::collections::BTreeMap<&'static str, Vec<&'static s
         cutout.push("ONNX Runtime");
     }
     missing.insert("cutout", cutout);
-    for id in [
-        "palette",
-        "imageinfo",
-        "contrast",
-        "shades",
-        "gradient",
-        "finder",
-        "convert",
-        "qr",
-        "resize",
-        "clicker",
-        "display",
-        "mixer",
-        "microphone",
-        "phone",
-        "voice",
-        "narration",
-        "screenshot",
-        "ocr",
-        "sorter",
-        "isolate",
-        "vpn",
-        "remote",
-        "setup",
-        "ontop",
-        "awake",
-        "rename",
-        "inuse",
-        "ruler",
-        "island",
-        "pocket",
-        "pulse",
-        "disk",
-        "uninstall",
-        "rotate",
-        "symbols",
-        "antiscreenshare",
-    ] {
-        missing.insert(id, Vec::new());
-    }
-    #[cfg(windows)]
-    missing.insert("restore", Vec::new());
     #[cfg(not(windows))]
     missing.insert(
         "restore",
@@ -843,14 +781,31 @@ fn covered_video_is_a_separate_copy() {
     }
 }
 
-pub(crate) fn media_input_options(src: &Path) -> &'static [&'static str] {
+/// What FFmpeg may take a source for. A file decides by its content, and a DASH or
+/// HLS playlist called "clip.mp4" would open any other file it names, also one on
+/// somebody's network share, where Windows signs in with the user's account.
+/// So every format which leads to other files is missing here.
+const SOURCE_FORMATS: &str = "mov,matroska,avi,asf,wtv,dhav,mpeg,mpegts,mpegvideo,m4v,h261,h263,h264,hevc,vvc,av1,obu,ivf,\
+vc1,mjpeg,mjpeg_2000,flv,live_flv,ogg,mxf,gxf,rm,nut,dv,yuv4mpegpipe,bink,smk,roq,\
+mp3,wav,w64,flac,aac,loas,ac3,eac3,truehd,mlp,dts,dtshd,aiff,caf,amr,amrnb,amrwb,ape,tta,tak,wv,mpc,mpc8,au,voc,\
+dsf,iff,aax,shn,ircam,sox,spdif,qcp,gsm,xwma,\
+gif,apng,ico,image2,jpeg_mpf,webp_anim,jpegxl_anim,fits,bmp_pipe,cri_pipe,dds_pipe,dpx_pipe,exr_pipe,gem_pipe,gif_pipe,\
+hdr_pipe,j2k_pipe,jpeg_pipe,jpegls_pipe,jpegxl_pipe,jpegxs_pipe,pam_pipe,pbm_pipe,pcx_pipe,pfm_pipe,pgm_pipe,\
+pgmyuv_pipe,pgx_pipe,phm_pipe,photocd_pipe,pictor_pipe,png_pipe,ppm_pipe,psd_pipe,qdraw_pipe,qoi_pipe,rw2_pipe,\
+sgi_pipe,sunrast_pipe,tiff_pipe,vbn_pipe,webp_pipe,xbm_pipe,xpm_pipe,xwd_pipe,\
+srt,webvtt,ass,microdvd,subviewer,subviewer1,sami,mpl2,lrc,sup";
+
+/// Options for a file of the user. They belong right before its `-i`, for every input.
+pub fn media_input_options(src: &Path) -> Vec<&'static str> {
+    let mut options = vec!["-protocol_whitelist", "file,pipe", "-format_whitelist", SOURCE_FORMATS];
     // A very short MP3 can tie raw H.263 in FFmpeg's automatic format probe.
     // A few frames fit well within 16 KiB. Keep larger inputs on autodetect.
     #[cfg(target_os = "macos")]
     if src.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mp3"))
         && src.metadata().is_ok_and(|info| info.len() <= 16 * 1024)
     {
-        return &["-f", "mp3"];
+        options.extend(["-f", "mp3"]);
+        return options;
     }
     // image2 can expand %03d (even in a parent folder) to a different file.
     // Ordinary names like 100%.png can use png_pipe, which rejects -pattern_type.
@@ -860,10 +815,9 @@ pub(crate) fn media_input_options(src: &Path) -> &'static [&'static str] {
             Some(ext) if crate::mega::IMAGE2.contains(&ext)
         )
     {
-        &["-f", "image2", "-pattern_type", "none"]
-    } else {
-        &[]
+        options.extend(["-f", "image2", "-pattern_type", "none"]);
     }
+    options
 }
 
 fn frame_time(option: &str) -> Result<f64> {
@@ -1115,7 +1069,8 @@ fn gif_limits_the_input_before_building_the_palette() {
     };
     let cmd = ffmpeg(&job, Path::new(".")).unwrap();
     let args: Vec<_> = cmd.get_args().map(|s| s.to_str().unwrap()).collect();
-    assert!(args.windows(3).any(|a| a == ["-t", "3", "-i"]));
+    let at = |what: &str| args.iter().position(|a| *a == what).unwrap();
+    assert!(args[at("-t") + 1] == "3" && at("-t") < at("-i"));
     job.option = "3600".into();
     assert!(ffmpeg(&job, Path::new(".")).is_err());
 }
@@ -1241,6 +1196,8 @@ pub(crate) fn run(cmd: Command, dir: &Path, cancel: &AtomicBool) -> Result<()> {
     // in the same private group so cancellation reaches the entire job.
     #[cfg(target_os = "macos")]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
+    #[cfg(windows)]
+    let group = group::Group::new()?;
     let mut child = cmd
         .stdout(if report {
             Stdio::piped()
@@ -1250,6 +1207,8 @@ pub(crate) fn run(cmd: Command, dir: &Path, cancel: &AtomicBool) -> Result<()> {
         .stderr(fs::File::create(&log).map_err(err)?)
         .spawn()
         .map_err(|e| format!("Nelze spustit {}. {e}", cmd.get_program().to_string_lossy()))?;
+    #[cfg(windows)]
+    group.add(&child);
     if let Some(pipe) = child.stdout.take() {
         thread::spawn(move || {
             use std::io::BufRead;
@@ -1317,12 +1276,7 @@ pub(crate) fn run(cmd: Command, dir: &Path, cancel: &AtomicBool) -> Result<()> {
         }
         if cancel.load(Ordering::SeqCst) {
             #[cfg(windows)]
-            {
-                let _ = Command::new("taskkill.exe")
-                    .creation_flags(0x08000000)
-                    .args(["/PID", &child.id().to_string(), "/T", "/F"])
-                    .output();
-            }
+            group.end();
             #[cfg(target_os = "macos")]
             {
                 // SAFETY: this live, unreaped child's PID is its own group ID.
@@ -1395,18 +1349,8 @@ fn publish_with(
 fn cap_video(file: PathBuf, max: &str, dir: &Path, cancel: &AtomicBool) -> Result<PathBuf> {
     check(cancel)?;
     let height = hidden(Command::new(tool("ffprobe.exe")))
-        .args([
-            "-v",
-            "error",
-            "-protocol_whitelist",
-            "file,pipe",
-            "-select_streams",
-            "V:0",
-            "-show_entries",
-            "stream=height",
-            "-of",
-            "csv=p=0",
-        ])
+        .args(["-v", "error", "-select_streams", "V:0", "-show_entries", "stream=height", "-of", "csv=p=0"])
+        .args(media_input_options(&file))
         .arg(&file)
         .output()
         .map_err(err)?;
@@ -1421,18 +1365,8 @@ fn cap_video(file: PathBuf, max: &str, dir: &Path, cancel: &AtomicBool) -> Resul
     let sub = dir.join("scaled");
     fs::create_dir(&sub).map_err(err)?;
     let dest = sub.join(file.file_name().unwrap());
-    let mut cmd = Command::new(tool("ffmpeg.exe"));
-    cmd.args([
-        "-hide_banner",
-        "-nostdin",
-        "-v",
-        "error",
-        "-n",
-        "-protocol_whitelist",
-        "file,pipe",
-        "-i",
-    ])
-    .arg(&file)
+    let mut cmd = media_command();
+    cmd.args(media_input_options(&file)).arg("-i").arg(&file)
     .args([
         "-map",
         "0:V:0",
@@ -1671,9 +1605,41 @@ pub fn subfolder(name: &str) -> &'static str {
         },
     }
 }
+/// Removes what jobs left in `folder` which a crash or a closed QUANT cut off:
+/// working folders and partial copies without a change for `age`. They can hold
+/// gigabytes and nothing else deletes them.
+pub fn sweep(folder: &Path, age: Duration) {
+    let ours = |name: &str| {
+        name.strip_prefix(".quant-").is_some_and(|rest| {
+            let id = rest.strip_suffix(".part").unwrap_or(rest);
+            id.len() == 6 && id.bytes().all(|b| b.is_ascii_alphanumeric())
+        })
+    };
+    let entries = |dir: &Path| fs::read_dir(dir).into_iter().flatten().flatten();
+    for e in entries(folder).filter(|e| ours(&e.file_name().to_string_lossy())) {
+        // A long job, also one of a second QUANT, still writes its files. The
+        // listing of a folder shows an old time for a file that is open.
+        let mut inside = vec![e.path()];
+        let mut idle = true;
+        while let Some(path) = inside.pop() {
+            let meta = fs::symlink_metadata(&path);
+            idle &= meta.as_ref().is_ok_and(|m| m.modified().is_ok_and(|t| t.elapsed().is_ok_and(|t| t >= age)));
+            if meta.is_ok_and(|m| m.is_dir()) {
+                inside.extend(entries(&path).map(|e| e.path()));
+            }
+        }
+        if idle {
+            // A link is removed itself, never what it points to.
+            let _ = fs::remove_dir_all(e.path()).or_else(|_| fs::remove_file(e.path()));
+        }
+    }
+}
 /// Moves QUANT media from older versions out of the root into the
 /// subfolders. Only files QUANT named itself, the folder may hold other files.
 pub fn tidy(folder: &Path) {
+    for sub in std::iter::once("").chain(SUBFOLDERS) {
+        sweep(&folder.join(sub), Duration::from_secs(24 * 3600));
+    }
     for e in fs::read_dir(folder).into_iter().flatten().flatten() {
         let path = e.path();
         let name = e.file_name().to_string_lossy().into_owned();
@@ -1892,8 +1858,6 @@ pub fn thumbnail(file: &Path, cache: &Path) -> Result<PathBuf> {
                 "error",
                 "-y",
                 "-nostdin",
-                "-protocol_whitelist",
-                "file",
                 "-ss",
                 seek,
             ])
@@ -1932,7 +1896,7 @@ pub fn open_picture(file: &Path) -> Result<image::DynamicImage> {
     // Upright, as the camera meant it. A plain open ignores the EXIF rotation.
     pictures::read(file, |size, _, _| 3. * size).or_else(|_| {
         let out = hidden(Command::new(tool("ffmpeg.exe")))
-            .args(["-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe"])
+            .args(["-v", "error", "-nostdin"])
             .args(media_input_options(file))
             .arg("-i")
             .arg(file)
@@ -1979,8 +1943,9 @@ pub(crate) fn copy_interval(file: &Path, start: f64, end: f64) -> Command {
         &format!("{start:.3}"),
         "-to",
         &format!("{end:.3}"),
-        "-i",
     ])
+    .args(media_input_options(file))
+    .arg("-i")
     .arg(file)
     .args(["-map", "0", "-c", "copy", "-avoid_negative_ts", "make_zero"]);
     if file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mp4")) {
@@ -2042,6 +2007,64 @@ pub fn rename_entry(folder: &Path, entry: &Entry, name: &str, cache: &Path) -> R
         let _ = fs::remove_file(old);
     }
     Ok(target)
+}
+
+#[cfg(windows)]
+#[test]
+fn a_job_ends_together_with_quant() {
+    // The same test again as a second program, which is then killed.
+    if let Some(dir) = std::env::var_os("QUANT_TEST_JOB") {
+        let mut cmd = media_command();
+        cmd.args(["-re", "-f", "lavfi", "-i", "testsrc2=s=64x64:d=20"]).arg(Path::new(&dir).join("out.mkv"));
+        run(cmd, Path::new(&dir), &AtomicBool::new(false)).unwrap();
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("out.mkv");
+    let mut quant = hidden(Command::new(std::env::current_exe().unwrap()))
+        .args(["--exact", "engine::a_job_ends_together_with_quant"])
+        .env("QUANT_TEST_JOB", dir.path())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let wait = |done: &dyn Fn() -> bool| (0..100).any(|_| done() || { thread::sleep(Duration::from_millis(50)); false });
+    let started = wait(&|| out.is_file());
+    quant.kill().unwrap();
+    quant.wait().unwrap();
+    // Nobody can delete the file while FFmpeg still writes it.
+    assert!(started && wait(&|| fs::remove_file(&out).is_ok()), "FFmpeg goes on without QUANT");
+}
+#[test]
+fn working_folders_of_a_crash_are_removed_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let video = root.join("Videos");
+    fs::create_dir(&video).unwrap();
+    // What a killed job leaves: nothing runs the cleanup of its folder.
+    let job = workdir_in(&video).unwrap().keep();
+    fs::create_dir(job.join("parts")).unwrap();
+    fs::write(job.join("parts/0.mp4"), b"x").unwrap();
+    fs::write(video.join(".quant-a1B2c3.part"), b"x").unwrap();
+    // A link with such a name goes, the folder behind it stays as it is.
+    #[cfg(windows)]
+    {
+        fs::create_dir(root.join("private")).unwrap();
+        fs::write(root.join("private/photo.jpg"), b"x").unwrap();
+        let made = hidden(Command::new("cmd.exe")).current_dir(&video).args(["/c", "mklink", "/J", ".quant-d4E5f6", "..\\private"]).output().unwrap();
+        assert!(made.status.success());
+    }
+    let kept = ["holiday.mp4", ".quant-notes.txt", ".quant-0123456789abcdef.tmp"];
+    for name in kept {
+        fs::write(video.join(name), b"x").unwrap();
+    }
+    tidy(root);
+    assert!(job.join("parts/0.mp4").is_file(), "a job may still be running");
+    sweep(&video, Duration::ZERO);
+    let mut left: Vec<_> = fs::read_dir(&video).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+    left.sort();
+    assert_eq!(left, [kept[2], kept[1], kept[0]]);
+    #[cfg(windows)]
+    assert!(root.join("private/photo.jpg").is_file());
 }
 
 #[test]
@@ -2179,6 +2202,69 @@ fn a_video_with_a_timecode_track_can_be_trimmed() {
     assert!(made.success());
     let out = trim(&src, 1., 2.).unwrap();
     assert!(fs::metadata(out).unwrap().len() > 0);
+}
+
+/// A playlist under the name of a video or picture, which plays `other`.
+#[cfg(test)]
+pub(crate) fn disguised_playlist(path: &Path, other: &Path) {
+    fs::write(path, format!(
+        r#"<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT2S" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011"><Period><AdaptationSet mimeType="video/mp4"><Representation id="1" bandwidth="1000"><BaseURL>{}</BaseURL></Representation></AdaptationSet></Period></MPD>"#,
+        other.display().to_string().replace('\\', "/")
+    )).unwrap();
+}
+
+#[test]
+fn a_playlist_disguised_as_a_clip_opens_no_other_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let private = dir.path().join("private.mp4");
+    let made = hidden(Command::new(tool("ffmpeg.exe")))
+        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=64x64:r=10:d=2", "-c:v", "libx264"])
+        .args(["-movflags", "+frag_keyframe+empty_moov+default_base_moof"])
+        .arg(&private)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let clip = dir.path().join("clip.mp4");
+    disguised_playlist(&clip, &private);
+    assert!(thumbnail(&private, &dir.path().join("cache")).is_ok());
+    assert!(thumbnail(&clip, &dir.path().join("cache")).is_err());
+    assert!(trim(&clip, 0., 1.).is_err());
+    let photo = dir.path().join("photo.png");
+    fs::copy(&clip, &photo).unwrap();
+    assert!(open_picture(&photo).is_err());
+    for (source, option) in [(&clip, "mkv:high"), (&photo, "jpg:high")] {
+        let job = Job { kind: "mega".into(), source: source.display().to_string(), option: option.into() };
+        assert!(process(job, dir.path(), &AtomicBool::new(false)).is_err(), "{option}");
+    }
+}
+
+#[test]
+fn a_clip_of_a_security_camera_opens() {
+    let dir = tempfile::tempdir().unwrap();
+    let made = hidden(Command::new(tool("ffmpeg.exe")))
+        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=64x64:r=10:d=1", "-c:v", "libx264", "-frames:v", "1", "-f", "h264", "-"])
+        .output()
+        .unwrap();
+    assert!(made.status.success());
+    // Dahua recorders save their own format, often under the name .mp4.
+    let info = [0x80, 0, 8, 8, 0x81, 0, 2, 10];
+    let size = (24 + info.len() + made.stdout.len() + 8) as u32;
+    let mut clip = Vec::new();
+    for n in 0..10u32 {
+        clip.extend(b"DHAV\xfd\0\0\0");
+        for number in [n, size, 27 << 26 | 1 << 22 | 2 << 17 | n] {
+            clip.extend(number.to_le_bytes());
+        }
+        clip.extend((n as u16 * 1000).to_le_bytes());
+        clip.extend([info.len() as u8, 0]);
+        clip.extend(info);
+        clip.extend(&made.stdout);
+        clip.extend(b"dhav");
+        clip.extend(size.to_le_bytes());
+    }
+    let src = dir.path().join("camera.mp4");
+    fs::write(&src, clip).unwrap();
+    thumbnail(&src, &dir.path().join("cache")).unwrap();
 }
 
 #[test]

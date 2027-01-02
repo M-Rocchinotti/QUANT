@@ -73,8 +73,9 @@ struct Cut {
 /// What ffprobe prints about a file, one value set per line.
 fn probe_lines(file: &Path, what: &[&str]) -> Vec<String> {
     let out = crate::engine::hidden(Command::new(tool("ffprobe.exe")))
-        .args(["-v", "error", "-protocol_whitelist", "file,pipe", "-of", "csv"])
+        .args(["-v", "error", "-of", "csv"])
         .args(what)
+        .args(crate::engine::media_input_options(file))
         .arg(file)
         .output();
     out.map(|o| String::from_utf8_lossy(&o.stdout).lines().map(str::to_owned).collect())
@@ -382,8 +383,6 @@ fn render(
         "-v",
         "error",
         "-n",
-        "-protocol_whitelist",
-        "file,pipe",
         "-threads",
         "4",
     ]);
@@ -698,7 +697,7 @@ pub fn images_to_pdf(
     let first = sources.first().ok_or("paper-wrong")?;
     let docs = output.join(crate::engine::subfolder("image.pdf"));
     fs::create_dir_all(&docs).map_err(err)?;
-    let temp = tempfile::tempdir_in(&docs).map_err(err)?;
+    let temp = crate::engine::workdir_in(&docs)?;
     let mut pages = Vec::new();
     for (i, source) in sources.iter().enumerate() {
         crate::engine::check(cancel)?;
@@ -1146,6 +1145,8 @@ mod tests {
                                     "-of",
                                     "csv=p=0",
                                 ])
+                                // Every result must be welcome as a source, too.
+                                .args(crate::engine::media_input_options(&out))
                                 .arg(&out)
                                 .output()
                                 .unwrap();
