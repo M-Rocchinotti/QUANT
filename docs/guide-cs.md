@@ -1,6 +1,6 @@
 # QUANT 1.28.0
 
-QUANT je sada 114 nástrojů pro Windows x64. Spusť **QUANT.exe** vedle složky **tools**.
+QUANT je sada 115 nástrojů pro Windows x64. Spusť **QUANT.exe** vedle složky **tools**.
 
 ## Stažení
 
@@ -148,6 +148,17 @@ Vyber nebo přetáhni soubor či složku a uvidíš programy, které je mají ot
 4. Karta **Moje VPN** přidá vlastní server SSTP nebo L2TP/IPsec. Heslo se ukládá zašifrované. VPN z nastavení Windows, například IKEv2, se ukážou samy.
 5. Karta **Proxy** nastaví HTTP nebo SOCKS4 proxy ve Windows. Nejdřív se vyzkouší. Po vypnutí se vrátí původní nastavení.
 6. Zapnutá je vždy jen jedna možnost. Ukončení QUANTu ji vypne.
+
+## Telefon na počítači
+
+Obraz telefonu s Androidem v okně, ovládaný myší a klávesnicí počítače. Na telefon se nic neinstaluje.
+
+1. Klikni na **Nainstalovat scrcpy (11 MB)**. QUANT stáhne program [scrcpy](https://github.com/Genymobile/scrcpy) do vlastní složky a zkontroluje ho.
+2. Zapni v telefonu ladění přes USB (postup je na stránce), připoj ho kabelem a na telefonu povol tento počítač.
+3. U telefonu ve stavu **Připravený** klikni na **Start**. Můžeš spustit i víc telefonů najednou. V **Možnostech** zvolíš kvalitu, zvuk, zhasnutý displej telefonu, okno navrchu, jen sledování nebo nahrávání do složky QUANT.
+4. **Přes Wi-Fi:** u telefonu na kabelu klikni na **Na Wi-Fi**, nebo ho na Androidu 11 a novějším spáruj kódem z Bezdrátového ladění. Wi-Fi ovládání otevírá telefon v síti, po skončení ho vypni tlačítkem **Vypnout ovládání přes Wi-Fi** (vypne i Bezdrátové ladění).
+
+QUANT má vlastní server adb na jiném portu než Android Studio a při ukončení ho zastaví.
 
 ## Sdílení odkazem
 
