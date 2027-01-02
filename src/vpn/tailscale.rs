@@ -10,7 +10,7 @@ use crate::{
 use eframe::egui::*;
 use std::{
     io::{BufRead, BufReader, Read},
-    net::{IpAddr, Ipv4Addr},
+    net::IpAddr,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
@@ -116,9 +116,7 @@ fn plain(text: &str, limit: usize) -> String {
     text.chars().filter(|c| !hidden(c)).take(limit).collect::<String>().trim().into()
 }
 /// Addresses that Tailscale gives to its devices.
-pub fn is_address(ip: Ipv4Addr) -> bool {
-    ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64
-}
+pub use crate::phone::is_tailscale_address as is_address;
 
 /// The installed program, always with its full path.
 fn program() -> Option<PathBuf> {

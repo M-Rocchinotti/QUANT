@@ -252,7 +252,7 @@ impl Share {
     }
     /// Port 0 takes any free one.
     pub fn start(ip: Ipv4Addr, port: u16, folder: PathBuf, files: Vec<PathBuf>) -> io::Result<Self> {
-        if !ip.is_private() && !ip.is_loopback() {
+        if !may_listen(ip) && !ip.is_loopback() {
             return Err(io::ErrorKind::AddrNotAvailable.into());
         }
         fs::create_dir_all(&folder)?;
@@ -266,7 +266,7 @@ impl Share {
                 match socket.accept() {
                     Ok((stream, peer)) => {
                         idle = 2;
-                        if !matches!(peer.ip(), IpAddr::V4(v) if v.is_private() || (ip.is_loopback() && v.is_loopback())) {
+                        if !same_network(ip, peer.ip()) {
                             continue;
                         }
                         let Some(client) = Client::admit(&s, peer.ip()) else { continue };
@@ -541,12 +541,34 @@ pub fn paint_code(ui: &Ui, r: Rect, qr: &qrcode::QrCode) {
         }
     }
 }
+/// Addresses that Tailscale gives to its devices.
+pub fn is_tailscale_address(ip: Ipv4Addr) -> bool {
+    ip.octets()[0] == 100 && ip.octets()[1] & 0xc0 == 64
+}
+/// The own address of this PC in the Tailscale network of the user. Some internet
+/// providers use the same numbers, so the name of the adapter has to fit too.
+pub fn is_tailscale(nic: &if_addrs::Interface) -> bool {
+    nic.name == "Tailscale" && matches!(nic.ip(), IpAddr::V4(ip) if is_tailscale_address(ip))
+}
+/// Whether the phone tools may listen on this address: the local network or Tailscale.
+pub fn may_listen(ip: Ipv4Addr) -> bool {
+    let tailscale = || if_addrs::get_if_addrs().unwrap_or_default().iter().any(|nic| nic.ip() == ip && is_tailscale(nic));
+    ip.is_private() || is_tailscale_address(ip) && tailscale()
+}
+/// Whether a visitor comes from the network that the user chose.
+fn same_network(own: Ipv4Addr, peer: IpAddr) -> bool {
+    let IpAddr::V4(peer) = peer else { return false };
+    if is_tailscale_address(own) {
+        return is_tailscale_address(peer);
+    }
+    peer.is_private() || own.is_loopback() && peer.is_loopback()
+}
 /// Local networks with their addresses, real ones before virtual ones.
 pub fn networks() -> Vec<(String, String)> {
     let mut list: Vec<(String, String)> = Vec::new();
     for nic in if_addrs::get_if_addrs().unwrap_or_default() {
         if let IpAddr::V4(ip) = nic.ip()
-            && ip.is_private()
+            && (ip.is_private() || is_tailscale(&nic))
             && nic.is_oper_up()
         {
             let id = ip.to_string();
@@ -596,6 +618,33 @@ pub mod tests {
     }
     pub fn content(data: &[u8]) -> &[u8] {
         &data[data.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4..]
+    }
+    #[test]
+    fn only_the_chosen_network_gets_in() {
+        let nic = |name: &str, ip: [u8; 4]| if_addrs::Interface {
+            name: name.into(),
+            addr: if_addrs::IfAddr::V4(if_addrs::Ifv4Addr { ip: ip.into(), netmask: [255; 4].into(), prefixlen: 32, broadcast: None }),
+            index: None,
+            oper_status: if_addrs::IfOperStatus::Up,
+            is_p2p: false,
+            adapter_name: String::new(),
+            mac_addr: None,
+        };
+        assert!(is_tailscale(&nic("Tailscale", [100, 64, 0, 10])));
+        // A mobile internet provider can give out the same numbers.
+        assert!(!is_tailscale(&nic("Ethernet", [100, 64, 0, 10])));
+        assert!(!is_tailscale(&nic("Tailscale", [8, 8, 8, 8])));
+        // No adapter of this PC has these, so nobody may listen there.
+        assert!(!may_listen([100, 100, 100, 100].into()) && !may_listen([8, 8, 8, 8].into()));
+        assert!(may_listen([192, 168, 1, 40].into()));
+        let (home, far) = ([192, 168, 1, 40].into(), [100, 64, 0, 10].into());
+        for (own, peer, fine) in [
+            (home, [192, 168, 1, 50], true), (home, [100, 64, 0, 12], false), (home, [8, 8, 8, 8], false), (home, [127, 0, 0, 1], false),
+            (far, [100, 64, 0, 12], true), (far, [192, 168, 1, 50], false), (far, [100, 128, 0, 1], false), (Ipv4Addr::LOCALHOST, [127, 0, 0, 1], true),
+        ] {
+            assert_eq!(same_network(own, IpAddr::V4(peer.into())), fine, "{own} {peer:?}");
+        }
+        assert!(!same_network(far, "fd7a:115c:a1e0::1".parse().unwrap()));
     }
     #[test]
     fn phone_roundtrip() {
