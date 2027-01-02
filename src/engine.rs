@@ -1670,9 +1670,10 @@ pub fn subfolder(name: &str) -> &'static str {
         },
     }
 }
-/// Removes the working folders and partial copies of jobs which a crash or a
-/// closed QUANT cut off. They can hold gigabytes and nothing else deletes them.
-fn sweep(folder: &Path, age: Duration) {
+/// Removes what jobs left in `folder` which a crash or a closed QUANT cut off:
+/// working folders and partial copies without a change for `age`. They can hold
+/// gigabytes and nothing else deletes them.
+pub fn sweep(folder: &Path, age: Duration) {
     let ours = |name: &str| {
         name.strip_prefix(".quant-").is_some_and(|rest| {
             let id = rest.strip_suffix(".part").unwrap_or(rest);
@@ -1680,31 +1681,30 @@ fn sweep(folder: &Path, age: Duration) {
         })
     };
     let entries = |dir: &Path| fs::read_dir(dir).into_iter().flatten().flatten();
-    for sub in std::iter::once("").chain(SUBFOLDERS) {
-        for e in entries(&folder.join(sub)).filter(|e| ours(&e.file_name().to_string_lossy())) {
-            let path = e.path();
-            // A long job, also one of a second QUANT, still writes its files. The
-            // listing of a folder shows an old time for a file that is open.
-            let mut inside = vec![path.clone()];
-            let mut idle = true;
-            while let Some(path) = inside.pop() {
-                let meta = fs::symlink_metadata(&path);
-                idle &= meta.as_ref().is_ok_and(|m| m.modified().is_ok_and(|t| t.elapsed().is_ok_and(|t| t >= age)));
-                if meta.is_ok_and(|m| m.is_dir()) {
-                    inside.extend(entries(&path).map(|e| e.path()));
-                }
+    for e in entries(folder).filter(|e| ours(&e.file_name().to_string_lossy())) {
+        // A long job, also one of a second QUANT, still writes its files. The
+        // listing of a folder shows an old time for a file that is open.
+        let mut inside = vec![e.path()];
+        let mut idle = true;
+        while let Some(path) = inside.pop() {
+            let meta = fs::symlink_metadata(&path);
+            idle &= meta.as_ref().is_ok_and(|m| m.modified().is_ok_and(|t| t.elapsed().is_ok_and(|t| t >= age)));
+            if meta.is_ok_and(|m| m.is_dir()) {
+                inside.extend(entries(&path).map(|e| e.path()));
             }
-            if idle {
-                // A link is removed itself, never what it points to.
-                let _ = fs::remove_dir_all(&path).or_else(|_| fs::remove_file(&path));
-            }
+        }
+        if idle {
+            // A link is removed itself, never what it points to.
+            let _ = fs::remove_dir_all(e.path()).or_else(|_| fs::remove_file(e.path()));
         }
     }
 }
 /// Moves QUANT media from older versions out of the root into the
 /// subfolders. Only files QUANT named itself, the folder may hold other files.
 pub fn tidy(folder: &Path) {
-    sweep(folder, Duration::from_secs(24 * 3600));
+    for sub in std::iter::once("").chain(SUBFOLDERS) {
+        sweep(&folder.join(sub), Duration::from_secs(24 * 3600));
+    }
     for e in fs::read_dir(folder).into_iter().flatten().flatten() {
         let path = e.path();
         let name = e.file_name().to_string_lossy().into_owned();
@@ -2092,7 +2092,7 @@ fn working_folders_of_a_crash_are_removed_later() {
     }
     tidy(root);
     assert!(job.join("parts/0.mp4").is_file(), "a job may still be running");
-    sweep(root, Duration::ZERO);
+    sweep(&video, Duration::ZERO);
     let mut left: Vec<_> = fs::read_dir(&video).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
     left.sort();
     assert_eq!(left, [kept[2], kept[1], kept[0]]);
