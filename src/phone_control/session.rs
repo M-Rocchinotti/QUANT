@@ -128,6 +128,8 @@ impl Session {
                 Some(at) if Instant::now() > at => self.stop.cancel(),
                 // Stopped right after the start, the window was not there yet.
                 Some(_) => close_windows(self.child.0.id()),
+                // scrcpy can stay after giving up, for example while it records.
+                None if tail(&self.log, 4000).contains("ERROR: Server connection failed") => self.stop.cancel(),
                 None => {}
             }
             return None;
