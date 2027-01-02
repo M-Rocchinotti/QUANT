@@ -720,7 +720,8 @@ impl Panel {
         }
         if tab >= 5 {
             self.tab = 3;
-            self.tailscale.demo(if tab == 5 { tailscale::Phase::On } else { tailscale::Phase::Missing });
+            // The installation is shown while QUANT still looks for the program.
+            self.tailscale.demo([tailscale::Phase::On, tailscale::Phase::Missing, tailscale::Phase::Looking][tab - 5]);
         }
         if tab == 4 {
             (self.tab, self.form) = (1, Some((Own { l2tp: true, ..Default::default() }, None)));
