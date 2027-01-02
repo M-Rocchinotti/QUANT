@@ -162,8 +162,6 @@ fn verify(path: &Path, video: bool) -> Result<()> {
         .args([
             "-v",
             "error",
-            "-protocol_whitelist",
-            "file,pipe",
             "-select_streams",
             if video { "V:0" } else { "a:0" },
             "-show_entries",
@@ -171,6 +169,7 @@ fn verify(path: &Path, video: bool) -> Result<()> {
             "-of",
             "csv=p=0",
         ])
+        .args(super::media_input_options(path))
         .arg(path)
         .output()
         .map_err(|e| format!("Nelze spustit ffprobe. {e}"))?;

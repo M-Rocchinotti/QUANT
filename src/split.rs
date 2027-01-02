@@ -332,7 +332,7 @@ pub fn separate(
     let dir = tmp.path();
     let mut decode = Command::new(tool("ffmpeg.exe"));
     decode
-        .args(["-v", "error", "-protocol_whitelist", "file,pipe"])
+        .args(["-v", "error"])
         .args(crate::engine::media_input_options(src))
         .arg("-i")
         .arg(src)

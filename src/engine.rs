@@ -842,14 +842,31 @@ fn covered_video_is_a_separate_copy() {
     }
 }
 
-pub(crate) fn media_input_options(src: &Path) -> &'static [&'static str] {
+/// What FFmpeg may take a source for. A file decides by its content, and a DASH or
+/// HLS playlist called "clip.mp4" would open any other file it names, also one on
+/// somebody's network share, where Windows signs in with the user's account.
+/// So every format which leads to other files is missing here.
+const SOURCE_FORMATS: &str = "mov,matroska,avi,asf,wtv,mpeg,mpegts,mpegvideo,m4v,h261,h263,h264,hevc,vvc,av1,obu,ivf,\
+vc1,mjpeg,mjpeg_2000,flv,live_flv,ogg,mxf,gxf,rm,nut,dv,yuv4mpegpipe,bink,smk,roq,\
+mp3,wav,w64,flac,aac,loas,ac3,eac3,truehd,mlp,dts,dtshd,aiff,caf,amr,amrnb,amrwb,ape,tta,tak,wv,mpc,mpc8,au,voc,\
+dsf,iff,aax,shn,ircam,sox,spdif,qcp,gsm,xwma,\
+gif,apng,ico,image2,jpeg_mpf,webp_anim,jpegxl_anim,fits,bmp_pipe,cri_pipe,dds_pipe,dpx_pipe,exr_pipe,gem_pipe,gif_pipe,\
+hdr_pipe,j2k_pipe,jpeg_pipe,jpegls_pipe,jpegxl_pipe,jpegxs_pipe,pam_pipe,pbm_pipe,pcx_pipe,pfm_pipe,pgm_pipe,\
+pgmyuv_pipe,pgx_pipe,phm_pipe,photocd_pipe,pictor_pipe,png_pipe,ppm_pipe,psd_pipe,qdraw_pipe,qoi_pipe,rw2_pipe,\
+sgi_pipe,sunrast_pipe,tiff_pipe,vbn_pipe,webp_pipe,xbm_pipe,xpm_pipe,xwd_pipe,\
+srt,webvtt,ass,microdvd,subviewer,subviewer1,sami,mpl2,lrc,sup";
+
+/// Options for a file of the user. They belong right before its `-i`, for every input.
+pub fn media_input_options(src: &Path) -> Vec<&'static str> {
+    let mut options = vec!["-protocol_whitelist", "file,pipe", "-format_whitelist", SOURCE_FORMATS];
     // A very short MP3 can tie raw H.263 in FFmpeg's automatic format probe.
     // A few frames fit well within 16 KiB. Keep larger inputs on autodetect.
     #[cfg(target_os = "macos")]
     if src.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mp3"))
         && src.metadata().is_ok_and(|info| info.len() <= 16 * 1024)
     {
-        return &["-f", "mp3"];
+        options.extend(["-f", "mp3"]);
+        return options;
     }
     // image2 can expand %03d (even in a parent folder) to a different file.
     // Ordinary names like 100%.png can use png_pipe, which rejects -pattern_type.
@@ -859,10 +876,9 @@ pub(crate) fn media_input_options(src: &Path) -> &'static [&'static str] {
             Some(ext) if crate::mega::IMAGE2.contains(&ext)
         )
     {
-        &["-f", "image2", "-pattern_type", "none"]
-    } else {
-        &[]
+        options.extend(["-f", "image2", "-pattern_type", "none"]);
     }
+    options
 }
 
 fn frame_time(option: &str) -> Result<f64> {
@@ -1114,7 +1130,8 @@ fn gif_limits_the_input_before_building_the_palette() {
     };
     let cmd = ffmpeg(&job, Path::new(".")).unwrap();
     let args: Vec<_> = cmd.get_args().map(|s| s.to_str().unwrap()).collect();
-    assert!(args.windows(3).any(|a| a == ["-t", "3", "-i"]));
+    let at = |what: &str| args.iter().position(|a| *a == what).unwrap();
+    assert!(args[at("-t") + 1] == "3" && at("-t") < at("-i"));
     job.option = "3600".into();
     assert!(ffmpeg(&job, Path::new(".")).is_err());
 }
@@ -1394,18 +1411,8 @@ fn publish_with(
 fn cap_video(file: PathBuf, max: &str, dir: &Path, cancel: &AtomicBool) -> Result<PathBuf> {
     check(cancel)?;
     let height = hidden(Command::new(tool("ffprobe.exe")))
-        .args([
-            "-v",
-            "error",
-            "-protocol_whitelist",
-            "file,pipe",
-            "-select_streams",
-            "V:0",
-            "-show_entries",
-            "stream=height",
-            "-of",
-            "csv=p=0",
-        ])
+        .args(["-v", "error", "-select_streams", "V:0", "-show_entries", "stream=height", "-of", "csv=p=0"])
+        .args(media_input_options(&file))
         .arg(&file)
         .output()
         .map_err(err)?;
@@ -1420,18 +1427,8 @@ fn cap_video(file: PathBuf, max: &str, dir: &Path, cancel: &AtomicBool) -> Resul
     let sub = dir.join("scaled");
     fs::create_dir(&sub).map_err(err)?;
     let dest = sub.join(file.file_name().unwrap());
-    let mut cmd = Command::new(tool("ffmpeg.exe"));
-    cmd.args([
-        "-hide_banner",
-        "-nostdin",
-        "-v",
-        "error",
-        "-n",
-        "-protocol_whitelist",
-        "file,pipe",
-        "-i",
-    ])
-    .arg(&file)
+    let mut cmd = media_command();
+    cmd.args(media_input_options(&file)).arg("-i").arg(&file)
     .args([
         "-map",
         "0:V:0",
@@ -1891,8 +1888,6 @@ pub fn thumbnail(file: &Path, cache: &Path) -> Result<PathBuf> {
                 "error",
                 "-y",
                 "-nostdin",
-                "-protocol_whitelist",
-                "file",
                 "-ss",
                 seek,
             ])
@@ -1931,7 +1926,7 @@ pub fn open_picture(file: &Path) -> Result<image::DynamicImage> {
     // Upright, as the camera meant it. A plain open ignores the EXIF rotation.
     pictures::read(file, |size, _, _| 3. * size).or_else(|_| {
         let out = hidden(Command::new(tool("ffmpeg.exe")))
-            .args(["-v", "error", "-nostdin", "-protocol_whitelist", "file,pipe"])
+            .args(["-v", "error", "-nostdin"])
             .args(media_input_options(file))
             .arg("-i")
             .arg(file)
@@ -1978,8 +1973,9 @@ pub(crate) fn copy_interval(file: &Path, start: f64, end: f64) -> Command {
         &format!("{start:.3}"),
         "-to",
         &format!("{end:.3}"),
-        "-i",
     ])
+    .args(media_input_options(file))
+    .arg("-i")
     .arg(file)
     .args(["-map", "0", "-c", "copy", "-avoid_negative_ts", "make_zero"]);
     if file.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mp4")) {
@@ -2178,6 +2174,40 @@ fn a_video_with_a_timecode_track_can_be_trimmed() {
     assert!(made.success());
     let out = trim(&src, 1., 2.).unwrap();
     assert!(fs::metadata(out).unwrap().len() > 0);
+}
+
+/// A playlist under the name of a video or picture, which plays `other`.
+#[cfg(test)]
+pub(crate) fn disguised_playlist(path: &Path, other: &Path) {
+    fs::write(path, format!(
+        r#"<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT2S" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011"><Period><AdaptationSet mimeType="video/mp4"><Representation id="1" bandwidth="1000"><BaseURL>{}</BaseURL></Representation></AdaptationSet></Period></MPD>"#,
+        other.display().to_string().replace('\\', "/")
+    )).unwrap();
+}
+
+#[test]
+fn a_playlist_disguised_as_a_clip_opens_no_other_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let private = dir.path().join("private.mp4");
+    let made = hidden(Command::new(tool("ffmpeg.exe")))
+        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=64x64:r=10:d=2", "-c:v", "libx264"])
+        .args(["-movflags", "+frag_keyframe+empty_moov+default_base_moof"])
+        .arg(&private)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let clip = dir.path().join("clip.mp4");
+    disguised_playlist(&clip, &private);
+    assert!(thumbnail(&private, &dir.path().join("cache")).is_ok());
+    assert!(thumbnail(&clip, &dir.path().join("cache")).is_err());
+    assert!(trim(&clip, 0., 1.).is_err());
+    let photo = dir.path().join("photo.png");
+    fs::copy(&clip, &photo).unwrap();
+    assert!(open_picture(&photo).is_err());
+    for (source, option) in [(&clip, "mkv:high"), (&photo, "jpg:high")] {
+        let job = Job { kind: "mega".into(), source: source.display().to_string(), option: option.into() };
+        assert!(process(job, dir.path(), &AtomicBool::new(false)).is_err(), "{option}");
+    }
 }
 
 #[test]
