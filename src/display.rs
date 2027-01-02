@@ -5,6 +5,7 @@
 use super::*;
 use controls::{hint, number, place, tabs};
 use layout::*;
+use system::wide;
 use std::collections::BTreeMap;
 use windows_sys::Win32::Graphics::Gdi::{
     CreateDCW, DeleteDC, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO,
@@ -98,9 +99,6 @@ impl Panel {
     }
 }
 
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain([0]).collect()
-}
 /// GDI device names of the attached monitors with a readable label.
 pub fn monitors() -> Vec<(String, String)> {
     unsafe extern "system" fn add(m: HMONITOR, _: HDC, _: *mut RECT, p: isize) -> i32 {
@@ -410,7 +408,7 @@ mod nv {
     // Control Panel does. The functions are looked up by their interface ids.
     use std::ffi::c_void;
     use std::sync::OnceLock;
-    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
 
     #[repr(C)]
     #[derive(Default)]
@@ -434,7 +432,7 @@ mod nv {
         static API: OnceLock<Option<Api>> = OnceLock::new();
         API.get_or_init(|| unsafe {
             let dll: Vec<u16> = "nvapi64.dll\0".encode_utf16().collect();
-            let lib = LoadLibraryW(dll.as_ptr());
+            let lib = LoadLibraryExW(dll.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32);
             if lib.is_null() {
                 return None;
             }
@@ -551,6 +549,10 @@ fn commit(device: &str, before: &Color, c: &Color) -> std::result::Result<(), St
     }
     Ok(())
 }
+/// The full path, as Windows looks for a bare name in the current folder first.
+fn registry_program() -> PathBuf {
+    PathBuf::from(std::env::var_os("SystemRoot").unwrap_or("C:\\Windows".into())).join("System32\\reg.exe")
+}
 /// Asks for administrator rights once to let Windows accept the full ramp range.
 fn allow_full_range() {
     use windows_sys::Win32::UI::Shell::ShellExecuteW;
@@ -561,7 +563,7 @@ fn allow_full_range() {
         ShellExecuteW(
             std::ptr::null_mut(),
             wide("runas").as_ptr(),
-            wide("reg.exe").as_ptr(),
+            wide(&registry_program().to_string_lossy()).as_ptr(),
             args.as_ptr(),
             std::ptr::null(),
             0,
@@ -995,6 +997,11 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn administrator_rights_go_to_the_program_of_windows() {
+        let program = registry_program();
+        assert!(program.is_absolute() && program.is_file(), "{}", program.display());
+    }
     #[test]
     fn profile_updates_and_visibility() {
         let mut s = Settings::default();
