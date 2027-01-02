@@ -13,6 +13,42 @@ fn time_style(look: &stopwatch::Look) -> isize {
     let [br, bg, bb] = look.back;
     i64::from_le_bytes([TIME as u8, look.size, r, g, b, br, bg, bb]) as isize
 }
+/// Segoe UI, semibold, of this pixel height. The caller deletes it.
+pub(crate) unsafe fn segoe(height: i32, quality: u8) -> HFONT {
+    unsafe {
+        CreateFontW(
+            -height, 0, 0, 0, FW_SEMIBOLD as _, 0, 0, 0, DEFAULT_CHARSET as _, 0, 0,
+            quality as _, 0, windows_sys::w!("Segoe UI"),
+        )
+    }
+}
+/// A hidden window above all others, which never takes focus and lets clicks through.
+/// Null if Windows refuses it. The caller destroys it.
+pub(crate) unsafe fn click_through(class: *const u16, paint: WNDPROC) -> HWND {
+    unsafe {
+        let class = WNDCLASSW {
+            lpfnWndProc: paint,
+            hInstance: GetModuleHandleW(null()),
+            lpszClassName: class,
+            ..Default::default()
+        };
+        RegisterClassW(&class);
+        CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT,
+            class.lpszClassName,
+            null(),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            null_mut(),
+            null_mut(),
+            class.hInstance,
+            null(),
+        )
+    }
+}
 pub fn elapsed(n: u64) -> String {
     format!("{:02}:{:02}:{:02}", n / 3600, n / 60 % 60, n % 60)
 }
@@ -40,25 +76,13 @@ unsafe extern "system" fn draw(h: HWND, msg: u32, w: usize, l: isize) -> isize {
         });
         FillRect(dc, &r, bg);
         DeleteObject(bg);
-        let font = CreateFontW(
+        let font = segoe(
             match style {
-                0 => -21,
-                TIME => -i32::from(size),
-                _ => -16,
+                0 => 21,
+                TIME => i32::from(size),
+                _ => 16,
             },
-            0,
-            0,
-            0,
-            FW_SEMIBOLD as _,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET as _,
-            0,
-            0,
-            CLEARTYPE_QUALITY as _,
-            0,
-            windows_sys::w!("Segoe UI"),
+            CLEARTYPE_QUALITY,
         );
         let old = SelectObject(dc, font);
         SetBkMode(dc, TRANSPARENT as _);
@@ -105,31 +129,7 @@ pub struct Banner {
 impl Banner {
     pub fn new() -> Self {
         unsafe {
-            let class = WNDCLASSW {
-                lpfnWndProc: Some(draw),
-                hInstance: GetModuleHandleW(null()),
-                lpszClassName: windows_sys::w!("QUANTBanner"),
-                ..Default::default()
-            };
-            RegisterClassW(&class);
-            let h = CreateWindowExW(
-                WS_EX_TOOLWINDOW
-                    | WS_EX_TOPMOST
-                    | WS_EX_LAYERED
-                    | WS_EX_NOACTIVATE
-                    | WS_EX_TRANSPARENT,
-                class.lpszClassName,
-                null(),
-                WS_POPUP,
-                0,
-                0,
-                0,
-                0,
-                null_mut(),
-                null_mut(),
-                class.hInstance,
-                null(),
-            );
+            let h = click_through(windows_sys::w!("QUANTBanner"), Some(draw));
             if !h.is_null() {
                 SetLayeredWindowAttributes(h, 0, 232, LWA_ALPHA);
                 SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE);
@@ -299,4 +299,25 @@ fn stopwatch_stays_on_its_display() {
 #[test]
 fn timer_keeps_hours() {
     assert_eq!(elapsed(7324), "02:02:04");
+}
+/// Hidden windows only: they are painted by message, so nothing appears on the screen.
+#[test]
+fn banners_and_hints_leave_no_handles_behind() {
+    use windows_sys::Win32::System::Threading::{GR_GDIOBJECTS, GR_USEROBJECTS, GetCurrentProcess, GetGuiResources};
+    let round = || {
+        let (banner, hint) = (Banner::new(), crate::point_hud::Hud::new());
+        assert!(!banner.h.is_null());
+        unsafe { SendMessageW(banner.h, WM_PAINT, 0, 0) };
+        hint.paint_once();
+    };
+    let count = |kind| unsafe { GetGuiResources(GetCurrentProcess(), kind) };
+    // The first window of a class and the first use of a font keep handles for good.
+    round();
+    let before = (count(GR_GDIOBJECTS), count(GR_USEROBJECTS));
+    for _ in 0..500 {
+        round();
+    }
+    let after = (count(GR_GDIOBJECTS), count(GR_USEROBJECTS));
+    // Other tests of this process draw at the same time.
+    assert!(after.0 < before.0 + 250 && after.1 < before.1 + 250, "{before:?} {after:?}");
 }

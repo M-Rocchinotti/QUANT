@@ -246,22 +246,7 @@ impl Overlay {
             FrameRect(out, &centre, line);
             FrameRect(out, &card, line);
             let [red, green, blue] = self.frozen.pixel(self.at);
-            let font = CreateFontW(
-                -14,
-                0,
-                0,
-                0,
-                FW_SEMIBOLD as _,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET as _,
-                0,
-                0,
-                CLEARTYPE_QUALITY as _,
-                0,
-                windows_sys::w!("Segoe UI"),
-            );
+            let font = overlay::segoe(14, CLEARTYPE_QUALITY);
             let old = SelectObject(out, font);
             SetBkMode(out, TRANSPARENT as _);
             SetTextColor(out, 0xfaf7f7);
